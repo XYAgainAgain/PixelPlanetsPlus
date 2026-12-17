@@ -7,6 +7,7 @@ import {
     fitCanvasToArt,
     nudgeNormalizedCenter,
     placeBody,
+    snapLight,
     type ArtBox,
 } from './layout'
 import {
@@ -86,14 +87,14 @@ const SNAP_DISTANCE = 6
 const isCentered = (value: number): boolean => Math.abs(value - 0.5) < 5e-5
 // Animated previews rasterize the frozen backdrop at the exported frame size up to this edge, like the exporter.
 const FROZEN_BACKDROP_PREVIEW_LIMIT = 2048
+// CSS px
+const RING_GRAB_BAND = 10
+const PLANET_MOVE_FIELDS = ['export-body-x', 'export-body-y']
+// Resizing the planet or canvas keeps the planet's lighting, so these release the sun; only planet moves hold it.
+const SUN_RELEASE_FIELDS = ['export-width', 'export-height', 'export-pixels', 'export-scale']
 const TRANSPARENT: BackdropV2 = { base: { kind: 'transparent' }, stars: null }
-const clampBodyLocalLight = (light: Vec2): Vec2 => {
-    const local = lightUvToBodyLocal(bodyLocalToLightUv(light))
-    const distance = Math.hypot(...local)
-    if (distance <= LIGHT_LIMIT) return local
-    const scale = LIGHT_LIMIT / distance
-    return [local[0] * scale, local[1] * scale]
-}
+const clampBodyLocalLight = (light: Vec2): Vec2 => snapLight(lightUvToBodyLocal(bodyLocalToLightUv(light)), LIGHT_LIMIT)
+const sameLight = (a: Vec2 | null, b: Vec2 | null): boolean => a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1])
 const previewBackdrop = async (context: CanvasRenderingContext2D, recipe: SceneRecipeV2): Promise<void> => {
     const { width, height } = context.canvas
     const pixels = (await createBackdropRasterizer(recipe.backdrop, width, height)).renderBand(0, height)
@@ -161,10 +162,16 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         pointerId: number
         target: HTMLElement
         startClient: Vec2
-        startGeometry: PreviewGeometry
         startRecipe: SceneRecipeV2
+        priorSun: Vec2 | null
+        startSun: Vec2 | null
         moved: boolean
     } | null = null
+    /* The light source as a fixed spot on the previewed frame (0–1 of its width and height), anchored by the first
+       planet or light move. Recipes keep only the clamped body-local light that faces it. */
+    let sun: Vec2 | null = null
+    // CSS px, measured whenever the handles are placed; 2.5rem is the largest size before the first placement.
+    let lightHandleSize = 40
     const chromaticInput = $<HTMLInputElement>('export-chromatic-aberration')
     const ditherInput = $<HTMLInputElement>('export-dither')
     const chromaticNote = $('export-chromatic-aberration-note')
@@ -201,7 +208,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
 
     const recipeFromControls = (): SceneRecipeV2 => {
         const framesPerSecond = Math.min(MAX_FRAMES_PER_SECOND, integerValue('export-fps', 1))
-        return validateSceneRecipe({
+        return facingSun(validateSceneRecipe({
             ...state,
             // A disabled box shows "off" without erasing the choice, so it defers to the recipe.
             dither: ditherInput.disabled ? state.dither : ditherInput.checked,
@@ -226,7 +233,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 direction: $<HTMLSelectElement>('export-direction').value,
                 framesPerSecond,
             },
-        })
+        }))
     }
 
     // Animated formats may drop the backdrop for this export only; the configured one stays in the recipe.
@@ -285,8 +292,10 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         $<HTMLInputElement>('export-width').value = String(state.canvas.width)
         $<HTMLInputElement>('export-height').value = String(state.canvas.height)
         syncBodyFields(state)
-        $<HTMLInputElement>('export-phase').value = trimmed(state.body.phase)
-        $<HTMLInputElement>('export-preview-phase').value = trimmed(state.body.phase)
+        // Export phase loops at 1, and the sliders clamp to 0–1.
+        const phase = ((state.body.phase % 1) + 1) % 1
+        $<HTMLInputElement>('export-phase').value = trimmed(phase)
+        $<HTMLInputElement>('export-preview-phase').value = trimmed(phase)
         $<HTMLInputElement>('export-start-phase').value = String(state.export.startPhase)
         $<HTMLInputElement>('export-end-phase').value = String(state.export.endPhase)
         $<HTMLSelectElement>('export-direction').value = state.export.direction
@@ -438,15 +447,56 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         return { width: size, height: size }
     }
 
-    /* The body exactly where the exporter puts it, mapped from export to preview pixels. The art center carries
-       the handle; the frame center anchors the light, which is body-local to the frame. */
-    const previewGeometry = (recipe: SceneRecipeV2): PreviewGeometry => {
+    // The body exactly where the exporter puts it, in export pixels of the previewed frame.
+    const framePlacement = (recipe: SceneRecipeV2) => {
         const frame = previewFrame(recipe)
         const cells = canonicalFrameSize(recipe.celestialType, recipe.pixels)
-        const scale = recipe.export.scale
         const placement = format === 'png'
-            ? placeBody(recipe.body.center, frame.width, frame.height, cells, scale, artFor(recipe))
-            : { left: 0, top: 0, size: cells * scale, art: { x: 0, y: 0, width: cells, height: cells } }
+            ? placeBody(recipe.body.center, frame.width, frame.height, cells, recipe.export.scale, artFor(recipe))
+            : { left: 0, top: 0, size: cells * recipe.export.scale, art: { x: 0, y: 0, width: cells, height: cells } }
+        return { frame, placement }
+    }
+
+    type FramePlacement = ReturnType<typeof framePlacement>
+    const sunToLocal = (point: Vec2, { frame, placement }: FramePlacement): Vec2 => [
+        (point[0] * frame.width - placement.left) / placement.size - 0.5,
+        (point[1] * frame.height - placement.top) / placement.size - 0.5,
+    ]
+    const localToSun = (local: Vec2, { frame, placement }: FramePlacement): Vec2 => [
+        (placement.left + placement.size * (0.5 + local[0])) / frame.width,
+        (placement.top + placement.size * (0.5 + local[1])) / frame.height,
+    ]
+
+    const sunFromLight = (recipe: SceneRecipeV2): Vec2 | null => recipe.body.light && localToSun(recipe.body.light, framePlacement(recipe))
+
+    const facingSun = (recipe: SceneRecipeV2): SceneRecipeV2 => {
+        if (!sun || !recipe.body.light) return recipe
+        return { ...recipe, body: { ...recipe.body, light: clampBodyLocalLight(sunToLocal(sun, framePlacement(recipe))) } }
+    }
+
+    // A render can measure a new art box, which moves the body and so the light that faces the sun.
+    const settleLight = (): void => {
+        const settled = facingSun(state)
+        if (sameLight(settled.body.light, state.body.light)) return
+        state = settled
+        if (changedSinceOpen) options.onRecipeChange(settled)
+    }
+
+    // Keeps the sun on the frame or within the light's reach of the planet, whichever is nearer.
+    const constrainSun = (point: Vec2, placed: FramePlacement): Vec2 => {
+        const onFrame: Vec2 = [Math.min(1, Math.max(0, point[0])), Math.min(1, Math.max(0, point[1]))]
+        const local = sunToLocal(point, placed)
+        const reach = Math.min(1, LIGHT_LIMIT / Math.hypot(local[0], local[1]))
+        const inReach = localToSun([local[0] * reach, local[1] * reach], placed)
+        const distance = (candidate: Vec2): number => Math.hypot(
+            (candidate[0] - point[0]) * placed.frame.width, (candidate[1] - point[1]) * placed.frame.height)
+        return distance(onFrame) <= distance(inReach) ? onFrame : inReach
+    }
+
+    // The art center carries the planet handle; the light handle sits on the sun once a session has one.
+    const previewGeometry = (recipe: SceneRecipeV2): PreviewGeometry => {
+        const { frame, placement } = framePlacement(recipe)
+        const scale = recipe.export.scale
         const scaleX = canvas.width / frame.width
         const scaleY = canvas.height / frame.height
         const sizeX = placement.size * scaleX
@@ -458,7 +508,9 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 (placement.left + (placement.art.x + placement.art.width / 2) * scale) * scaleX,
                 (placement.top + (placement.art.y + placement.art.height / 2) * scale) * scaleY,
             ],
-            light: recipe.body.light && [frameCenter[0] + recipe.body.light[0] * sizeX, frameCenter[1] + recipe.body.light[1] * sizeY],
+            light: recipe.body.light && (sun
+                ? [sun[0] * canvas.width, sun[1] * canvas.height]
+                : [frameCenter[0] + recipe.body.light[0] * sizeX, frameCenter[1] + recipe.body.light[1] * sizeY]),
         }
     }
 
@@ -481,13 +533,16 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     const sizePreviewCanvas = (): void => {
         const stageBox = $('export-preview-stage').getBoundingClientRect()
         const frame = previewFrame(state)
-        const aspect = frame.width / frame.height
-        let width = stageBox.width
-        let height = width / aspect
-        if (height > stageBox.height) {
-            height = stageBox.height
-            width = height * aspect
-        }
+        // Margin for a centered planet's full light reach, so a tight frame never pushes the light handle off the stage.
+        const reach = state.body.light ? LIGHT_LIMIT * canonicalFrameSize(state.celestialType, state.pixels) * state.export.scale : 0
+        const outerWidth = frame.width + 2 * Math.max(0, reach - frame.width / 2)
+        const outerHeight = frame.height + 2 * Math.max(0, reach - frame.height / 2)
+        // An overflowing axis also spares the handle's width, so its center can reach the light's edge unpinned.
+        const spareX = outerWidth > frame.width ? lightHandleSize : 0
+        const spareY = outerHeight > frame.height ? lightHandleSize : 0
+        const fit = Math.max(0, Math.min((stageBox.width - spareX) / outerWidth, (stageBox.height - spareY) / outerHeight))
+        const width = frame.width * fit
+        const height = frame.height * fit
         canvas.style.inlineSize = `${width}px`
         canvas.style.blockSize = `${height}px`
         canvas.width = Math.max(1, Math.round(width))
@@ -498,14 +553,32 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const bounds = canvas.getBoundingClientRect()
         const scaleX = bounds.width / canvas.width
         const scaleY = bounds.height / canvas.height
-        bodyHandle.style.left = `${canvas.offsetLeft + geometry.artCenter[0] * scaleX}px`
-        bodyHandle.style.top = `${canvas.offsetTop + geometry.artCenter[1] * scaleY}px`
+        const left = canvas.offsetLeft
+        const top = canvas.offsetTop
+        const bodyX = left + geometry.artCenter[0] * scaleX
+        const bodyY = top + geometry.artCenter[1] * scaleY
+        bodyHandle.style.left = `${bodyX}px`
+        bodyHandle.style.top = `${bodyY}px`
         bodyHandle.style.setProperty('--export-body-handle-size', `${Math.max(16, Math.min(36, geometry.sizeX * scaleX * 0.5))}px`)
         bodyHandle.hidden = format !== 'png'
         lightHandle.hidden = geometry.light === null
         if (geometry.light) {
-            lightHandle.style.left = `${canvas.offsetLeft + geometry.light[0] * scaleX}px`
-            lightHandle.style.top = `${canvas.offsetTop + geometry.light[1] * scaleY}px`
+            // Reset so the measurement below sees the handle's natural size, not the last ring.
+            lightHandle.style.removeProperty('--export-light-handle-size')
+            // The stage clips overflow, so a light beyond it pins to the edge; drags still move it from the true spot.
+            const half = lightHandle.offsetWidth / 2
+            const stage = canvas.parentElement!
+            const lightX = Math.min(Math.max(left + geometry.light[0] * scaleX, half), stage.clientWidth - half)
+            const lightY = Math.min(Math.max(top + geometry.light[1] * scaleY, half), stage.clientHeight - half)
+            lightHandle.style.left = `${lightX}px`
+            lightHandle.style.top = `${lightY}px`
+            // The planet handle stacks on top, so an overlapping light handle widens into a ring around it.
+            const gap = Math.hypot(lightX - bodyX, lightY - bodyY)
+            const [bodySize, lightSize] = [bodyHandle.offsetWidth, lightHandle.offsetWidth]
+            lightHandleSize = lightSize
+            const ring = !bodyHandle.hidden && gap < (bodySize + lightSize) / 2
+            lightHandle.toggleAttribute('data-ring', ring)
+            if (ring) lightHandle.style.setProperty('--export-light-handle-size', `${2 * gap + bodySize + 12}px`)
         }
     }
 
@@ -563,7 +636,8 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         try {
             recipe = recipeFromControls()
             state = recipe
-            options.onRecipeChange(recipe)
+            // The first preview after opening is no edit, so it must not rewrite the link.
+            if (changedSinceOpen) options.onRecipeChange(recipe)
             updateAdmission(recipe)
             syncLookControls(recipe)
         } catch (error) {
@@ -606,7 +680,10 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 applyFit()
                 return
             }
-            drawPreview(drag ? state : recipe)
+            // Edits can land while this render awaits, so the current state settles, not this render's recipe.
+            if (!drag) settleLight()
+            if (!sameLight(state.body.light, recipe.body.light)) requestRelight()
+            drawPreview(state)
         } catch (error) {
             if (!previewAbort.signal.aborted && generation === previewGeneration) {
                 console.error('Export preview failed.', error)
@@ -621,7 +698,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     /* Light moves re-render the body, so coalesce them: one render in flight, at most one queued, each taking
-       the newest light. The old 80 ms debounce restarted on every move, so a steady drag never relit. */
+       the newest light. A debounce restarts on every move, so a steady drag would never relight. */
     const runRelight = async (): Promise<void> => {
         relightQueued = false
         if (!relightWanted) return
@@ -679,6 +756,9 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         // A Fit left waiting by the last session must not resize this one's canvas.
         fitPending = false
         changedSinceOpen = false
+        sun = null
+        // Art boxes match by frame size alone, so another planet's would be reused.
+        previewArt = null
         statusOutput.textContent = ''
         errorSource = null
         setHidden(errorOutput, true)
@@ -716,19 +796,23 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         updateBackdropVisibility()
         updateAdmission()
         const target = event.target as HTMLElement
+        if (PLANET_MOVE_FIELDS.includes(target.id)) sun ??= sunFromLight(state)
+        else if (SUN_RELEASE_FIELDS.includes(target.id)) sun = null
         if (['export-phase', 'export-preview-phase', 'export-pixels', 'export-dither'].includes(target.id) || !previewBody) {
             schedulePreview()
             return
         }
+        const previous = state
         try {
             state = recipeFromControls()
         } catch {
             return
         }
         options.onRecipeChange(state)
-        if (target.id === 'export-width' || target.id === 'export-height') sizePreviewCanvas()
+        if (['export-width', 'export-height', 'export-scale'].includes(target.id)) sizePreviewCanvas()
         syncLookControls(state)
         drawPreview(state)
+        if (!sameLight(previous.body.light, state.body.light)) requestRelight()
     })
     form.addEventListener('change', (event) => {
         if ((event.target as HTMLElement).id === 'export-pixels') {
@@ -818,6 +902,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     })
     $<HTMLSelectElement>('export-size-preset').addEventListener('change', (event) => {
         changedSinceOpen = true
+        sun = null
         const value = (event.currentTarget as HTMLSelectElement).value
         if (value === 'viewport') {
             const aspect = options.stage.clientWidth / Math.max(1, options.stage.clientHeight)
@@ -834,6 +919,8 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     })
     // Sizes the canvas to the measured art box, so the planet touches all four edges with no margin.
     function applyFit(): void {
+        // The crop leaves the recipe's light as is, so the sun resets and re-anchors on the next move.
+        sun = null
         let recipe: SceneRecipeV2
         try {
             recipe = recipeFromControls()
@@ -880,12 +967,13 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 if (Math.abs(center[0] - 0.5) * canvas.width < SNAP_DISTANCE) center[0] = 0.5
                 if (Math.abs(center[1] - 0.5) * canvas.height < SNAP_DISTANCE) center[1] = 0.5
             }
-            return { ...drag.startRecipe, body: { ...start, center } }
+            // Download rereads the 4-decimal Planet X/Y fields, so the light must face from that same center.
+            const rounded: Vec2 = [Number(trimmed(center[0])), Number(trimmed(center[1]))]
+            return facingSun({ ...drag.startRecipe, body: { ...start, center: rounded } })
         }
-        if (!start.light) return null
-        const { sizeX, sizeY } = drag.startGeometry
-        const light = clampBodyLocalLight([start.light[0] + delta[0] / sizeX, start.light[1] + delta[1] / sizeY])
-        return { ...drag.startRecipe, body: { ...start, light } }
+        if (!start.light || !drag.startSun) return null
+        sun = constrainSun([drag.startSun[0] + delta[0] / canvas.width, drag.startSun[1] + delta[1] / canvas.height], framePlacement(drag.startRecipe))
+        return facingSun(drag.startRecipe)
     }
 
     const startDrag = (kind: DragKind, event: PointerEvent, target: HTMLElement): void => {
@@ -897,13 +985,15 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             return
         }
         if (kind === 'light' && !recipe.body.light) return
+        const priorSun = sun
+        sun ??= sunFromLight(recipe)
         event.preventDefault()
         // preventDefault also cancels the click's focus, and arrow-key nudges listen on the focused target.
         target.focus({ preventScroll: true })
         target.setPointerCapture(event.pointerId)
         drag = {
             kind, pointerId: event.pointerId, target, startClient: [event.clientX, event.clientY],
-            startGeometry: previewGeometry(recipe), startRecipe: recipe, moved: false,
+            startRecipe: recipe, priorSun, startSun: sun, moved: false,
         }
     }
 
@@ -912,20 +1002,30 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const recipe = recipeAt(event)
         if (!recipe) return
         drag.moved = true
+        const previous = state
         state = recipe
         syncBodyFields(recipe)
         drawPreview(recipe)
-        if (drag.kind === 'light') requestRelight()
+        if (!sameLight(previous.body.light, recipe.body.light)) requestRelight()
     }
 
     const endDrag = (event: PointerEvent): void => {
         if (!drag || event.pointerId !== drag.pointerId) return
         const finished = drag
         // Lost capture carries no trustworthy position, so keep the last moved recipe instead.
-        const recipe = event.type === 'lostpointercapture' ? state : recipeAt(event) ?? state
+        const recipe = !finished.moved ? null : event.type === 'lostpointercapture' ? state : recipeAt(event) ?? state
         drag = null
         if (finished.target.hasPointerCapture(event.pointerId)) finished.target.releasePointerCapture(event.pointerId)
-        if (finished.moved) commitBody(recipe, finished.kind === 'light')
+        if (recipe) {
+            commitBody(facingSun(recipe), recipe.body.light !== null)
+            return
+        }
+        sun = finished.priorSun
+        const shown = state.body.light
+        settleLight()
+        if (sameLight(shown, state.body.light) || workspace.hidden) return
+        drawPreview(state)
+        requestRelight()
     }
 
     function cancelDrag(): void {
@@ -934,13 +1034,16 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         drag = null
         if (finished.target.hasPointerCapture(finished.pointerId)) finished.target.releasePointerCapture(finished.pointerId)
         state = finished.startRecipe
+        sun = finished.priorSun
+        settleLight()
         syncBodyFields(state)
-        if (!workspace.hidden) drawPreview(state)
+        if (workspace.hidden) return
+        drawPreview(state)
+        if (state.body.light) requestRelight()
     }
 
     bodyHandle.addEventListener('pointerdown', (event) => { startDrag('body', event, bodyHandle) })
-    lightHandle.addEventListener('pointerdown', (event) => { startDrag('light', event, lightHandle) })
-    canvas.addEventListener('pointerdown', (event) => {
+    const pressCanvas = (event: PointerEvent): void => {
         let recipe: SceneRecipeV2
         try {
             recipe = recipeFromControls()
@@ -953,6 +1056,19 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         if (point[0] >= body.left && point[0] <= body.left + body.sizeX && point[1] >= body.top && point[1] <= body.top + body.sizeY) {
             startDrag('body', event, canvas)
         }
+    }
+    canvas.addEventListener('pointerdown', pressCanvas)
+    lightHandle.addEventListener('pointerdown', (event) => {
+        // A widened ring grabs only near its edge; presses inside it reach the planet beneath.
+        if (lightHandle.hasAttribute('data-ring')) {
+            const box = lightHandle.getBoundingClientRect()
+            const fromCenter = Math.hypot(event.clientX - (box.left + box.width / 2), event.clientY - (box.top + box.height / 2))
+            if (fromCenter < box.width / 2 - RING_GRAB_BAND) {
+                pressCanvas(event)
+                return
+            }
+        }
+        startDrag('light', event, lightHandle)
     })
     for (const target of [bodyHandle, lightHandle, canvas] as HTMLElement[]) {
         target.addEventListener('pointermove', moveDrag)
@@ -973,22 +1089,30 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             return
         }
         const step = event.shiftKey ? 10 : 1
+        sun ??= sunFromLight(recipe)
         if (kind === 'body') {
-            const center = nudgeNormalizedCenter(recipe.body.center, recipe.canvas.width, recipe.canvas.height, delta[0] * step, delta[1] * step)
-            commitBody({ ...recipe, body: { ...recipe.body, center } }, false)
+            const cells = canonicalFrameSize(recipe.celestialType, recipe.pixels)
+            const art = artFor(recipe) ?? { width: cells, height: cells }
+            const span: Vec2 = [art.width * recipe.export.scale, art.height * recipe.export.scale]
+            const nudged = nudgeNormalizedCenter(recipe.body.center, recipe.canvas.width, recipe.canvas.height, delta[0] * step, delta[1] * step, span)
+            const center: Vec2 = [Number(trimmed(nudged[0])), Number(trimmed(nudged[1]))]
+            const moved = facingSun({ ...recipe, body: { ...recipe.body, center } })
+            commitBody(moved, !sameLight(recipe.body.light, moved.body.light))
             return
         }
-        if (!recipe.body.light) return
-        // One press moves the light one output pixel, which in body-local units is 1/frame size.
-        const frame = bodyFrameSize(recipe.celestialType, recipe.pixels, recipe.export.scale)
-        const light = clampBodyLocalLight([recipe.body.light[0] + delta[0] * step / frame, recipe.body.light[1] + delta[1] * step / frame])
-        commitBody({ ...recipe, body: { ...recipe.body, light } }, true)
+        if (!recipe.body.light || !sun) return
+        const placed = framePlacement(recipe)
+        // One press moves the light one output pixel, but never less than one 4-decimal link step.
+        const pixels = step * Math.max(1, placed.placement.size * 1e-4)
+        sun = constrainSun([sun[0] + delta[0] * pixels / placed.frame.width, sun[1] + delta[1] * pixels / placed.frame.height], placed)
+        commitBody(facingSun(recipe), true)
     }
     canvas.addEventListener('keydown', (event) => { nudge(event, 'body') })
     bodyHandle.addEventListener('keydown', (event) => { nudge(event, 'body') })
     lightHandle.addEventListener('keydown', (event) => { nudge(event, 'light') })
 
     const replaceRecipe = (recipe: SceneRecipeV2): void => {
+        sun = null
         state = seedLook(validateSceneRecipe(recipe))
         syncControls()
         if (!workspace.hidden) schedulePreview()

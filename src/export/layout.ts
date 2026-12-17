@@ -19,6 +19,18 @@ export interface SpritesheetGrid {
 
 export const EXPORT_SCALES: readonly ExportScale[] = [1, 2, 4, 8]
 
+/* Projects a body-local light inside `limit` and snaps it to the 4-decimal grid links carry, still inside `limit`. */
+export const snapLight = (light: readonly [number, number], limit: number): [number, number] => {
+    const scale = Math.min(1, limit / Math.hypot(light[0], light[1]))
+    let x = Math.round(light[0] * scale * 1e4)
+    let y = Math.round(light[1] * scale * 1e4)
+    while (Math.hypot(x, y) > limit * 1e4) {
+        if (Math.abs(x) >= Math.abs(y)) x -= Math.sign(x)
+        else y -= Math.sign(y)
+    }
+    return [x / 1e4, y / 1e4]
+}
+
 export const bodyLocalToLightUv = (local: readonly [number, number]): [number, number] =>
     [local[0] + 0.5, local[1] + 0.5]
 
@@ -149,11 +161,17 @@ export function fitCanvasToArt(frameCells: number, scale: number, art: ArtBox | 
     return { width: box.width * scale, height: box.height * scale }
 }
 
-export function nudgeNormalizedCenter(center: Vec2, canvasWidth: number, canvasHeight: number, deltaX: number, deltaY: number): Vec2 {
+/* Moves the art by whole canvas pixels, centered in its rounding window, so a 4-decimal center
+   (fields, links) lands on the same pixel below 10,000 px (exports cap at 8192). A zero-delta axis is untouched. */
+export function nudgeNormalizedCenter(
+    center: Vec2, canvasWidth: number, canvasHeight: number, deltaX: number, deltaY: number, artSpan: Vec2,
+): Vec2 {
     assertCanvasDimensions(canvasWidth, canvasHeight)
     assertFinite('deltaX', deltaX)
     assertFinite('deltaY', deltaY)
-    return [center[0] + deltaX / canvasWidth, center[1] + deltaY / canvasHeight]
+    const axis = (value: number, size: number, span: number, delta: number): number =>
+        delta === 0 ? value : (roundHalfDown(value * size - span / 2) + span / 2 + delta) / size
+    return [axis(center[0], canvasWidth, artSpan[0], deltaX), axis(center[1], canvasHeight, artSpan[1], deltaY)]
 }
 
 function assertCanvasDimensions(canvasWidth: number, canvasHeight: number): void {

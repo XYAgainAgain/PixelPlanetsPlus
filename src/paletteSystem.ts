@@ -118,9 +118,14 @@ export const createPaletteController = (type: string, initialSeed: number, group
     let rng = createRng(seed).next
 
     const colors = (): Color[] => targets.map((target) => target.read())
+    // Links and exports carry 8-bit hex without alpha, so every write snaps to that and keeps the slot's built-in alpha.
     const setColors = (next: readonly Color[]): void => {
-        targets.forEach((target, index) => target.write(next[index] ?? Color.fromHex('#000000')))
+        targets.forEach((target, index) => {
+            const { r, g, b } = Color.fromHex((next[index] ?? Color.fromHex('#000000')).toHex())
+            target.write(new Color(r, g, b, originals[index]!.a))
+        })
     }
+    setColors(originals)
 
     return {
         colors,

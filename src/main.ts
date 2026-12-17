@@ -5,7 +5,7 @@ import { createLiveView, type LiveView } from './liveView'
 import { Color } from './palette'
 import { createThrottle } from './throttle'
 import type { SceneComposer } from './export/composer'
-import { bodyLocalToLightUv, lightUvToBodyLocal } from './export/layout'
+import { bodyLocalToLightUv, lightUvToBodyLocal, snapLight } from './export/layout'
 import type { BackdropV2, SceneRecipeV2 } from './export/types'
 import { decodeWorldParams, encodeWorldParams } from './export/worldParams'
 import { canonicalChromaticAberration } from './export/effects'
@@ -197,22 +197,27 @@ async function init(): Promise<void> {
     let liveView: LiveView = createLiveView(camera)
 
     const loadedRecipe = loadedScene ?? loadedWorld
-    let planet = createPlanet(loadedRecipe?.celestialType ? PLANETS[loadedRecipe.celestialType].name : 'Islands', seed)
-    let defaultLight = planet.lightOrigin
-        ? lightUvToBodyLocal([planet.lightOrigin.value.x, planet.lightOrigin.value.y])
+    const lightOf = (body: PlanetRuntime): [number, number] | null => body.lightOrigin
+        ? lightUvToBodyLocal([body.lightOrigin.value.x, body.lightOrigin.value.y])
         : null
-    if (loadedRecipe) {
-        planet.pixels.value = loadedRecipe.pixels ?? planet.pixels.value
-        planet.rotation.value = loadedRecipe.body?.rotation ?? planet.rotation.value
-        planet.setDither(loadedRecipe.dither ?? true)
-        if (loadedRecipe.palette) planet.palette.setColors(loadedRecipe.palette.flat().map(Color.fromHex))
-        const layerIndices = new Map(planet.metadata.layers.map((layer, index) => [layer.node, index]))
+    let defaultLight: [number, number] | null = null
+    const createStartPlanet = (): PlanetRuntime => {
+        const created = createPlanet(loadedRecipe?.celestialType ? PLANETS[loadedRecipe.celestialType].name : 'Islands', seed)
+        defaultLight = lightOf(created)
+        if (!loadedRecipe) return created
+        created.pixels.value = loadedRecipe.pixels ?? created.pixels.value
+        created.rotation.value = loadedRecipe.body?.rotation ?? created.rotation.value
+        created.setDither(loadedRecipe.dither ?? true)
+        if (loadedRecipe.palette) created.palette.setColors(loadedRecipe.palette.flat().map(Color.fromHex))
+        const layerIndices = new Map(created.metadata.layers.map((layer, index) => [layer.node, index]))
         for (const layer of loadedRecipe.layers ?? []) {
             const index = layerIndices.get(layer.id)
-            if (index !== undefined) planet.setLayerVisible(index, layer.visible)
+            if (index !== undefined) created.setLayerVisible(index, layer.visible)
         }
-        if (loadedRecipe.body?.light && planet.lightOrigin) planet.lightOrigin.value.set(...bodyLocalToLightUv(loadedRecipe.body.light))
+        if (loadedRecipe.body?.light && created.lightOrigin) created.lightOrigin.value.set(...bodyLocalToLightUv(loadedRecipe.body.light))
+        return created
     }
+    let planet = createStartPlanet()
     liveView.scene.add(planet.group)
     const safeBackground = (mode: BackgroundMode, backgroundSeed: number) => {
         try {
@@ -292,10 +297,7 @@ async function init(): Promise<void> {
         disposePlanet(planet)
         liveView.dispose()
         liveView = createLiveView(camera)
-        planet = createPlanet('Islands', seed)
-        defaultLight = planet.lightOrigin
-            ? lightUvToBodyLocal([planet.lightOrigin.value.x, planet.lightOrigin.value.y])
-            : null
+        planet = createStartPlanet()
         liveView.scene.add(planet.group)
         adoptRenderer(await initializeForcedWebGL())
         rendererWasForced = true
@@ -345,22 +347,17 @@ async function init(): Promise<void> {
     }
 
     const setLight = (uv: { x: number, y: number }): void => {
-        const dx = uv.x - 0.5
-        const dy = uv.y - 0.5
-        const d = Math.hypot(dx, dy)
-        if (d > LIGHT_REACH) {
-            planet.lightOrigin?.value.set(0.5 + (dx / d) * LIGHT_REACH, 0.5 + (dy / d) * LIGHT_REACH)
-        } else {
-            planet.lightOrigin?.value.set(uv.x, uv.y)
-        }
+        planet.lightOrigin?.value.set(...bodyLocalToLightUv(snapLight(lightUvToBodyLocal([uv.x, uv.y]), LIGHT_REACH)))
         scheduleSceneUrl()
     }
 
     // Each layer scrolls the shared phase at its own Godot-derived rate, so phase is just
     // Godot's seconds and slider 0.1 means 1×: one full surface wrap every 25 seconds.
     let speed = -0.1
-    let phase = loadedRecipe?.body?.phase ?? 0
-    let sharedPhase = phase
+    // Wrapped at PHASE_WRAP so any finite link phase stays precise in float math.
+    let phase = (((loadedRecipe?.body?.phase ?? 0) % PHASE_WRAP) + PHASE_WRAP) % PHASE_WRAP
+    // 0–1; the latest live spin or composer edit, which links and exports carry
+    let sharedPhase = loadedScene ? loadedScene.body.phase : phase % 1
     let last = -1
     // Leftover phase rate from a flick, in phase units per second, decaying back to baseline
     let momentum = 0
@@ -407,7 +404,7 @@ async function init(): Promise<void> {
         const dt = now - lastDragT
         const dPhase = (uv.x - lastDragX) * SCRUB_PER_UV
         phase = (phase + dPhase + PHASE_WRAP) % PHASE_WRAP
-        sharedPhase = phase
+        sharedPhase = phase % 1
         scheduleSceneUrl()
         if (dt > 0) {
             const v = Math.max(-MAX_FLICK, Math.min(MAX_FLICK, dPhase / dt))
@@ -554,11 +551,21 @@ async function init(): Promise<void> {
     const backgroundSelect = $<HTMLSelectElement>('background-mode')
     backgroundSelect.value = background.mode
 
+    // A live backdrop change outranks the one a composer session or link left behind.
+    const followLiveBackdrop = (modeChanged: boolean): void => {
+        if (!loadedScene) return
+        const { stars } = loadedScene.backdrop
+        const backdrop = modeChanged ? liveBackdropRecipe(background.mode, backgroundSeed, 0)
+            : stars ? { ...loadedScene.backdrop, stars: { ...stars, seed: backgroundSeed } } : loadedScene.backdrop
+        loadedScene = { ...loadedScene, backdrop }
+    }
+
     backgroundSelect.addEventListener('change', () => {
         const outgoing = background
         background = safeBackground(backgroundSelect.value as BackgroundMode, backgroundSeed)
         outgoing.dispose()
         background.resize(stage.clientWidth, stage.clientHeight, planet.pixels.value)
+        followLiveBackdrop(true)
     })
 
     const pixelsInput = $<HTMLInputElement>('pixels')
@@ -573,6 +580,12 @@ async function init(): Promise<void> {
     const paletteText = $<HTMLTextAreaElement>('palette-text')
     const paletteMessage = $<HTMLOutputElement>('palette-message')
     let activeSwatch = 0
+    // The sync calls below apply these fields to the planet, so they must hold the link's values first.
+    if (loadedRecipe) {
+        pixelsNumber.value = String(loadedRecipe.pixels ?? planet.pixels.value)
+        tiltInput.value = String(loadedRecipe.body?.rotation ?? planet.rotation.value)
+        ditherInput.checked = loadedRecipe.dither ?? true
+    }
 
     const syncPalette = (): void => {
         const colors = planet.palette.colors()
@@ -618,10 +631,8 @@ async function init(): Promise<void> {
     }
 
     const syncPlanetControls = (): void => {
-        if (!loadedScene) {
-            planet.pixels.value = Number(pixelsNumber.value)
-            planet.rotation.value = Number(tiltInput.value)
-        }
+        planet.pixels.value = Number(pixelsNumber.value)
+        planet.rotation.value = Number(tiltInput.value)
         syncDither()
         syncLayers()
         activeSwatch = 0
@@ -648,6 +659,7 @@ async function init(): Promise<void> {
         backgroundSeed = seed
         planet.reseed(seed)
         background.reseed(backgroundSeed)
+        followLiveBackdrop(false)
         seedInput.value = String(seed)
         syncPalette()
     })
@@ -663,6 +675,7 @@ async function init(): Promise<void> {
         seedInput.value = String(seed)
         planet.reseed(seed)
         background.reseed(backgroundSeed)
+        followLiveBackdrop(false)
         syncPalette()
     }
     seedInput.addEventListener('change', applySeedInput)
@@ -686,6 +699,8 @@ async function init(): Promise<void> {
         if (!btn?.dataset['px']) return
         pixelsNumber.value = btn.dataset['px']
         syncPixels(pixelsNumber)
+        composer?.refreshFromLive()
+        scheduleSceneUrl()
     })
 
     // The signed speed slider fills from the center out; --frac drives that gradient
@@ -777,14 +792,6 @@ async function init(): Promise<void> {
 
     syncPlanetControls()
 
-    if (loadedRecipe) {
-        pixelsInput.value = String(loadedRecipe.pixels ?? planet.pixels.value)
-        pixelsNumber.value = String(loadedRecipe.pixels ?? planet.pixels.value)
-        tiltInput.value = String(loadedRecipe.body?.rotation ?? planet.rotation.value)
-        ditherInput.checked = loadedRecipe.dither ?? true
-        syncPlanetControls()
-    }
-
     const liveExportCanvasSize = (): { width: number, height: number } => {
         const aspect = stage.clientWidth / Math.max(1, stage.clientHeight)
         return aspect >= 1
@@ -801,12 +808,9 @@ async function init(): Promise<void> {
             canvas: composing ? source?.canvas ?? canvasSize : loadedScene?.canvas ?? canvasSize,
             body: {
                 center: composing ? source?.body.center ?? [0.5, 0.5] : loadedScene?.body.center ?? [0.5, 0.5],
-                phase: composing ? source?.body.phase ?? sharedPhase % 1 : loadedScene?.body.phase ?? sharedPhase % 1,
+                phase: composing ? source?.body.phase ?? sharedPhase : sharedPhase,
                 rotation: planet.rotation.value,
-                light: composing ? source?.body.light ?? null : loadedScene?.body.light
-                    ?? (planet.lightOrigin
-                        ? lightUvToBodyLocal([planet.lightOrigin.value.x, planet.lightOrigin.value.y])
-                        : null),
+                light: composing ? source?.body.light ?? null : lightOf(planet),
             },
             seed,
             pixels: planet.pixels.value,
@@ -828,8 +832,9 @@ async function init(): Promise<void> {
     }
     let sceneWriteTimer = 0
     let sceneWriteTicket = 0
+    // Links store 4 decimals, so a reloaded default light differs from the computed one in its last bits.
     const samePair = (left: readonly [number, number] | null, right: readonly [number, number] | null): boolean =>
-        left === right || (left !== null && right !== null && left[0] === right[0] && left[1] === right[1])
+        left === right || (left !== null && right !== null && Math.abs(left[0] - right[0]) <= 5e-5 && Math.abs(left[1] - right[1]) <= 5e-5)
     const needsSceneUrl = (recipe: SceneRecipeV2): boolean => {
         const canvasSize = liveExportCanvasSize()
         const { base, stars } = recipe.backdrop
@@ -873,6 +878,22 @@ async function init(): Promise<void> {
             })()
         }, 300)
     }
+    // Composer edits write through to the live light, phase, and backdrop, so the latest edit on either side wins.
+    const adoptComposerRecipe = (recipe: SceneRecipeV2): void => {
+        loadedScene = recipe
+        sharedPhase = recipe.body.phase
+        const { light } = recipe.body
+        if (light && planet.lightOrigin && !samePair(light, lightOf(planet))) planet.lightOrigin.value.set(...bodyLocalToLightUv(light))
+        const mode = backgroundModeForRecipe(recipe.backdrop)
+        const starSeed = recipe.backdrop.stars?.seed ?? backgroundSeed
+        if (mode === background.mode && starSeed === backgroundSeed) return
+        backgroundSeed = starSeed
+        const outgoing = background
+        background = safeBackground(mode, backgroundSeed)
+        outgoing.dispose()
+        background.resize(stage.clientWidth, stage.clientHeight, planet.pixels.value)
+        backgroundSelect.value = background.mode
+    }
     // The export suite (encoders, zip, compositor) is a separate chunk, fetched the first time it is wanted.
     let composer: SceneComposer | null = null
     let composerLoading: Promise<SceneComposer> | null = null
@@ -889,9 +910,9 @@ async function init(): Promise<void> {
                     scheduleSceneUrl()
                     return planet.pixels.value
                 },
-                onRecipeChange: (recipe) => { loadedScene = recipe; scheduleSceneUrl() },
-                onClose: (_recipe, changed) => {
-                    if (changed) loadedScene = _recipe
+                onRecipeChange: (recipe) => { adoptComposerRecipe(recipe); scheduleSceneUrl() },
+                onClose: (recipe, changed) => {
+                    if (changed) adoptComposerRecipe(recipe)
                     scheduleSceneUrl()
                 },
             })

@@ -6,6 +6,8 @@ declare const it: typeof itFunction
 
 import { decodeWorldParams, defaultPaletteFor, encodeWorldParams, worldParamsLength } from './worldParams'
 import type { SceneRecipeV2 } from './types'
+import { Color } from '../palette'
+import { createPlanet } from '../tsl/registry'
 
 const defaultWorld = (): SceneRecipeV2 => ({
     schema: 'pixelplanetsplus-scene@2',
@@ -96,6 +98,16 @@ describe('world parameter links', () => {
         const decoded = decodeWorldParams(new URLSearchParams(query))
         expect(decoded.backdrop).toMatchObject(backdrop)
         expect(encodeWorldParams({ ...defaultWorld(), seed: 7, backdrop: decoded.backdrop! }).toString()).toBe(query)
+    })
+
+    it('keeps translucent palette slots translucent when a hex palette is applied', () => {
+        const planet = createPlanet('Islands', 1)
+        const alphas = planet.palette.colors().map((color) => color.a)
+        expect(alphas.some((alpha) => alpha < 1)).toBe(true)
+        planet.palette.setColors(defaultPaletteFor('islands').flat().map(Color.fromHex))
+        expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+        planet.palette.randomize()
+        expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
     })
 
     it('rejects negative seeds consistently with scene recipes', () => {

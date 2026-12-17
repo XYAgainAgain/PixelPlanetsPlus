@@ -13,6 +13,7 @@ import {
     placeBody,
     nearestExportScale,
     nudgeNormalizedCenter,
+    snapLight,
 } from './layout'
 import { composeBand } from './raster'
 import { preflightRenderRequest } from './preflight'
@@ -114,11 +115,30 @@ describe('export layout', () => {
         expect(covered.at(-1)).toBe(43 * 64 + 51)
     })
 
-    it('nudges the normalized center by exactly one canvas pixel', () => {
+    it('snaps the light to the 4-decimal link grid without leaving the limit or losing a nudge', () => {
+        for (const light of [[0.85, 0.0001], [0.8499984, 0.001], [-0.6011, 0.601], [0.3, -0.2], [0, 0]] as [number, number][]) {
+            const [x, y] = snapLight(light, 0.85)
+            expect(Math.hypot(x, y)).toBeLessThanOrEqual(0.85)
+            expect([Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4]).toEqual([x, y])
+        }
+        expect(snapLight([0.85, 0.0001], 0.85)[1]).toBe(0.0001)
+    })
+
+    it('nudges the placed art by exactly one canvas pixel, even through 4-decimal fields', () => {
         const center = [0.5, 0.25] as const
-        const nudged = nudgeNormalizedCenter(center, 800, 400, 1, -1)
+        const nudged = nudgeNormalizedCenter(center, 800, 400, 1, -1, [100, 100])
         expect(nudged[0] * 800 - center[0] * 800).toBe(1)
         expect(nudged[1] * 400 - center[1] * 400).toBe(-1)
+        const art = { x: 0, y: 0, width: 33, height: 33 }
+        const start = placeBody([0.5, 0.5], 1920, 1350, 33, 1, art)
+        let moved: [number, number] = [0.5, 0.5]
+        for (let press = 0; press < 25; press += 1) {
+            const next = nudgeNormalizedCenter(moved, 1920, 1350, 1, 0, [33, 33])
+            moved = [Number(next[0].toFixed(4)), Number(next[1].toFixed(4))]
+        }
+        const end = placeBody(moved, 1920, 1350, 33, 1, art)
+        expect([end.left - start.left, end.top - start.top]).toEqual([25, 0])
+        expect(moved[1]).toBe(0.5)
     })
 
     // Deep-Fold's disc fills texels 1…N−1 of its frame, the case that used to hug the right and bottom edges.

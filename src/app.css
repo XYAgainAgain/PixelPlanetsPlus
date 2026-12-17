@@ -172,16 +172,33 @@ body.ca-off h1 {
 }
 
 .export-body-handle {
+  z-index: 3;
   inline-size: var(--export-body-handle-size, 3rem);
   block-size: var(--export-body-handle-size, 3rem);
 }
 
 .export-light-handle {
-  z-index: 3;
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
-  border-color: var(--color-yellow-300);
+  inline-size: max(2rem, var(--export-light-handle-size, 0px));
+  block-size: max(2rem, var(--export-light-handle-size, 0px));
+  border: 2px solid var(--color-yellow-300);
   background: color-mix(in srgb, var(--color-yellow-400) 35%, transparent);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 0 0.75rem color-mix(in srgb, var(--color-yellow-300) 55%, transparent);
+}
+
+@media (pointer: coarse) {
+  .export-body-handle {
+    min-inline-size: 2rem;
+    min-block-size: 2rem;
+  }
+
+  .export-light-handle {
+    min-inline-size: 2.5rem;
+    min-block-size: 2.5rem;
+  }
+}
+
+.export-light-handle[data-ring] {
+  background: transparent;
 }
 
 .export-light-handle[hidden] {
