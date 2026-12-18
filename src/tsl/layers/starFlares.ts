@@ -1,29 +1,31 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
+import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, atan, distance, float, floor, mod, smoothstep, step, uniform, vec2, vec4, clamp } from 'three/tsl'
-import { ditherCheck, makeFbm, makeRand, pixelize, planetUv, rotateUv } from '../common'
-import type { NF, NV2, UF } from '../common'
+import { layerOctaves, layerSize, makeFbm, makeRand, pixelize, planetUv, rotateUv } from '../common'
+import { createDiscMesh } from '../discMesh'
+import type { NF, NV2, NV3, UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
-
-/* Star/StarFlares.gdshader: the oversized, outward-moving flare layer. */
 
 export interface StarFlaresSharedUniforms {
     planetPixels: UF
     rotation: UF
-    seed: UF
+    seed: UV3
 }
 
 export const createStarFlaresUniforms = (v: LayerValues, shared: StarFlaresSharedUniforms) => ({
     ...shared,
     time: uniform(0.0),
-    shouldDither: uniform(v.shouldDither === false ? 0.0 : 1.0),
     stormWidth: uniform(v.stormWidth ?? 0.3),
-    stormDitherWidth: uniform(v.stormDitherWidth ?? 0.0),
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
 })
 export type StarFlaresUniforms = ReturnType<typeof createStarFlaresUniforms>
 
+// Share of the scene's storm width that the busiest star keeps
+export const NARROWEST_STORM = 0.4
+// The flare value tops out here, so no flare passes a wider storm
+export const WIDEST_STORM = 1.5
+
 const makeFlareCircle = (circleAmount: number, circleScale: number, rand: ReturnType<typeof makeRand>) =>
-    Fn(([uvIn, seed, size]: [NV2, NF, NF]) => {
+    Fn(([uvIn, seed, size]: [NV2, NV3, NF]) => {
         const uv = vec2(uvIn).toVar()
         const invert = float(1.0 / circleAmount)
         If(mod(uv.y, invert.mul(2.0)).lessThan(invert), () => {
@@ -43,19 +45,19 @@ const makeFlareCircle = (circleAmount: number, circleScale: number, rand: Return
 export const createStarFlaresLayer = (v: LayerValues, u: StarFlaresUniforms): Mesh => {
     const spec = v.noise ?? { hash: 15.5453, tiling: 'simple' as const }
     const rand = makeRand(spec)
-    const fbm = makeFbm(v.octaves ?? 4, spec)
+    const fbm = makeFbm(layerOctaves(v, 4), spec)
     const circle = makeFlareCircle(v.circleAmount ?? 2.0, v.circleScale ?? 1.0, rand)
-    const size = float(v.size ?? 1.6)
+    const size = layerSize(v, 1.6)
     const timeSpeed = float(v.timeSpeed ?? 0.05)
     const scale = float(v.scale ?? 1.0)
     const rotationOffset = v.rotationOffset ?? 0.0
     const pixelScale = v.quadScale
+    // Past this distance from the center both storm cuts fail, at the narrowest Cover storm width
+    const flareReach = (1 - (v.stormWidth ?? 0.3) * NARROWEST_STORM) / 2
 
     const fragment = Fn(() => {
         const raw = planetUv().toVar()
-        const pixels = u.planetPixels.mul(pixelScale)
-        const pixelized = pixelize(raw, pixels).toVar()
-        const dith = ditherCheck(pixelized, raw, pixels).toVar()
+        const pixelized = pixelize(raw, u.planetPixels.mul(pixelScale)).toVar()
         pixelized.assign(rotateUv(pixelized, u.rotation.add(rotationOffset)))
         const uv = vec2(pixelized).toVar()
         const angle = atan(uv.x.sub(0.5), uv.y.sub(0.5)).mul(0.4).toVar()
@@ -69,12 +71,7 @@ export const createStarFlaresLayer = (v: LayerValues, u: StarFlaresUniforms): Me
 
         const alpha = float(0.0).toVar()
         If(float(1.0).sub(d).greaterThan(nc), () => {
-            If(nc.greaterThan(u.stormWidth.sub(u.stormDitherWidth).add(d))
-                .and(dith.or(u.shouldDither.lessThan(0.5))), () => {
-                alpha.assign(1.0)
-            }).ElseIf(nc.greaterThan(u.stormWidth.add(d)), () => {
-                alpha.assign(1.0)
-            })
+            If(nc.greaterThan(u.stormWidth.add(d)), () => { alpha.assign(1.0) })
         })
 
         const index = floor(n2.add(nc))
@@ -86,7 +83,7 @@ export const createStarFlaresLayer = (v: LayerValues, u: StarFlaresUniforms): Me
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    const mesh = new Mesh(new PlaneGeometry(1, 1), material)
+    const mesh = createDiscMesh(material, flareReach)
     mesh.scale.setScalar(v.quadScale)
     return mesh
 }

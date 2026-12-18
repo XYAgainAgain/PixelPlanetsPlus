@@ -12,7 +12,7 @@ import {
     effectiveChromaticAberration,
     withChromaticAberration,
 } from './effects'
-import { decodeSceneRecipe, encodeSceneRecipe } from './recipe'
+import { validateSceneRecipe } from './recipe'
 import { composeBand } from './raster'
 import type { SceneRecipeV2 } from './types'
 
@@ -66,7 +66,7 @@ describe('chromatic aberration', () => {
     it('never changes alpha and leaves fully transparent pixels untouched', () => {
         const pixels = row([0, 0, 0, 0], [200, 100, 50, 255], [0, 0, 0, 0])
         applyChromaticAberration(pixels, 3, 1, 1)
-        // Red borrowed from a transparent neighbor fades to 0, like the live filter over black.
+        // Red borrowed from a transparent neighbor fades to 0.
         expect(Array.from(pixels)).toEqual([0, 0, 0, 0, 0, 100, 0, 255, 0, 0, 0, 0])
     })
 
@@ -104,50 +104,22 @@ describe('chromatic aberration', () => {
         expect(whiteColumns(composite)).toHaveLength(10)
     })
 
-    it('rides in the flag byte, so turning it on costs a scene link nothing', () => {
-        const plain = encodeSceneRecipe(recipe())
-        const on = encodeSceneRecipe(recipe({ effects: withChromaticAberration([], true) }))
-        const off = encodeSceneRecipe(recipe({ effects: withChromaticAberration([], false) }))
-        expect(on.length).toBe(plain.length)
-        expect(off.length).toBe(plain.length)
-        expect(chromaticAberrationSetting(decodeSceneRecipe(on).effects)).toBe(true)
-        expect(chromaticAberrationSetting(decodeSceneRecipe(off).effects)).toBe(false)
-        expect(chromaticAberrationSetting(decodeSceneRecipe(plain).effects)).toBeNull()
-    })
-
-    it('round-trips alongside other effects and keeps it last', () => {
-        const effects = withChromaticAberration([{ id: 'grain', version: 1, enabled: true, parameters: { amount: 0.5 } }], true)
-        const decoded = decodeSceneRecipe(encodeSceneRecipe(recipe({ effects })))
-        expect(decoded.effects).toEqual(effects)
-    })
-
     it('leaves noncanonical entries untouched through a composer edit and never applies them', () => {
         const parameterized = [{ id: 'chromaticAberration', version: 1, enabled: true, parameters: { strength: 3 } }]
         const entry = { id: 'chromaticAberration', version: 1, enabled: true, parameters: {} }
         const duplicated = [entry, { ...entry, enabled: false }]
         for (const effects of [parameterized, duplicated]) {
-            const decoded = decodeSceneRecipe(encodeSceneRecipe(recipe({ effects }))).effects
-            expect(withChromaticAberration(decoded, false)).toEqual(effects)
-            expect(chromaticAberrationSetting(decoded)).toBeNull()
-            expect(effectiveChromaticAberration(recipe({ effects: decoded }), 1920)).toBe(0)
+            const kept = validateSceneRecipe(recipe({ effects })).effects
+            expect(withChromaticAberration(kept, false)).toEqual(effects)
+            expect(chromaticAberrationSetting(kept)).toBeNull()
+            expect(effectiveChromaticAberration(recipe({ effects: kept }), 1920)).toBe(0)
         }
     })
 
     it('still toggles the canonical entry in place', () => {
         const effects = withChromaticAberration([{ id: 'grain', version: 1, enabled: true, parameters: {} }], true)
-        const toggled = withChromaticAberration(decodeSceneRecipe(encodeSceneRecipe(recipe({ effects }))).effects, false)
+        const toggled = withChromaticAberration(effects, false)
         expect(toggled).toEqual([effects[0], { ...effects[1], enabled: false }])
         expect(chromaticAberrationSetting(toggled)).toBe(false)
-    })
-
-    it('keeps duplicate entries generic so the link still decodes', () => {
-        const entry = { id: 'chromaticAberration', version: 1, enabled: true, parameters: {} }
-        const effects = [entry, { ...entry, enabled: false }]
-        expect(decodeSceneRecipe(encodeSceneRecipe(recipe({ effects }))).effects).toEqual(effects)
-    })
-
-    it('keeps a parameterized or future version as a generic effect', () => {
-        const effects = [{ id: 'chromaticAberration', version: 2, enabled: true, parameters: { strength: 2 } }]
-        expect(decodeSceneRecipe(encodeSceneRecipe(recipe({ effects }))).effects).toEqual(effects)
     })
 })

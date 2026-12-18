@@ -4,8 +4,6 @@ import { pixelize, planetUv } from '../common'
 import type { UF } from '../common'
 import type { LayerValues } from '../values'
 
-/* BlackHole/BlackHole.gdshader: a purely radial core with two photon-ring bands. */
-
 export interface BlackHoleCoreSharedUniforms {
     pixels: UF
 }

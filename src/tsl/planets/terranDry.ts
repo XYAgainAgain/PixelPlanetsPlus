@@ -1,43 +1,69 @@
-import { Group, Vector2 } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
-import { getMultiplier } from '../common'
+import { createLightRig } from '../lightRig'
+import { createLayerTuning } from '../knobs'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
 import { createDryTerranLayer, createDryTerranUniforms } from '../layers/dryTerran'
+import { createCloudLayer, createCloudUniforms } from '../layers/cloudLayer'
+import { SEEDED_COVERS, anchored, anchoredCover } from '../covers'
 import { PLANETS } from '../values'
 
 export const terranDryMetadata = PLANETS.terranDry
-const [LAND] = terranDryMetadata.layers
+const [LAND, DUST] = terranDryMetadata.layers
 
-const LAND_TIME = getMultiplier(LAND.size, LAND.timeSpeed) * LAND.timeK
+// The dust field's cutoff at Cover 0, above the field's limit of 0.9375 at any Detail, then at Cover 1
+export const CLEAR = 0.94
+const STORM = 0.28
+// The seeded look: this map sets each seed's cutoff between 0.78 and 0.28.
+const seededCutoff = (threshold: number): number => 0.78 - 0.5 * (1 - threshold)
 
 export const createTerranDryUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(100.0),
         rotation: uniform(0.0),
-        lightOrigin: uniform(new Vector2(...LAND.lightOrigin)),
-        seed: uniform(convertSeed(rootSeed)),
+        rig: createLightRig(),
+        seed: seedUniform(rootSeed),
     }
     const land = createDryTerranUniforms(LAND, shared)
-    return { ...shared, land }
+    const dust = createCloudUniforms(DUST, shared)
+    dust.cloudCover.value = seededCutoff(SEEDED_COVERS.terranDry(rootSeed))
+    return { ...shared, tuning: createLayerTuning(terranDryMetadata.layers), land, dust }
 }
 export type TerranDryUniforms = ReturnType<typeof createTerranDryUniforms>
 
 export const reseedTerranDry = (u: TerranDryUniforms, rootSeed: number): void => {
-    u.seed.value = convertSeed(rootSeed)
+    u.seed.value.set(...convertSeed(rootSeed))
 }
 
 export const updateTerranDryTime = (u: TerranDryUniforms, t: number): void => {
-    u.land.time.value = t * LAND_TIME
+    const [land, dust] = u.tuning.layers
+    u.land.time.value = t * layerRate(land)
+    u.dust.time.value = t * layerRate(dust)
 }
 
 export const setTerranDryCustomTime = (u: TerranDryUniforms, t: number): void => {
-    u.land.time.value = t * getMultiplier(LAND.size, LAND.timeSpeed)
+    const [land, dust] = u.tuning.layers
+    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
+    u.dust.time.value = t * getMultiplier(dust.size, dust.timeSpeed)
+}
+
+const buildTerranDryLayers = (u: TerranDryUniforms) => {
+    const [land, dust] = u.tuning.layers
+    return [
+        createDryTerranLayer(land, u.land),
+        createCloudLayer(dust, u.dust),
+    ]
 }
 
 export const createTerranDry = (rootSeed: number) => {
     const uniforms = createTerranDryUniforms(rootSeed)
-    const terranDry = new Group()
-    terranDry.add(createDryTerranLayer(LAND, uniforms.land))
-
-    return { group: terranDry, uniforms }
+    const knob = anchoredCover(SEEDED_COVERS.terranDry, (step, seeded) => {
+        uniforms.dust.cloudCover.value = anchored(step, CLEAR, seededCutoff(seeded), STORM)
+    })
+    return {
+        ...knob,
+        uniforms,
+        buildLayers: () => buildTerranDryLayers(uniforms),
+        phasePerQuad: () => layerPhasePerQuad(uniforms.tuning.layers[0]),
+    }
 }

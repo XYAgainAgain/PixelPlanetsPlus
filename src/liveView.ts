@@ -8,21 +8,30 @@ import {
     PlaneGeometry,
     RenderTarget,
     Scene,
+    type Camera,
+    type Material,
     type WebGPURenderer,
 } from 'three/webgpu'
 import { texture, uv } from 'three/tsl'
-import { bodyFrameCells, bodyFrameExtent } from './export/layout'
-import type { PlanetRuntime } from './tsl/registry'
+import { bodyFrameCells, bodyFrameExtent, framingScale } from './export/layout'
+import { buildFailed, lossWait } from './gpu'
+import { holdWhileBuilding, type PlanetRuntime } from './tsl/registry'
+import type { PlanetKnobs } from './tsl/settings'
+import type { PlanetValues } from './tsl/values'
 
-/* The body renders into its own square target at its art grid, exactly like an export frame, and a nearest
-   quad places it on the stage: Pixels never resizes the canvas, and live dither matches exported dither. */
+/* The body renders into a square target at its art grid like an export frame, so live dither matches exported dither. */
 export interface LiveView {
-    readonly scene: Scene
-    readonly camera: PerspectiveCamera
-    // Frames the planet like the export runtime does and sizes the target to its pixel grid.
-    syncBody: (planet: PlanetRuntime, framing: number, maxSide: number) => void
-    render: (renderer: WebGPURenderer) => void
-    compile: (renderer: WebGPURenderer) => Promise<void>
+    show: (planet: PlanetRuntime) => void
+    // Mirrors the export runtime's framing; maxSide caps the target side.
+    syncBody: (maxSide: number) => void
+    /* Returns false while shaders build. A failed build also keeps the last picture. */
+    render: (renderer: WebGPURenderer) => boolean
+    /* Rejects when a shader fails or the device is lost. */
+    build: (renderer: WebGPURenderer) => Promise<void>
+    /* Grows on a finished build or refit, which triggers a redraw. */
+    revision: () => number
+    /* True from a failed build until a later planet draws */
+    failed: () => boolean
     dispose: () => void
 }
 
@@ -30,61 +39,209 @@ export interface LiveView {
 export const liveTargetSide = (frameCells: number, maxSide: number): number =>
     Math.max(1, Math.min(maxSide, frameCells))
 
-export const createLiveView = (camera: PerspectiveCamera): LiveView => {
-    const scene = new Scene()
-    const bodyCamera = new PerspectiveCamera(75, 1, 0.1, 100000)
-    bodyCamera.position.z = 1
-    const cameraHeight = 2 * Math.tan((bodyCamera.fov * Math.PI) / 360)
+
+const SLOW_BUILD = 3000
+
+const createTarget = (depthBuffer: boolean): RenderTarget => {
     const target = new RenderTarget(1, 1, {
-        depthBuffer: false,
+        depthBuffer,
         stencilBuffer: false,
         minFilter: NearestFilter,
         magFilter: NearestFilter,
         generateMipmaps: false,
     })
     target.texture.colorSpace = LinearSRGBColorSpace
+    return target
+}
 
-    // Copies the premultiplied target straight through, so the canvas holds the same values it always did.
+interface Picture {
+    target: RenderTarget
+    metadata: PlanetValues
+    extent: number
+    knobs: PlanetKnobs
+}
+
+interface Builds {
+    renderer: WebGPURenderer
+    ready: WeakSet<Material>
+    failed: WeakSet<Material>
+    building: Map<Material, Promise<void>>
+    // Shared by all callers until something new starts, so per-frame calls add no listeners.
+    batch: Promise<void> | null
+}
+
+export const createLiveView = (camera: PerspectiveCamera): LiveView => {
+    const scene = new Scene()
+    const bodyCamera = new PerspectiveCamera(75, 1, 0.1, 100000)
+    bodyCamera.position.z = 1
+    const cameraHeight = 2 * Math.tan((bodyCamera.fov * Math.PI) / 360)
+    const flatTarget = createTarget(false)
+    const solidTarget = createTarget(true)
+    const targetOf = ({ metadata }: PlanetRuntime): RenderTarget => metadata.solid === true || metadata.depthBuffer === true ? solidTarget : flatTarget
+
     // Render-target UVs are y-down in three on both backends, and the plane's are y-up, hence the flip.
     const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false })
-    material.fragmentNode = texture(target.texture, uv().flipY())
+    const source = texture(flatTarget.texture, uv().flipY())
+    material.fragmentNode = source
     material.blending = NoBlending
     const geometry = new PlaneGeometry(1, 1)
     const quad = new Mesh(geometry, material)
     const blitScene = new Scene()
     blitScene.add(quad)
 
+    let planet: PlanetRuntime | null = null
+    let maxTargetSide = 1
+    let picture: Picture | null = null
+    let revision = 0
+    let builds: Builds | null = null
+    let failureShown = false
+
+    const buildsOf = (renderer: WebGPURenderer): Builds => {
+        if (builds?.renderer !== renderer) {
+            builds = { renderer, ready: new WeakSet(), failed: new WeakSet(), building: new Map(), batch: null }
+            picture = null
+            failureShown = false
+        }
+        return builds
+    }
+
+    const startBuild = ({ renderer, ready, failed, building }: Builds, mesh: Mesh, view: Camera, home: Scene): void => {
+        const layer = mesh.material as Material
+        const build = renderer.compileAsync(mesh, view, home).then(() => buildFailed(renderer, layer), (error: unknown) => {
+            console.error(error)
+            return true
+        }).then((broken) => {
+            if (broken) console.error('A shader failed to build, so the live view keeps its last picture.')
+            building.delete(layer)
+            ;(broken ? failed : ready).add(layer)
+            revision += 1
+        })
+        building.set(layer, build)
+        holdWhileBuilding(mesh, build)
+    }
+
+    const visibleMeshes = (): Mesh[] => {
+        const meshes: Mesh[] = []
+        scene.traverseVisible((object) => {
+            if (object instanceof Mesh) meshes.push(object)
+        })
+        return meshes
+    }
+    const unsettledMeshes = ({ ready, failed }: Builds): Mesh[] => visibleMeshes().filter(({ material }) =>
+        !ready.has(material as Material) && !failed.has(material as Material))
+    const anyFailed = ({ failed }: Builds): boolean =>
+        failed.has(material) || visibleMeshes().some((mesh) => failed.has(mesh.material as Material))
+
+    const startBuilds = (state: Builds): Promise<void> => {
+        const { renderer, ready, failed, building } = state
+        const meshes = unsettledMeshes(state)
+        const waiting = meshes.filter((mesh) => !building.has(mesh.material as Material))
+        if (planet && waiting.length > 0) {
+            const target = targetOf(planet)
+            const { depth } = renderer
+            scene.updateMatrixWorld()
+            renderer.setRenderTarget(target)
+            // compileAsync in three r186 reads the renderer's depth setting, so a mismatch builds each pipeline twice.
+            renderer.depth = target.depthBuffer
+            try {
+                // One call per layer; a single call builds them in sequence.
+                for (const mesh of waiting) startBuild(state, mesh, bodyCamera, scene)
+            } finally {
+                // Exports may render while shaders build.
+                renderer.setRenderTarget(null)
+                renderer.depth = depth
+            }
+        }
+        const firstBlit = !ready.has(material) && !failed.has(material) && !building.has(material)
+        if (firstBlit) startBuild(state, quad, camera, blitScene)
+        if (waiting.length === 0 && !firstBlit && state.batch) return state.batch
+        const slow = window.setTimeout(() => {
+            console.warn('Shaders are still building, so the last picture stays up.')
+        }, SLOW_BUILD)
+        const layers = [...meshes.map((mesh) => mesh.material as Material), material]
+        const loss = lossWait(renderer)
+        const batch = Promise.race([Promise.all(layers.map((layer) => building.get(layer))), loss.lost]).then(() => {
+            if (anyFailed(state)) throw new Error('A shader failed to build.')
+        }).finally(() => {
+            loss.release()
+            window.clearTimeout(slow)
+            if (state.batch === batch) state.batch = null
+        })
+        batch.catch(() => {})
+        state.batch = batch
+        return batch
+    }
+
+    const build = (renderer: WebGPURenderer): Promise<void> => {
+        try {
+            return startBuilds(buildsOf(renderer))
+        } catch (error: unknown) {
+            const failedStart = Promise.reject(error instanceof Error ? error : new Error(String(error)))
+            failedStart.catch(() => {})
+            return failedStart
+        }
+    }
+
+    const draw = (renderer: WebGPURenderer, shown: PlanetRuntime): void => {
+        const target = targetOf(shown)
+        const knobs = shown.knobs()
+        const side = liveTargetSide(bodyFrameCells(shown.metadata, shown.pixels.value, knobs), maxTargetSide)
+        const extent = bodyFrameExtent(shown.metadata, shown.pixels.value, knobs)
+        // A pulsar's frame follows its knobs, so it is fitted on every draw.
+        shown.group.scale.setScalar(cameraHeight / extent)
+        target.setSize(side, side)
+        shown.prepareFrame?.(renderer, bodyCamera, side)
+        renderer.setClearColor(0x000000, 0)
+        renderer.setRenderTarget(target)
+        try {
+            renderer.render(scene, bodyCamera)
+        } finally {
+            renderer.setRenderTarget(null)
+        }
+        if (picture && picture.target !== target) picture.target.dispose()
+        picture = { target, metadata: shown.metadata, extent, knobs }
+        failureShown = false
+    }
+
+    const fitBody = (): void => {
+        planet?.group.scale.setScalar(cameraHeight / bodyFrameExtent(planet.metadata, planet.pixels.value, planet.knobs()))
+        revision += 1
+    }
+
     return {
-        scene,
-        camera,
-        syncBody: (planet, framing, maxSide) => {
-            const extent = bodyFrameExtent(planet.metadata, planet.pixels.value)
-            planet.group.scale.setScalar(cameraHeight / extent)
-            quad.scale.setScalar(extent * framing)
-            const side = liveTargetSide(bodyFrameCells(planet.metadata, planet.pixels.value), maxSide)
-            target.setSize(side, side)
+        show: (next) => {
+            planet?.group.removeFromParent()
+            planet = next
+            scene.add(next.group)
+            fitBody()
+        },
+        syncBody: (maxSide) => {
+            maxTargetSide = maxSide
+            fitBody()
         },
         render: (renderer) => {
-            renderer.setClearColor(0x000000, 0)
-            renderer.setRenderTarget(target)
-            try {
-                renderer.render(scene, bodyCamera)
-            } finally {
-                renderer.setRenderTarget(null)
+            const state = buildsOf(renderer)
+            const settled = (state.ready.has(material) || state.failed.has(material)) && unsettledMeshes(state).length === 0
+            const ready = settled && !anyFailed(state)
+            // startBuild logs each failure, and the batch already has a catch.
+            if (!settled) void build(renderer)
+            else if (ready && planet) draw(renderer, planet)
+            else if (!ready) failureShown = true
+            // A resize clears the canvas, so the last picture is re-blitted while shaders build.
+            if (picture) {
+                source.value = picture.target.texture
+                quad.scale.setScalar(picture.extent * framingScale(picture.metadata, camera.aspect, picture.knobs))
+                renderer.setClearColor(0x000000, 0)
+                renderer.render(blitScene, camera)
             }
-            renderer.render(blitScene, camera)
+            return settled
         },
-        compile: async (renderer) => {
-            renderer.setRenderTarget(target)
-            try {
-                await renderer.compileAsync(scene, bodyCamera)
-            } finally {
-                renderer.setRenderTarget(null)
-            }
-            await renderer.compileAsync(blitScene, camera)
-        },
+        build,
+        revision: () => revision,
+        failed: () => failureShown,
         dispose: () => {
-            target.dispose()
+            flatTarget.dispose()
+            solidTarget.dispose()
             material.dispose()
             geometry.dispose()
         },

@@ -1,0 +1,171 @@
+/* Nebula Indigo, the default theme */
+@theme static {
+  --color-void: #070614;
+  --color-panel: #0f0d24;
+  --color-card: #161333;
+  --color-well: #0a081a;
+  --color-control: #201c45;
+  --color-control-hover: #2b265c;
+  --color-line: #423b7a;
+  /* Field, switch, and slider edges: 3:1 on a card */
+  --color-field-line: #6a60b5;
+  --color-line-strong: #7368c2;
+  --color-bevel-hi: #302a63;
+  --color-bevel-lo: #080614;
+  --color-drop: #020208;
+
+  --color-ink: #f0eeff;
+  --color-ink-muted: #b3addb;
+  --color-ink-dim: #928bbf;
+
+  --color-accent: #8c7dff;
+  --color-accent-bright: #c5bdff;
+  --color-accent-deep: #2c246b;
+  --color-accent-ink: #ffffff;
+  --color-spark: #f6c453;
+  --color-spark-deep: #36280d;
+  --color-ok: #6ee7b7;
+  --color-ok-deep: #0f3026;
+  --color-danger: #ff7a90;
+  --color-danger-deep: #3b1320;
+  --color-switch: #c5bdff;
+  --color-switch-deep: #2c246b;
+
+  --color-readout: #cbc4ff;
+  --color-readout-line: #38316b;
+  --color-badge: #231d52;
+  --color-badge-ink: #cbc4ff;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+/* Hα Pink: Cosmorph's Hα accent, oklch(0.68 0.19 30), turned toward pink, with its [O III] teal */
+[data-theme='ha-pink'] {
+  --color-void: oklch(0.15 0.025 2);
+  --color-panel: oklch(0.178 0.036 2);
+  --color-card: oklch(0.21 0.044 2);
+  --color-well: oklch(0.158 0.028 2);
+  --color-control: oklch(0.255 0.059 2);
+  --color-control-hover: oklch(0.303 0.072 3);
+  --color-line: oklch(0.4 0.105 4);
+  --color-field-line: oklch(0.54 0.14 6);
+  --color-line-strong: oklch(0.585 0.155 7);
+  --color-bevel-hi: oklch(0.32 0.075 3);
+  --color-bevel-lo: oklch(0.135 0.022 2);
+  --color-drop: oklch(0.1 0.018 2);
+
+  --color-ink: oklch(0.97 0.014 5);
+  --color-ink-muted: oklch(0.82 0.06 5);
+  --color-ink-dim: oklch(0.715 0.085 5);
+
+  --color-accent: oklch(0.695 0.2 10);
+  --color-accent-bright: oklch(0.81 0.12 8);
+  --color-accent-deep: oklch(0.36 0.127 8);
+  --color-accent-ink: oklch(0.98 0.01 5);
+  --color-spark: oklch(0.87 0.13 92);
+  --color-spark-deep: oklch(0.3 0.055 85);
+  --color-ok: oklch(0.82 0.13 178);
+  --color-ok-deep: oklch(0.31 0.05 180);
+  --color-danger: oklch(0.7 0.21 28);
+  --color-danger-deep: oklch(0.24 0.085 26);
+  --color-switch: oklch(0.82 0.13 178);
+  --color-switch-deep: oklch(0.31 0.05 180);
+
+  --color-readout: oklch(0.82 0.13 178);
+  --color-readout-line: oklch(0.43 0.06 184);
+  --color-badge: oklch(0.29 0.085 6);
+  --color-badge-ink: oklch(0.86 0.09 7);
+}
+
+/* Phosphor */
+[data-theme='phosphor'] {
+  --color-void: #000000;
+  --color-panel: #000000;
+  --color-card: #000000;
+  --color-well: #000000;
+  --color-control: #041208;
+  --color-control-hover: #0a2411;
+  --color-line: #1e6b34;
+  --color-field-line: #258741;
+  --color-line-strong: #39d968;
+  --color-bevel-hi: #0f381b;
+  --color-bevel-lo: #000000;
+  --color-drop: #000000;
+
+  --color-ink: #e8fff0;
+  --color-ink-muted: #7ef29e;
+  --color-ink-dim: #46b866;
+
+  --color-accent: #39ff72;
+  --color-accent-bright: #b8ffcb;
+  --color-accent-deep: #082b12;
+  --color-accent-ink: #e8fff0;
+  --color-spark: #d9ffe5;
+  --color-spark-deep: #0b2413;
+  --color-ok: #39ff72;
+  --color-ok-deep: #072610;
+  --color-danger: #ff7a70;
+  --color-danger-deep: #2b0806;
+  --color-switch: #39ff72;
+  --color-switch-deep: #072610;
+
+  --color-readout: #39ff72;
+  --color-readout-line: #258741;
+  --color-badge: #041a0a;
+  --color-badge-ink: #8affaa;
+}
+
+/* CRT scanlines on the panel only; the stage and export preview show the art as is */
+[data-theme='phosphor'] .ui-panel {
+  position: relative;
+
+  @media (forced-colors: none) {
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      background: repeating-linear-gradient(to bottom, transparent 0 2px, rgb(57 255 114 / 0.04) 2px 3px);
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-theme],
+  :root {
+    --color-void: Canvas;
+    --color-panel: Canvas;
+    --color-card: Canvas;
+    --color-well: Canvas;
+    --color-control: Canvas;
+    --color-control-hover: Canvas;
+    --color-line: CanvasText;
+    --color-field-line: CanvasText;
+    --color-line-strong: CanvasText;
+    --color-bevel-hi: Canvas;
+    --color-bevel-lo: Canvas;
+    --color-drop: Canvas;
+    --color-ink: CanvasText;
+    --color-ink-muted: CanvasText;
+    --color-ink-dim: CanvasText;
+    --color-accent: Highlight;
+    --color-accent-bright: CanvasText;
+    --color-accent-deep: Highlight;
+    --color-accent-ink: HighlightText;
+    --color-spark: CanvasText;
+    --color-spark-deep: Canvas;
+    --color-ok: CanvasText;
+    --color-ok-deep: Canvas;
+    --color-danger: CanvasText;
+    --color-danger-deep: Canvas;
+    --color-switch: Highlight;
+    --color-switch-deep: Canvas;
+    --color-readout: CanvasText;
+    --color-readout-line: CanvasText;
+    --color-badge: Canvas;
+    --color-badge-ink: CanvasText;
+  }
+}

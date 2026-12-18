@@ -4,14 +4,15 @@ import {
     PerspectiveCamera,
     RenderTarget,
     Scene,
-    Vector2,
     type WebGPURenderer,
 } from 'three/webgpu'
-import { GpuLostError, type GpuBackend, type GpuHost } from '../gpu'
+import { GpuLostError, buildFailed, watchGpuErrors, type GpuBackend, type GpuHost } from '../gpu'
 import { Color } from '../palette'
-import { PLANET_FACTORIES, createPlanet, type PlanetRuntime } from '../tsl/registry'
+import { PLANET_FACTORIES, createPlanet, type FrameTiming, type PlanetRuntime } from '../tsl/registry'
+import { DEFAULT_LOOK } from '../tsl/settings'
 import { PLANETS } from '../tsl/values'
-import { bodyFrameExtent, bodyLocalToLightUv, canonicalFrameSize } from './layout'
+import { bodyFrameExtent, canonicalFrameSize, tiltRadians } from './layout'
+import { ditherModeOf, lightsOf } from './sceneLook'
 import { abortable, submitWhilePending } from './serialQueue'
 import type { RenderProgress, SceneRecipeV2 } from './types'
 
@@ -20,9 +21,9 @@ export { bodyLocalToLightUv, lightUvToBodyLocal } from './layout'
 export type ExportBackend = GpuBackend
 export type RenderProgressListener = (progress: RenderProgress) => void
 
-const exportRenderError = (details: string): Error => Object.assign(
+const exportRenderError = (details: string, technical?: string): Error => Object.assign(
     new Error('Something went wrong while rendering the export.'),
-    { cause: new Error(details), details },
+    { cause: new Error(technical ?? details), details },
 )
 
 export interface ExportFrame {
@@ -35,6 +36,8 @@ export interface RenderFrameOptions {
     requestId: string
     signal?: AbortSignal
     onProgress?: RenderProgressListener
+    // Overrides the session's timing for this frame; null renders a still.
+    timing?: FrameTiming | null
 }
 
 export interface ExportSession {
@@ -43,6 +46,7 @@ export interface ExportSession {
     readonly generation: number
     readonly width: number
     readonly height: number
+    /* A still's phase is in live units; an animation frame's is 0–1 of its loop. */
     renderFrame: (phase: number, options: RenderFrameOptions) => Promise<ExportFrame>
     setIsolatedLayer: (layerId: string | null) => void
     visibleLayerIds: () => readonly string[]
@@ -51,26 +55,24 @@ export interface ExportSession {
 
 export interface CreateExportSessionOptions {
     signal?: AbortSignal
+    // See animationTiming in timing.ts; without it every frame is a still
+    timing?: FrameTiming
 }
 
 const throwIfAborted = (signal?: AbortSignal): void => {
     if (signal?.aborted) throw signal.reason ?? new DOMException('The export was canceled.', 'AbortError')
 }
 
-const disposeRuntime = (runtime: PlanetRuntime): void => {
-    runtime.group.traverse((object) => {
-        if (!(object instanceof Mesh)) return
-        object.geometry.dispose()
-        const materials = Array.isArray(object.material) ? object.material : [object.material]
-        for (const material of materials) material.dispose()
-    })
-    runtime.group.removeFromParent()
+const applyLights = (runtime: PlanetRuntime, recipe: SceneRecipeV2): void => {
+    const lights = lightsOf(recipe)
+    if (lights) runtime.lights?.set(lights)
 }
 
 const applyRecipe = (runtime: PlanetRuntime, recipe: SceneRecipeV2): void => {
     runtime.pixels.value = recipe.pixels
-    runtime.rotation.value = recipe.body.rotation
-    runtime.setDither(recipe.dither)
+    runtime.rotation.value = tiltRadians(recipe.body.rotation)
+    runtime.setDither(ditherModeOf(recipe))
+    runtime.setLook(recipe.look ?? DEFAULT_LOOK)
     runtime.palette.setColors(recipe.palette.flat().map(Color.fromHex))
 
     const layerIndices = new Map(runtime.metadata.layers.map((layer, index) => [layer.node, index]))
@@ -80,9 +82,7 @@ const applyRecipe = (runtime: PlanetRuntime, recipe: SceneRecipeV2): void => {
         runtime.setLayerVisible(index, layer.visible)
     }
 
-    if (recipe.body.light && runtime.lightOrigin) {
-        runtime.lightOrigin.value.copy(new Vector2(...bodyLocalToLightUv(recipe.body.light)))
-    }
+    applyLights(runtime, recipe)
 }
 
 const straightenReadback = (
@@ -94,19 +94,27 @@ const straightenReadback = (
     const rowBytes = width * 4
     // WebGPU readbacks can pad each row to its required 256-byte alignment.
     const rowStride = height > 1 ? (source.byteLength - rowBytes) / (height - 1) : rowBytes
-    if (!Number.isInteger(rowStride) || rowStride < rowBytes) {
+    if (!Number.isInteger(rowStride / 4) || rowStride < rowBytes) {
         throw exportRenderError(`Invalid RGBA8 readback layout: ${source.byteLength} bytes for ${width}x${height}.`)
     }
     const output = new Uint8ClampedArray(rowBytes * height)
+    const sourceTexels = new Uint32Array(source.buffer, source.byteOffset, source.byteLength / 4)
+    const outputTexels = new Uint32Array(output.buffer)
     for (let sourceY = 0; sourceY < height; sourceY += 1) {
         const targetY = flipY ? height - sourceY - 1 : sourceY
-        for (let x = 0; x < rowBytes; x += 4) {
-            const sourceOffset = sourceY * rowStride + x
-            const targetOffset = targetY * rowBytes + x
-            const alpha = source[sourceOffset + 3]!
-            output[targetOffset + 3] = alpha
+        for (let x = 0; x < width; x += 1) {
+            const sourceTexel = sourceY * rowStride / 4 + x
+            const targetTexel = targetY * width + x
+            const alpha = source[sourceTexel * 4 + 3]!
             if (alpha === 0) continue
-            // Render-target readback is premultiplied, so recover display-ready RGB before composition.
+            if (alpha === 255) {
+                outputTexels[targetTexel] = sourceTexels[sourceTexel]!
+                continue
+            }
+            const sourceOffset = sourceTexel * 4
+            const targetOffset = targetTexel * 4
+            output[targetOffset + 3] = alpha
+            // Readback is premultiplied
             const scale = 255 / alpha
             output[targetOffset] = Math.round(source[sourceOffset]! * scale)
             output[targetOffset + 1] = Math.round(source[sourceOffset + 1]! * scale)
@@ -116,8 +124,7 @@ const straightenReadback = (
     return output
 }
 
-/* Firefox only notices finished GPU work on a 100 ms timer unless something is submitted (Bugzilla 1870699),
-   and the live loop is frozen during exports, so empty submits keep readbacks from idling on that timer. */
+/* Firefox notices finished GPU work only on a 100 ms timer unless something is submitted (Bugzilla 1870699); the live loop is frozen during exports. */
 const nudgeWhilePending = (renderer: WebGPURenderer, pending: Promise<unknown>, lost: AbortSignal): void => {
     const device = (renderer.backend as unknown as { device?: { queue: { submit: (buffers: []) => void } } }).device
     if (device) submitWhilePending(() => { device.queue.submit([]) }, pending, lost, 5)
@@ -132,48 +139,61 @@ export const createExportSession = async (
     const planetName = PLANETS[recipe.celestialType].name
     const factory = PLANET_FACTORIES.find((entry) => entry.metadata.name === planetName)
     if (!factory) throw new Error(`unknown celestial body: ${recipe.celestialType}`)
-    // Bound to one device generation: after a loss its GPU resources are gone, so it fails instead of limping on.
+    // Bound to one device generation; fails after a loss
     const context = gpu.current()
     throwIfAborted(context.lost)
-    const width = canonicalFrameSize(recipe.celestialType, recipe.pixels)
+    const width = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs)
     const height = width
     let runtime: PlanetRuntime | undefined
     let target: RenderTarget | undefined
 
     try {
-        runtime = createPlanet(planetName, recipe.seed)
+        runtime = createPlanet(planetName, recipe.seed, recipe.knobs)
         applyRecipe(runtime, recipe)
+        if (runtime.solid) await abortable(abortable(runtime.solid.ready(), options.signal), context.lost)
 
         const scene = new Scene()
         const camera = new PerspectiveCamera(75, 1, 0.1, 100000)
         camera.position.z = 1
         const cameraHeight = 2 * Math.tan((camera.fov * Math.PI) / 360)
-        runtime.group.scale.setScalar(cameraHeight / bodyFrameExtent(runtime.metadata, recipe.pixels))
+        runtime.group.scale.setScalar(cameraHeight / bodyFrameExtent(runtime.metadata, recipe.pixels, recipe.knobs))
         scene.add(runtime.group)
 
-        target = new RenderTarget(width, height, { depthBuffer: false, stencilBuffer: false })
+        const { solid = false, depthBuffer = false } = runtime.metadata
+        target = new RenderTarget(width, height, { depthBuffer: solid || depthBuffer, stencilBuffer: false })
         target.texture.colorSpace = LinearSRGBColorSpace
         let disposed = false
         let disposeRequested = false
         const disposedError = (): Error => new Error('The export session has been disposed.')
         const lostError = (): unknown => context.lost.reason ?? new GpuLostError()
 
-        // Frees only what this session owns; the shared renderer outlives every export.
+        // Leaves the shared renderer, which outlives every export
         const destroy = (): void => {
             if (disposed) return
             disposed = true
             target?.dispose()
-            disposeRuntime(runtime!)
+            runtime!.dispose()
             target = undefined
             runtime = undefined
         }
 
-        // Deferred while live: three's readback keeps using the target after a canceled caller stops waiting.
+        // Deferred while live: three.js's readback uses the target after a canceled caller stops waiting
         const dispose = (): void => {
             if (disposeRequested) return
             disposeRequested = true
             if (context.lost.aborted) destroy()
             else void context.queue.idle().then(destroy)
+        }
+
+        // Read in the render's turn only: a later read can see a live build's verdict on a shared pipeline.
+        const failedLayer = (renderer: WebGPURenderer): Mesh | null => {
+            let found: Mesh | null = null
+            scene.traverse((object) => {
+                if (found || !(object instanceof Mesh)) return
+                const materials: object[] = Array.isArray(object.material) ? object.material : [object.material]
+                if (materials.some((material) => buildFailed(renderer, material))) found = object
+            })
+            return found
         }
 
         return {
@@ -201,7 +221,9 @@ export const createExportSession = async (
                 if (disposeRequested) throw disposedError()
                 throwIfAborted(frameOptions.signal)
                 if (context.lost.aborted || gpu.current() !== context) throw lostError()
-                const release = await abortable(context.queue.acquire(frameOptions.signal), context.lost)
+                // The queue must see device loss, so a waiter that gives up hands its slot on in order.
+                const waiting = frameOptions.signal ? AbortSignal.any([frameOptions.signal, context.lost]) : context.lost
+                const release = await context.queue.acquire(waiting)
                 let readbackWork: Promise<unknown> | null = null
                 try {
                     if (disposeRequested) throw disposedError()
@@ -209,23 +231,33 @@ export const createExportSession = async (
                     throwIfAborted(context.lost)
                     frameOptions.onProgress?.({ requestId: frameOptions.requestId, stage: 'render', completed: 0, total: 1 })
 
-                    const activeRuntime = runtime!
-                    activeRuntime.rotation.value = 0
-                    activeRuntime.setExportPhase(phase)
-                    activeRuntime.rotation.value += recipe.body.rotation
-                    // Reapplied per frame: the preview session mutates recipe.body between renders.
-                    if (recipe.body.light && activeRuntime.lightOrigin) {
-                        activeRuntime.lightOrigin.value.set(...bodyLocalToLightUv(recipe.body.light))
-                    }
                     const { renderer } = context
-                    // Each pass sets its own state; the live loop skips its frames while this slot is held.
-                    renderer.setClearColor(0x000000, 0)
-                    renderer.setRenderTarget(target!)
+                    const activeRuntime = runtime!
+                    const timing = frameOptions.timing === undefined ? options.timing : frameOptions.timing ?? undefined
+                    activeRuntime.rotation.value = 0
+                    if (timing) activeRuntime.setExportPhase(phase)
+                    else activeRuntime.setStillPhase(phase)
+                    activeRuntime.rotation.value += tiltRadians(recipe.body.rotation)
+                    // Reapplied per frame: the preview session mutates recipe.body between renders.
+                    applyLights(activeRuntime, recipe)
+                    /* Everything submits in this one turn, so the scopes catch only this frame's pipeline errors. */
+                    const closeScopes = watchGpuErrors(renderer)
+                    let broken: Mesh | null = null
+                    let scoped: Promise<string | null>
                     try {
-                        renderer.clear()
-                        renderer.render(scene, camera)
+                        activeRuntime.prepareFrame?.(renderer, camera, width, timing)
+                        renderer.setClearColor(0x000000, 0)
+                        renderer.setRenderTarget(target!)
+                        try {
+                            renderer.clear()
+                            renderer.render(scene, camera)
+                        } finally {
+                            renderer.setRenderTarget(null)
+                        }
+                        // three.js skips a layer whose pipeline failed, which raises no error
+                        broken = failedLayer(renderer)
                     } finally {
-                        renderer.setRenderTarget(null)
+                        scoped = closeScopes()
                     }
                     const pending = renderer.readRenderTargetPixelsAsync(target!, 0, 0, width, height)
                     readbackWork = pending
@@ -235,6 +267,13 @@ export const createExportSession = async (
                     throwIfAborted(frameOptions.signal)
                     if (!(readback instanceof Uint8Array)) {
                         throw exportRenderError(`Expected RGBA8 readback, received ${readback.constructor.name}.`)
+                    }
+                    const gpuError = await abortable(abortable(scoped, frameOptions.signal), context.lost)
+                    if (disposeRequested) throw disposedError()
+                    throwIfAborted(frameOptions.signal)
+                    throwIfAborted(context.lost)
+                    if (broken || gpuError !== null) {
+                        throw exportRenderError(`A shader failed to build for ${planetName} (${broken?.name || 'unnamed layer'}).`, gpuError ?? undefined)
                     }
                     const pixels = straightenReadback(readback, width, height, context.backend === 'webgl')
                     frameOptions.onProgress?.({ requestId: frameOptions.requestId, stage: 'render', completed: 1, total: 1 })
@@ -247,7 +286,7 @@ export const createExportSession = async (
         }
     } catch (error) {
         target?.dispose()
-        if (runtime) disposeRuntime(runtime)
+        runtime?.dispose()
         throw error
     }
 }

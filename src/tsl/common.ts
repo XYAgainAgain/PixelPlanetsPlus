@@ -1,58 +1,69 @@
 import {
-    Fn, Loop, abs, dFdx, float, vec2, floor, fract, sin, dot, mix, mod, sqrt, step,
-    length, smoothstep, cos, min, positionGeometry, screenCoordinate, select,
+    Fn, If, Loop, float, vec2, vec4, floor, fract, sin, dot, mix, mod, sqrt, step,
+    length, smoothstep, cos, min, positionGeometry, uniform,
 } from 'three/tsl'
-import type { Node, UniformNode, Vector2 as V2, Vector4 as V4 } from 'three/webgpu'
+import { Vector3 } from 'three/webgpu'
+import type { Node, UniformNode, Vector4 as V4 } from 'three/webgpu'
+import { GODOT_DIRECTION, convertSeed } from '../rng'
+import type { LayerValues } from './values'
 
-/* Generic node handles: every concrete TSL node assigns to Node<"type"> */
 export type NF = Node<'float'>
 export type NV2 = Node<'vec2'>
+export type NV3 = Node<'vec3'>
+export type NV4 = Node<'vec4'>
 
-/* Uniform handles for layer uniform bundles, matching what uniform() returns */
 export type UF = UniformNode<'float', number>
-export type UV2 = UniformNode<'vec2', V2>
+export type UI = UniformNode<'int', number>
+export type UV3 = UniformNode<'vec3', Vector3>
 export type UV4 = UniformNode<'vec4', V4>
 
-/* All helpers are line-for-line ports of the Godot shaders at
-   .dev/refs/PixelPlanets-godot/. Godot values are canonical; do not "improve" them. */
-
-/* Godot's UV space: y-down, [0,1] across a PlaneGeometry(1,1) quad, so every .tscn value
-   (light_origin, rotation, droop) applies verbatim. Oversized layers (rings ×3, star blobs ×2)
-   use mesh.scale so UV stays [0,1] across the whole extent, exactly like Godot's ColorRects;
-   only the atmosphere's overhang geometry deliberately runs past [0,1]. */
+/* Godot's y-down UV, 0–1 across the quad; oversized layers keep it through mesh.scale */
 export const planetUv = Fn(() => {
     return vec2(positionGeometry.x.add(0.5), float(0.5).sub(positionGeometry.y))
 })
 
-// Godot quantizes with no +0.5, keeping the grid symmetric about disc center (S11)
+// No +0.5, as in Godot: the grid stays symmetric about the center
 export const pixelize = Fn(([uv, pixels]: [NV2, NF]) => {
     return floor(uv.mul(pixels)).div(pixels)
 })
 
-/* How rand() wraps its lattice: 'planet' fakes a far side via vec2(2,1)*round(size),
-   'simple' wraps square, 'none' never tiles (only Galaxy and Asteroid). */
-export type NoiseTiling = 'planet' | 'simple' | 'none'
+export const seedUniform = (rootSeed: number): UV3 => uniform(new Vector3(...convertSeed(rootSeed)))
+
+/* 'planet' wraps 2:1 to fake a far side, 'simple' wraps square, 'none' never tiles. 'doubling' (not Godot's) doubles its square per octave. */
+export type NoiseTiling = 'planet' | 'simple' | 'none' | 'doubling'
 export interface NoiseSpec {
-    // 15.5453 everywhere except Terran Dry and the Ice World lakes, which use 43758.5453
+    // 15.5453, except 43758.5453 for Terran Dry and the Ice World lakes
     hash: number
     tiling: NoiseTiling
+    // A one-cell lattice hashes every point alike and flattens the noise; knobs.ts sets 2
+    minimumPeriod?: number
+    // Mean of the octaves Detail removed (negative when added); live layers only
+    octaveBias?: UF
+    // Hash direction from the seed; Godot seeds keep a literal, since a uniform rounds a few pixels differently
+    seeded?: boolean
 }
 
-// floor(size+0.5), because WGSL round() is round-half-even and Godot's round() is half-up
-const roundedSize = (size: NF): NF => floor(size.add(0.5))
+// floor(size+0.5): WGSL round() is half-even, Godot's is half-up
+export const roundedSize = (size: NF): NF => floor(size.add(0.5))
 
-export const makeRand = (spec: NoiseSpec) => Fn(([coord, seed, size]: [NV2, NF, NF]) => {
-    const c = spec.tiling === 'none'
-        ? vec2(coord)
-        : spec.tiling === 'planet'
-            ? mod(coord, vec2(2.0, 1.0).mul(roundedSize(size)))
-            : mod(coord, vec2(1.0, 1.0).mul(roundedSize(size)))
-    return fract(sin(dot(c.xy, vec2(12.9898, 78.233))).mul(spec.hash).mul(seed))
-})
+const latticePeriod = (size: NF, { tiling, minimumPeriod }: NoiseSpec): NV2 => {
+    const cells = roundedSize(size)
+    const period = (tiling === 'planet' ? vec2(2.0, 1.0) : vec2(1.0, 1.0)).mul(cells)
+    return minimumPeriod === undefined ? period : period.max(minimumPeriod)
+}
+
+export const makeRand = (spec: NoiseSpec) => {
+    // float32 sines times 43758 differ visibly between WebGPU and WebGL2, so only Godot seeds keep that hash
+    const hash = spec.seeded ? Math.min(spec.hash, 40) : spec.hash
+    return Fn(([coord, seed, size]: [NV2, NV3, NF]) => {
+        const c = spec.tiling === 'none' ? vec2(coord) : mod(coord, latticePeriod(size, spec))
+        return fract(sin(dot(c.xy, spec.seeded ? seed.yz : vec2(...GODOT_DIRECTION))).mul(hash).mul(seed.x))
+    })
+}
 
 export const makeValueNoise = (spec: NoiseSpec) => {
     const rand = makeRand(spec)
-    return Fn(([coord, seed, size]: [NV2, NF, NF]) => {
+    return Fn(([coord, seed, size]: [NV2, NV3, NF]) => {
         const i = floor(coord)
         const f = fract(coord)
         const a = rand(i, seed, size)
@@ -66,49 +77,43 @@ export const makeValueNoise = (spec: NoiseSpec) => {
     })
 }
 
-/* Octave count is compile-time (the values table drives it); Godot's OCTAVES uniform
-   only ever holds the scene-tuned constant anyway. */
-export const makeFbm = (octaves: number, spec: NoiseSpec) => {
+export const layerSize = (v: LayerValues, fallback: number): NF => v.nodes?.size ?? float(v.size ?? fallback)
+
+export const layerOctaves = (v: LayerValues, fallback: number): number | UI => v.nodes?.octaves ?? v.octaves ?? fallback
+
+export const makeFbm = (octaves: number | UI, spec: NoiseSpec) => {
     const noise = makeValueNoise(spec)
-    return Fn(([coord, seed, size]: [NV2, NF, NF]) => {
+    return Fn(([coord, seed, size]: [NV2, NV3, NF]) => {
         const value = float(0.0).toVar()
         const co = vec2(coord).toVar()
         const scale = float(0.5).toVar()
+        const cells = spec.tiling === 'doubling' ? roundedSize(size).toVar() : null
         Loop(octaves, () => {
-            value.addAssign(noise(co, seed, size).mul(scale))
+            value.addAssign(noise(co, seed, cells ?? size).mul(scale))
+            cells?.mulAssign(2.0)
             co.mulAssign(2.0)
             scale.mulAssign(0.5)
         })
-        return value
+        // Floored at 0: pow() and palette lookups break on negative noise
+        return spec.octaveBias ? value.add(spec.octaveBias).max(0.0) : value
     })
 }
 
-/* The Leukbaars circle noise shared by the cloud and gas shaders. Craters and StarBlobs
-   carry their own variants; those stay local to their layers. */
+/* Leukbaars circle noise */
 export const makeCircleNoise = (spec: NoiseSpec) => {
     const rand = makeRand(spec)
-    return Fn(([uvIn, seed, size]: [NV2, NF, NF]) => {
+    return Fn(([uvIn, seed, size]: [NV2, NV3, NF]) => {
         const uv = vec2(uvIn).toVar()
         const uvY = floor(uv.y).toVar()
         uv.assign(vec2(uv.x.add(uvY.mul(0.31)), uv.y))
         const f = fract(uv)
         const h = rand(vec2(floor(uv.x), uvY), seed, size)
         const m = length(f.sub(0.25).sub(h.mul(0.5)))
-        // h hits exactly 0 in 1 of size² cells; epsilon dodges WGSL's undefined smoothstep(0,0,x)
+        // h is 0 in 1 of size² cells; epsilon dodges WGSL's undefined smoothstep(0,0,x)
         const r = h.mul(0.25).max(0.000001)
         return smoothstep(0.0, r, m.mul(0.75))
     })
 }
-
-/* The signature checker on integer texel indices (Godot's raw-x form beats the fragment grid); undersampled
-   texels fall back to fragment parity, body-local because every body renders to its own target, live or export. */
-export const ditherCheck = Fn(([_uvPixel, uvReal, pixels]: [NV2, NV2, NF]) => {
-    const texelsPerFrag = abs(dFdx(uvReal.x)).mul(pixels)
-    const texelIndex = floor(uvReal.mul(pixels))
-    const texel = mod(texelIndex.x.add(texelIndex.y), 2.0).lessThan(0.5)
-    const frag = mod(floor(screenCoordinate.x).add(floor(screenCoordinate.y)), 2.0).lessThan(0.5)
-    return select(texelsPerFrag.greaterThan(0.45), frag, texel)
-})
 
 export const rotateUv = Fn(([coord, angle]: [NV2, NF]) => {
     const c = coord.sub(0.5)
@@ -117,36 +122,51 @@ export const rotateUv = Fn(([coord, angle]: [NV2, NF]) => {
     return vec2(x, y).add(0.5)
 })
 
-/* Fake limb projection bulges flat noise outward so a quad reads as a sphere */
 export const spherify = Fn(([uv]: [NV2]) => {
     const centered = uv.mul(2.0).sub(1.0)
-    const z = sqrt(float(1.0).sub(dot(centered.xy, centered.xy)))
+    // The radicand goes negative outside the disc, where sqrt is undefined
+    const z = sqrt(float(1.0).sub(dot(centered.xy, centered.xy)).max(0.0))
     return centered.div(z.add(1.0)).mul(0.5).add(0.5)
 })
 
-/* 0.49999, not 0.5: exactly 0.5 makes edge pixels buggy (upstream comment, verified) */
+/* 0.49999, not 0.5: exactly 0.5 makes edge pixels buggy */
 export const circleCutout = Fn(([uv]: [NV2]) => {
     return step(length(uv.sub(vec2(0.5))), 0.49999)
 })
+
+/* Some compilers round a rare color-edge texel differently inside this branch */
+export const whereVisible = (alpha: NF, shade: () => NV4): NV4 => {
+    const color = vec4(0.0).toVar()
+    If(alpha.greaterThan(0.0), () => { color.assign(shade()) })
+    return color
+}
 
 export const posterize = Fn(([value, steps]: [NF, NF]) => {
     return floor(value.mul(steps)).div(steps)
 })
 
-// Godot clamps its posterize chains (DryTerran.tscn:118, Ring.gdshader:109); never drop the min
+// Godot clamps these (DryTerran.tscn:118, Ring.gdshader:109); keep the min
 export const posterizeClamp = Fn(([value, steps, maxVal]: [NF, NF, NF]) => {
     return min(floor(value.mul(steps)).div(steps), maxVal)
 })
 
-// The BlackHoleRing.gdshader:150–152 form: a clamped integer palette index
+// BlackHoleRing.gdshader:150–152: a clamped integer palette index
 export const posterizeIndex = Fn(([value, nMinus1]: [NF, NF]) => {
     return min(floor(value.mul(nMinus1)), nMinus1)
 })
 
-/* Planet.gd:25–26. Shaders scroll by time·time_speed, so driving time = t·multiplier·k
-   cancels time_speed and loops the noise over one whole size period (seamless GIF loop). */
+/* Planet.gd:25–26: time = t·multiplier·k cancels time_speed and loops the noise over one size period */
 export const getMultiplier = (size: number, timeSpeed: number): number =>
     (Math.round(size) * 2) / timeSpeed
 
-// GasPlanetLayers.gd:38 and BlackHole.gd update_time drive ring/disk time as t·314.15·0.004
-export const RING_TIME_MULT = 314.15 * 0.004
+/* LandMasses.gd:29–32 update_time scalar: scrolls round(size)·2·k per phase second */
+export const layerRate = ({ size, timeSpeed, timeK }: { size: number, timeSpeed: number, timeK: number }): number =>
+    getMultiplier(size, timeSpeed) * timeK
+
+export const SPHERE_CENTER_SLOPE = 0.5
+
+export const layerPhasePerQuad = (layer: { size: number, timeSpeed: number, timeK: number }): number =>
+    -layer.size * SPHERE_CENTER_SLOPE / (layerRate(layer) * layer.timeSpeed)
+
+// GasPlanetLayers.gd:38, BlackHole.gd: ring/disk time is t·314.15·0.004; 100π makes the live wrap at 1,000 land on whole turns
+export const RING_TIME_MULT = 100 * Math.PI * 0.004

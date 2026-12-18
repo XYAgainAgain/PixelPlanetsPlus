@@ -1,7 +1,8 @@
-import type { NoiseSpec } from './common'
+import { evaporitePalette } from './planets/evaporitePalette'
+import { COLOR_SETS } from './pulsar/spec'
+import type { NoiseSpec, UF, UI } from './common'
 
-/* Canonical Godot values for all twelve types, transcribed from the .tscn scenes and .gd
-   scripts under .dev/refs/PixelPlanets-godot/Planets/. Godot wins every tie; never tune here. */
+/* Deep-Fold's Godot values, from the .tscn and .gd files; a deviation carries its reason. Scene 'none' is not Godot's. */
 
 export type Vec2Tuple = readonly [number, number]
 export type Vec4Tuple = readonly [number, number, number, number]
@@ -9,22 +10,21 @@ export type Vec4Tuple = readonly [number, number, number, number]
 export interface LayerValues {
     node: string
     shader: string
-    // Oversized-layer factories own this mesh scale and multiply shared planet pixels by it in-shader.
+    // Oversized layers scale the mesh and the shared pixels by this
     quadScale: number
     pixels: number
     colors: readonly Vec4Tuple[]
     darkColors?: readonly Vec4Tuple[]
-    /* The ONLY rotation field: the LAYER applies tilt + rotationOffset internally, exactly
-       once; recipes pass bare tilt. Encodes the .gd runtime +0.7 (ring, disk) and
-       the scene-tuned standing poses (land 0.2, Galaxy 0.674); absent = no offset. */
+    // The layer adds this to the tilt; recipes pass bare tilt
     rotationOffset?: number
     lightOrigin?: Vec2Tuple
     timeSpeed?: number
     // update_time scalar routed through get_multiplier; 0 = frozen or self-driven
     timeK?: number
-    // Ring/Disk time is t·314.15·0.004 (RING_TIME_MULT), bypassing get_multiplier
+    // Time is t·RING_TIME_MULT, bypassing get_multiplier
     ringTime?: boolean
     size?: number
+    sizeRange?: Vec2Tuple
     octaves?: number
     noise?: NoiseSpec
     ditherSize?: number
@@ -33,8 +33,9 @@ export interface LayerValues {
     lightBorder2?: number
     lightBorder?: number
     cloudCover?: number
-    // set_seed rerolls cloud_cover in this range on every reseed
     cloudCoverRange?: Vec2Tuple
+    // Share of texels a thin layer keeps, picked by the dither pattern
+    veil?: number
     stretch?: number
     cloudCurve?: number
     landCutoff?: number
@@ -62,26 +63,45 @@ export interface LayerValues {
     stormWidth?: number
     stormDitherWidth?: number
     scale?: number
+    // Set only by knobs.ts: live uniforms replacing the shader's size and octaves constants
+    nodes?: { scale: UF, size: UF, octaves: UI, bias: UF }
 }
 
 export interface PlanetValues {
-    // Derived from GUI.gd:19–32 labels; now project display strings used as registry and palette keys.
+    // From GUI.gd:19–32 labels; keys the registry and palettes
     name: string
     scene: string
     relativeScale: number
     guiZoom: number
-    lightDrag: boolean
-    // Layer node names whose should_dither the dither toggle writes (empty on Gas Giant)
-    ditherLayers: readonly string[]
-    // Empty when a one-layer body has no useful visibility toggle.
+    // Empty when a visibility toggle is useless
     layerMenu?: readonly number[]
-    // Content past the largest layer's quad, in base-quad units per side (Islands' atmosphere rim reaches 1.04).
+    // Content past the largest layer's quad, in base-quad units per side
     frameOverhang?: number
+    // A 3D mesh: it needs a depth buffer, and Scale and Detail reach it through rock/field.ts
+    solid?: boolean
+    depthBuffer?: boolean
+    // The frame follows the beams' reach, so it depends on the knobs
+    reachFrame?: boolean
+    // Float targets a whole-turn exposure bakes the beams into; texelBytes sums all of them
+    beamBake?: { largestSide: number, texelBytes: number }
+    legacy?: boolean
     layers: readonly LayerValues[]
 }
 
 const MAIN = { hash: 15.5453 } as const
 const DRY = { hash: 43758.5453 } as const
+
+const PULSAR_COLORS = COLOR_SETS.lighthouse.colors.map((hex): Vec4Tuple => {
+    const value = Number.parseInt(hex.slice(1), 16)
+    return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255, 1]
+})
+
+const EVAPORITE_COLORS = evaporitePalette(1).map(({ r, g, b, a }): Vec4Tuple => [r, g, b, a])
+// The four layers read one elevation field, so they share what shapes and moves it
+const PLAYA = {
+    shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.34, 0.32],
+    timeSpeed: 0.2, timeK: 0.02, size: 5.0, octaves: 3,
+} as const
 
 export const PLANETS = {
     terranWet: {
@@ -89,8 +109,6 @@ export const PLANETS = {
         scene: 'Rivers/Rivers.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        ditherLayers: ['Land'],
         layers: [
             {
                 node: 'Land', shader: 'Rivers/LandRivers.gdshader', quadScale: 1,
@@ -123,8 +141,6 @@ export const PLANETS = {
         scene: 'DryTerran/DryTerran.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        ditherLayers: ['Land'],
         layers: [
             {
                 node: 'Land', shader: 'DryTerran/DryTerran.tscn (inline)', quadScale: 1,
@@ -138,6 +154,19 @@ export const PLANETS = {
                     [0.239216, 0.160784, 0.211765, 1],
                 ],
             },
+            {
+                // Not Godot's: its colors are the ground's, lightened
+                node: 'Dust', shader: 'LandMasses/Clouds.gdshader', quadScale: 1,
+                pixels: 100.0, lightOrigin: [0.4, 0.3],
+                timeSpeed: 0.25, timeK: 0.01,
+                cloudCover: 0.72, veil: 0.6, stretch: 5.0, cloudCurve: 1.3,
+                lightBorder1: 0.42, lightBorder2: 0.58,
+                size: 6.0, octaves: 3, noise: { ...MAIN, tiling: 'simple' },
+                colors: [
+                    [1, 0.85, 0.68, 1], [0.94, 0.64, 0.45, 1],
+                    [0.7, 0.36, 0.32, 1], [0.37, 0.23, 0.25, 1],
+                ],
+            },
         ],
     },
     islands: {
@@ -146,8 +175,6 @@ export const PLANETS = {
         relativeScale: 1.0,
         guiZoom: 1.0,
         frameOverhang: 0.02,
-        lightDrag: true,
-        ditherLayers: ['Water'],
         layers: [
             {
                 node: 'Water', shader: 'LandMasses/PlanetUnder.gdshader', quadScale: 1,
@@ -190,8 +217,6 @@ export const PLANETS = {
         scene: 'NoAtmosphere/NoAtmosphere.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        ditherLayers: ['Ground'],
         layers: [
             {
                 node: 'Ground', shader: 'NoAtmosphere/NoAtmosphere.gdshader', quadScale: 1,
@@ -205,7 +230,7 @@ export const PLANETS = {
                 ],
             },
             {
-                // pixels 87.419 is deliberately coarser than the ground's 100
+                // Coarser than the ground on purpose
                 node: 'Craters', shader: 'NoAtmosphere/Craters.gdshader', quadScale: 1,
                 pixels: 87.419, lightOrigin: [0.25, 0.25],
                 timeSpeed: 0.001, timeK: 0.02, lightBorder: 0.465,
@@ -221,16 +246,13 @@ export const PLANETS = {
         scene: 'GasPlanet/GasPlanet.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        // GasPlanet.gd has no set_dither and its shader no should_dither; the toggle is a no-op
-        ditherLayers: [],
         layers: [
             {
                 node: 'Cloud', shader: 'GasPlanet/GasPlanet.gdshader', quadScale: 1,
                 pixels: 100.0, lightOrigin: [0.25, 0.25],
                 timeSpeed: 0.7, timeK: 0.005,
                 cloudCover: 0.0, stretch: 1.0, cloudCurve: 1.3,
-                // light_border_1 > light_border_2 is deliberate (inverted terminator)
+                // Inverted terminator on purpose
                 lightBorder1: 0.692, lightBorder2: 0.666,
                 size: 9.0, octaves: 5, noise: { ...MAIN, tiling: 'simple' },
                 colors: [
@@ -257,8 +279,6 @@ export const PLANETS = {
         scene: 'GasPlanetLayers/GasPlanetLayers.tscn',
         relativeScale: 3.0,
         guiZoom: 2.5,
-        lightDrag: true,
-        ditherLayers: ['GasLayers'],
         layers: [
             {
                 node: 'GasLayers', shader: 'GasPlanetLayers/GasLayers.gdshader', quadScale: 1,
@@ -300,8 +320,6 @@ export const PLANETS = {
         scene: 'IceWorld/IceWorld.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        ditherLayers: ['Land'],
         layers: [
             {
                 node: 'Land', shader: 'LandMasses/PlanetUnder.gdshader', quadScale: 1,
@@ -315,7 +333,7 @@ export const PLANETS = {
                 ],
             },
             {
-                // Near-zero light borders on purpose: the lakes read as almost unlit
+                // Near-zero light borders on purpose
                 node: 'Lakes', shader: 'IceWorld/IceWorld.tscn (inline)', quadScale: 1,
                 pixels: 100.0, lightOrigin: [0.3, 0.3],
                 timeSpeed: 0.2, timeK: 0.02,
@@ -345,8 +363,6 @@ export const PLANETS = {
         scene: 'LavaWorld/LavaWorld.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        ditherLayers: ['Land'],
         layers: [
             {
                 node: 'Land', shader: 'NoAtmosphere/NoAtmosphere.gdshader', quadScale: 1,
@@ -363,13 +379,14 @@ export const PLANETS = {
                 node: 'Craters', shader: 'NoAtmosphere/Craters.gdshader', quadScale: 1,
                 pixels: 100.0, lightOrigin: [0.3, 0.3],
                 timeSpeed: 0.2, timeK: 0.02, lightBorder: 0.4,
-                size: 3.5, noise: { ...MAIN, tiling: 'simple' },
+                // Godot's 3.5 rounds up for the loop, so its craters slide 14% faster than the lava.
+                size: 4.0, noise: { ...MAIN, tiling: 'simple' },
                 colors: [
                     [0.321569, 0.2, 0.247059, 1], [0.239216, 0.160784, 0.211765, 1],
                 ],
             },
             {
-                // Near-zero light borders on purpose: lava self-illuminates
+                // Near-zero light borders on purpose: lava self-illuminates. lavaWorld.ts replaces riverCutoff for each seed.
                 node: 'LavaRivers', shader: 'LavaWorld/Rivers.gdshader', quadScale: 1,
                 pixels: 100.0, lightOrigin: [0.3, 0.3],
                 timeSpeed: 0.2, timeK: 0.02,
@@ -384,18 +401,15 @@ export const PLANETS = {
     },
     asteroid: {
         name: 'Asteroid',
-        scene: 'Asteroids/Asteroid.tscn',
+        scene: 'none',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        lightDrag: true,
-        ditherLayers: ['Asteroid'],
+        layerMenu: [],
+        solid: true,
         layers: [
             {
-                // update_time is a no-op; set_custom_time spins via rotation = t·2π instead
-                node: 'Asteroid', shader: 'Asteroids/Asteroids.gdshader', quadScale: 1,
-                pixels: 100.0, lightOrigin: [0, 0],
-                timeSpeed: 0.4, timeK: 0, shouldDither: true,
-                size: 5.294, octaves: 2, noise: { ...MAIN, tiling: 'none' },
+                node: 'Asteroid', shader: 'none', quadScale: 1,
+                pixels: 100.0, lightOrigin: [0.08, 0.08],
                 colors: [
                     [0.639216, 0.654902, 0.760784, 1], [0.298039, 0.407843, 0.521569, 1],
                     [0.227451, 0.247059, 0.368627, 1],
@@ -408,11 +422,8 @@ export const PLANETS = {
         scene: 'BlackHole/BlackHole.tscn',
         relativeScale: 2.0,
         guiZoom: 2.0,
-        lightDrag: false,
-        ditherLayers: ['Disk'],
         layers: [
             {
-                // Purely radial: no noise, no time, no rotation, no seed
                 node: 'BlackHole', shader: 'BlackHole/BlackHole.gdshader', quadScale: 1,
                 pixels: 100.0, radius: 0.247, lightWidth: 0.028,
                 colors: [
@@ -422,7 +433,7 @@ export const PLANETS = {
             },
             {
                 node: 'Disk', shader: 'BlackHole/BlackHoleRing.gdshader', quadScale: 3,
-                // Scene rotation 0.766 is dead tuning; runtime is always sharedRotation + 0.7
+                // The scene's 0.766 is dead; the .gd runtime adds 0.7
                 pixels: 300.0, rotationOffset: 0.7, lightOrigin: [0.607, 0.444],
                 timeSpeed: 0.2, ringTime: true, shouldDither: true,
                 diskWidth: 0.065, ringPerspective: 14.0, nColors: 5,
@@ -439,8 +450,6 @@ export const PLANETS = {
         scene: 'Galaxy/Galaxy.tscn',
         relativeScale: 1.0,
         guiZoom: 2.5,
-        lightDrag: false,
-        ditherLayers: ['Galaxy'],
         layerMenu: [],
         layers: [
             {
@@ -463,8 +472,6 @@ export const PLANETS = {
         scene: 'Star/Star.tscn',
         relativeScale: 2.0,
         guiZoom: 2.0,
-        lightDrag: false,
-        ditherLayers: ['Star', 'StarFlares'],
         layers: [
             {
                 node: 'Blobs', shader: 'Star/StarBlobs.gdshader', quadScale: 2,
@@ -496,6 +503,53 @@ export const PLANETS = {
                 colors: [[0.466667, 0.839216, 0.756863, 1], [1, 1, 0.894118, 1]],
             },
         ],
+    },
+    legacyAsteroid: {
+        name: 'Legacy Asteroid',
+        legacy: true,
+        scene: 'Asteroids/Asteroid.tscn',
+        relativeScale: 1.0,
+        guiZoom: 1.0,
+        layers: [
+            {
+                // update_time is a no-op; set_custom_time spins via rotation = t·2π instead
+                node: 'Asteroid', shader: 'Asteroids/Asteroids.gdshader', quadScale: 1,
+                pixels: 100.0, lightOrigin: [0, 0],
+                timeSpeed: 0.4, timeK: 0, shouldDither: true,
+                size: 5.294, sizeRange: [2, 7], octaves: 2, noise: { ...MAIN, tiling: 'none' },
+                colors: [
+                    [0.639216, 0.654902, 0.760784, 1], [0.298039, 0.407843, 0.521569, 1],
+                    [0.227451, 0.247059, 0.368627, 1],
+                ],
+            },
+        ],
+    },
+    evaporite: {
+        name: 'Evaporite World',
+        scene: 'none',
+        relativeScale: 1.0,
+        guiZoom: 1.0,
+        layers: [
+            // Seed 1's colors; evaporitePalette.ts recolors each seed
+            { ...PLAYA, node: 'SaltFlats', colors: EVAPORITE_COLORS.slice(0, 7) },
+            { ...PLAYA, node: 'Cracks', colors: EVAPORITE_COLORS.slice(7, 9) },
+            { ...PLAYA, node: 'Terraces', colors: EVAPORITE_COLORS.slice(9, 17) },
+            // The dryness: 1 − cover
+            { ...PLAYA, node: 'Brine', cloudCoverRange: [0.54, 0.75], colors: EVAPORITE_COLORS.slice(17, 25) },
+        ],
+    },
+    pulsar: {
+        name: 'Pulsar',
+        scene: 'none',
+        // Small: the stage fits the beams' reach
+        relativeScale: 0.5,
+        guiZoom: 2.0,
+        layerMenu: [],
+        reachFrame: true,
+        depthBuffer: true,
+        // Two RGBA float targets
+        beamBake: { largestSide: 2048, texelBytes: 32 },
+        layers: [{ node: 'Pulsar', shader: 'none', quadScale: 2, pixels: 100.0, colors: PULSAR_COLORS }],
     },
 } as const satisfies Record<string, PlanetValues>
 

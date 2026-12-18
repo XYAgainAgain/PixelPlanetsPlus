@@ -4,272 +4,1021 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title>PixelPlanetsPlus</title>
+    <script>
+        try { document.documentElement.dataset.theme = localStorage.getItem('ppp-theme') ?? 'indigo' } catch {}
+    </script>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
     <link rel="icon" href="./favicon.ico" sizes="any">
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-    <link href="css/theme.css" rel="stylesheet" type="text/css"><link href="css/pg-tailwind.css" rel="stylesheet" data-pg-only><link rel="stylesheet" href="./src/app.css">
+    <link href="css/theme.css" rel="stylesheet" type="text/css">
+    <link href="css/pg-tailwind.css" rel="stylesheet" data-pg-only>
+    <link rel="stylesheet" href="./src/app.css">
     <script type="module" src="./src/main.ts"></script>
 </head>
-<body class="h-dvh overflow-hidden bg-black font-sans text-zinc-100">
-    <div class="flex h-dvh flex-col lg:flex-row">
+<body>
+    <button id="skip" type="button" class="skip ui-btn ui-btn--primary">Skip to Controls</button>
 
-        <!-- Stage: Renderer Goes Here! -->
-        <main id="stage" class="sticky top-0 z-10 grid h-[var(--layout-stage-block)] w-full flex-none place-items-center overflow-hidden bg-black lg:relative lg:h-dvh lg:w-[var(--layout-stage-inline)] lg:min-w-0 lg:flex-1">
+    <!-- Icons: <svg class="ui-icon"><use href="#icon-name"></use></svg> -->
+    <svg width="0" height="0" class="absolute" aria-hidden="true">
+        <symbol id="icon-dice" viewBox="0 0 16 16"><path d="M2 1h12v1h1v12h-1v1H2v-1H1V2h1zM3 3v10h10V3z" fill-rule="evenodd"></path><path d="M5 5h2v2H5zM9 5h2v2H9zM5 9h2v2H5zM9 9h2v2H9z"></path></symbol>
+        <symbol id="icon-link" viewBox="0 0 16 16"><path d="M10 1h3v1H10zM9 2h5v1H9zM8 3h3v1H8zM13 3h2v1H13zM9 4h1v1H9zM13 4h2v1H13zM12 5h3v1H12zM5 6h4v1H5zM11 6h3v1H11zM4 7h3v1H4zM10 7h3v1H10zM3 8h3v1H3zM7 8h1v1H7zM9 8h3v1H9zM2 9h3v1H2zM6 9h5v1H6zM1 10h3v1H1zM1 11h2v1H1zM6 11h1v1H6zM1 12h2v1H1zM5 12h3v1H5zM2 13h5v1H2zM3 14h3v1H3z"></path></symbol>
+        <symbol id="icon-check" viewBox="0 0 16 16"><path d="M2 8h2v2H2zM4 10h2v2H4zM6 8h2v2H6zM8 6h2v2H8zM10 4h2v2h-2zM12 2h2v2h-2z"></path></symbol>
+        <symbol id="icon-eye" viewBox="0 0 16 16"><path d="M4 4h8v2h2v4h-2v2H4v-2H2V6h2zM6 6v4h4V6zM7 7h2v2H7z" fill-rule="evenodd"></path></symbol>
+        <symbol id="icon-eye-closed" viewBox="0 0 16 16"><path d="M2 7h2v2H2zM4 9h8v2H4zM12 7h2v2h-2zM3 11h2v2H3zM7 11h2v2H7zM11 11h2v2h-2z"></path></symbol>
+        <symbol id="icon-locked" viewBox="0 0 16 16"><path d="M5 2h6v2h1v3h1v7H3V7h1V4h1zM6 4v3h4V4zM7 9v3h2V9z" fill-rule="evenodd"></path></symbol>
+        <symbol id="icon-unlocked" viewBox="0 0 16 16"><path d="M5 1h6v2h1v2h-2V3H6v4h7v7H3V7h1V3h1zM7 9v3h2V9z" fill-rule="evenodd"></path></symbol>
+        <symbol id="icon-close" viewBox="0 0 16 16"><path d="M3 3h2v2H3zM11 3h2v2h-2zM5 5h2v2H5zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM9 9h2v2H9zM3 11h2v2H3zM11 11h2v2h-2z"></path></symbol>
+        <symbol id="icon-reset" viewBox="0 0 16 16"><path d="M2 2h2v2h1v1h2v2H2zM6 3h5v2H6zM11 5h2v1h1v5h-1v1h-2v-2h1V6h-1zM5 12h6v2H5zM3 10h2v2H3z"></path></symbol>
+        <symbol id="icon-dropper" viewBox="0 0 16 16"><path d="M11 1h3v1h1v3h-1v1h-2v2h-2V6H8V4h2V2h1zM6 6h2v2h2v2H8v2H6v2H4v1H1v-3h1v-2h2V8h2z"></path></symbol>
+    </svg>
+
+    <div class="editor">
+
+        <main id="stage" class="editor-stage">
             <div id="canvas-stack" class="absolute inset-0">
                 <canvas id="star-layer" hidden aria-hidden="true"></canvas>
             </div>
-            <p id="stage-placeholder" class="text-sm text-zinc-500 select-none">a tiny world will spin here soon</p>
-            <p id="fps" class="pointer-events-none absolute bottom-2 left-2 font-mono text-xs text-zinc-500 select-none">FPS: 0</p>
-            <section id="export-workspace" class="export-workspace grid grid-rows-[minmax(0,1fr)_auto]" hidden aria-labelledby="export-title">
-                <div id="export-preview-stage" class="export-preview-stage">
-                    <canvas id="export-preview" class="export-preview" tabindex="0" aria-label="Export preview. Drag the planet or light to position them."></canvas>
-                    <button id="export-body-handle" class="export-drag-handle export-body-handle" type="button" aria-label="Move planet"></button>
-                    <button id="export-light-handle" class="export-drag-handle export-light-handle" type="button" aria-label="Move light"></button>
+            <p id="stage-placeholder" class="stage-placeholder">a tiny world will spin here soon</p>
+            <p id="fps" class="stage-chip ui-frame">FPS: 0</p>
+            <div id="stage-notes" class="stage-notes">
+                <p id="build-note" class="stage-note ui-frame" role="status" hidden></p>
+                <div id="link-note" class="stage-note ui-frame" role="status" hidden>
+                    <span id="link-note-text"></span>
+                    <button id="link-note-close" type="button" class="ui-btn ui-btn--sm">Close</button>
                 </div>
-                <p id="export-preview-help" class="border-t border-zinc-800 bg-zinc-950 px-3 py-1.5 text-center text-[0.6875rem] text-zinc-300">Drag the planet or its light · Arrow keys nudge (Shift for 10) · Alt skips center snapping</p>
-                <form id="export-form" class="export-controls" hidden>
-                    <header class="flex items-center justify-between gap-3 border-b border-zinc-700 pb-3">
-                        <div>
-                            <p class="text-xs text-indigo-300">Export</p>
-                            <h2 id="export-title" class="font-semibold">PNG Export Editor</h2>
-                        </div>
-                        <button id="export-close" type="button" class="export-icon-button" aria-label="Close export workspace">×</button>
-                    </header>
-
-                    <fieldset class="flex flex-col gap-2">
-                        <legend class="mb-1 text-xs font-medium text-zinc-300">Planet Size</legend>
-                        <div class="grid grid-cols-2 gap-2">
-                            <label class="export-field"><span>Pixels (Detail)</span><input id="export-pixels" type="number" min="12" max="2048" step="1" value="100" inputmode="numeric"></label>
-                            <label class="export-field"><span>Zoom</span><select id="export-scale"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
-                        </div>
-                        <output id="export-size-readout" class="rounded border border-zinc-700 bg-zinc-800/60 px-2 py-1.5 font-mono text-sm text-zinc-100" aria-live="polite">Planet in file: 100×100 px</output>
-                        <p id="export-size-detail" class="text-xs text-zinc-400">100 px planet × 1 zoom, pixel-sharp</p>
-                        <p id="export-size-warning" class="export-warning" hidden>The planet is bigger than the canvas, so parts of it will be cropped.</p>
-                    </fieldset>
-
-                    <fieldset class="flex flex-col gap-2">
-                        <legend class="mb-1 text-xs font-medium text-zinc-300">Look</legend>
-                        <label class="flex items-center justify-between gap-3 text-xs text-zinc-300"><span>Dither</span><input id="export-dither" type="checkbox" class="toggle" checked></label>
-                        <label class="flex items-center justify-between gap-3 text-xs text-zinc-300"><span>Chromatic Aberration</span><input id="export-chromatic-aberration" type="checkbox" class="toggle" checked aria-describedby="export-chromatic-aberration-note"></label>
-                        <p id="export-chromatic-aberration-note" class="text-xs text-zinc-400" hidden>Off: the image is under 500 px wide, too small for a whole-pixel color split.</p>
-                    </fieldset>
-
-                    <div id="export-static-controls" class="flex flex-col gap-4">
-                        <fieldset class="flex flex-col gap-2">
-                            <legend class="mb-1 text-xs font-medium text-zinc-300">Canvas</legend>
-                            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                                <label class="export-field"><span>Width</span><input id="export-width" type="number" min="1" max="32768" step="1" value="1920" inputmode="numeric"></label>
-                                <span class="pt-5 text-zinc-500" aria-hidden="true">×</span>
-                                <label class="export-field"><span>Height</span><input id="export-height" type="number" min="1" max="32768" step="1" value="1080" inputmode="numeric"></label>
-                            </div>
-                            <label class="export-field"><span>Preset</span><select id="export-size-preset"><option value="viewport">Current View</option><option value="1920x1080">1920 × 1080</option><option value="1080x1080">1080 × 1080</option><option value="3840x2160">3840 × 2160</option><option value="custom">Custom</option></select></label>
-                            <button id="export-fit-canvas" type="button" class="export-secondary-button">Fit canvas to planet</button>
-                        </fieldset>
-
-                        <fieldset class="flex flex-col gap-2">
-                            <legend class="mb-1 text-xs font-medium text-zinc-300">Composition</legend>
-                            <div class="grid grid-cols-2 gap-2">
-                                <label class="export-field"><span>Planet X</span><input id="export-body-x" type="number" step="any" value="0.5"></label>
-                                <label class="export-field"><span>Planet Y</span><input id="export-body-y" type="number" step="any" value="0.5"></label>
-                            </div>
-                            <label class="export-field"><span>Animation Position</span><input id="export-phase" type="range" min="0" max="1" step="any" value="0"></label>
-                        </fieldset>
-
-                        <fieldset class="flex min-w-0 flex-col gap-2">
-                            <legend class="mb-1 text-xs font-medium text-zinc-300">PNG Output</legend>
-                            <label class="export-field"><span>Download</span><select id="export-png-output"><option value="composite">PNG Image</option><option value="scene-package">PNG + Recipe ZIP (can be reopened)</option></select></label>
-                            <label class="flex items-center justify-between gap-3 text-xs text-zinc-300"><span>Save the planet's visible parts as separate images</span><input id="export-layer-passes" type="checkbox" class="toggle"></label>
-                        </fieldset>
-                    </div>
-
-                    <div id="export-animated-controls" class="flex flex-col gap-4" hidden>
-                        <fieldset class="flex flex-col gap-2">
-                            <legend class="mb-1 text-xs font-medium text-zinc-300">Animation</legend>
-                            <div class="grid grid-cols-2 gap-2">
-                                <label class="export-field"><span>Start</span><input id="export-start-phase" type="number" min="0" max="1" step="any" value="0"></label>
-                                <label class="export-field"><span>End</span><input id="export-end-phase" type="number" min="0" max="1" step="any" value="1"></label>
-                            </div>
-                            <label class="export-field"><span>Preview Position</span><input id="export-preview-phase" type="range" min="0" max="1" step="any" value="0"></label>
-                            <div class="grid grid-cols-2 gap-2">
-                                <label class="export-field"><span>Direction</span><select id="export-direction"><option value="forward">Forward</option><option value="reverse">Reverse</option><option value="ping-pong" title="Plays forward, then back.">Ping-Pong</option></select></label>
-                                <label class="export-field"><span>Background</span><select id="export-animation-background"><option value="transparent">Transparent</option><option value="current">Frozen Backdrop</option></select></label>
-                            </div>
-                            <p id="export-loop-warning" class="export-warning" aria-live="polite" hidden>Partial ranges may not loop seamlessly.</p>
-                        </fieldset>
-
-                        <fieldset id="export-gif-controls" class="flex flex-col gap-2">
-                            <legend class="mb-1 text-xs font-medium text-zinc-300">GIF</legend>
-                            <div class="grid grid-cols-2 gap-2">
-                                <label class="export-field"><span>Frames/Second</span><input id="export-fps" type="number" min="1" max="100" step="1" value="12"></label>
-                                <label class="export-field"><span>Duration</span><input id="export-duration" type="number" min="0.01" step="any" value="5"></label>
-                            </div>
-                            <label class="flex items-center justify-between gap-3 text-xs text-zinc-300"><span>Transparent edges</span><input id="export-gif-transparency" type="checkbox" class="toggle" checked></label>
-                        </fieldset>
-
-                        <fieldset id="export-spritesheet-controls" class="flex flex-col gap-2" hidden>
-                            <legend class="mb-1 text-xs font-medium text-zinc-300">Spritesheet</legend>
-                            <div class="grid grid-cols-2 gap-2">
-                                <label class="export-field"><span>Frames</span><input id="export-frames" type="number" min="1" step="1" value="64"></label>
-                                <label class="export-field"><span>Columns</span><input id="export-columns" type="number" min="1" step="1" value="8"></label>
-                                <label class="export-field"><span>Margin</span><input id="export-margin" type="number" min="0" step="1" value="0"></label>
-                                <label class="export-field"><span>Download</span><select id="export-animation-output"><option value="spritesheet">Spritesheet ZIP</option><option value="sequence">PNG Sequence ZIP</option></select></label>
-                            </div>
-                        </fieldset>
-                    </div>
-
-                    <fieldset id="export-backdrop-controls" class="flex flex-col gap-2">
-                        <legend class="mb-1 text-xs font-medium text-zinc-300">Backdrop</legend>
-                        <div class="grid grid-cols-[1fr_auto] items-end gap-2">
-                            <label class="export-field"><span>Base</span><select id="export-background"><option value="transparent">Transparent</option><option value="solid">Solid Color</option><option value="gradient">Gradient</option></select></label>
-                            <label id="export-matte-field" class="export-field"><span>Color</span><input id="export-matte-color" type="color" value="#000000"></label>
-                        </div>
-                        <label id="export-gradient-field" class="export-field"><span>Gradient Position</span><input id="export-gradient-phase" type="range" min="0" max="1" step="any" value="0"></label>
-                        <label class="flex items-center justify-between gap-3 text-xs text-zinc-300"><span>Stars on top</span><input id="export-stars" type="checkbox" class="toggle" checked></label>
-                        <div id="export-star-settings" class="flex flex-col gap-2">
-                            <div class="grid grid-cols-2 gap-2">
-                                <label class="export-field"><span>Density</span><input id="export-star-density" type="range" min="0" max="2" step="any" value="1"></label>
-                                <label class="export-field"><span>Brightness</span><input id="export-star-brightness" type="range" min="0" max="2" step="any" value="1"></label>
-                                <label class="export-field"><span>Star Size</span><input id="export-star-scale" type="range" min="0.25" max="4" step="any" value="1"></label>
-                                <label class="export-field"><span>Special Stars</span><input id="export-special-stars" type="range" min="0" max="1" step="any" value="1"></label>
-                            </div>
-                            <div class="grid grid-cols-[1fr_auto] gap-2">
-                                <label class="export-field"><span>Star Seed</span><input id="export-background-seed" type="text" inputmode="numeric" value="1"></label>
-                                <button id="export-background-reroll" type="button" class="export-secondary-button self-end">Reroll</button>
-                            </div>
-                        </div>
-                    </fieldset>
-
-                    <footer class="export-footer">
-                        <p id="export-status" class="min-h-4 text-xs text-zinc-400" role="status" aria-live="polite"></p>
-                        <p id="export-admission-message" class="export-warning" aria-live="polite" hidden></p>
-                        <p id="export-error" class="text-xs text-red-300" role="alert" hidden></p>
-                        <div id="export-progress-wrap" class="flex flex-col gap-1" hidden>
-                            <div class="flex items-center justify-between gap-3 text-xs text-zinc-400"><span id="export-progress-label">Preparing export…</span><output id="export-progress-value">0%</output></div>
-                            <progress id="export-progress" max="100" value="0" class="w-full">0%</progress>
-                        </div>
-                        <div class="grid grid-cols-[1fr_auto] gap-2">
-                            <button id="export-download" type="submit" class="rounded bg-indigo-600 px-3 py-2 text-sm font-semibold transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">Download PNG</button>
-                            <button id="export-cancel" type="button" class="export-secondary-button" hidden>Cancel</button>
-                        </div>
-                    </footer>
-                </form>
+            </div>
+            <section id="export-workspace" class="export-workspace" hidden aria-labelledby="export-title">
+                <div class="export-bar">
+                    <h2 id="export-title" class="ui-pill">PNG Export</h2>
+                    <output id="export-output-size" class="ui-readout"></output>
+                </div>
+                <div id="export-preview-stage" class="export-preview-stage">
+                    <canvas id="export-preview" class="export-preview" role="img" aria-label="Export preview"></canvas>
+                    <button id="export-body-handle" class="export-drag-handle export-body-handle" type="button" aria-label="Move planet" aria-describedby="export-preview-help"></button>
+                    <button id="export-light-handle" data-number="1" class="export-drag-handle export-light-handle" type="button" aria-label="Move Light 1" aria-describedby="export-preview-help"></button>
+                    <button id="export-light-handle-2" data-number="2" class="export-drag-handle export-light-handle" type="button" aria-label="Move Light 2" aria-describedby="export-preview-help" hidden></button>
+                    <button id="export-light-handle-3" data-number="3" class="export-drag-handle export-light-handle" type="button" aria-label="Move Light 3" aria-describedby="export-preview-help" hidden></button>
+                </div>
+                <p id="export-preview-help" class="export-help">
+                    <span id="export-help-drag">Drag the planet or its lights</span>
+                    <span class="export-help-keys">· Arrow keys nudge (Shift for 10)</span>
+                    <span id="export-help-snap" class="export-help-keys">· Alt skips center snapping</span>
+                </p>
             </section>
         </main>
 
-        <!-- Control Panel -->
-        <aside id="control-panel" class="flex h-[var(--layout-panel-block)] w-full flex-none flex-col gap-6 overflow-y-auto border-t border-zinc-800 bg-zinc-900/60 p-6 lg:h-dvh lg:w-[var(--layout-panel-inline)] lg:min-w-[20rem] lg:gap-3 lg:border-t-0 lg:border-l lg:p-4">
-            <header class="grid place-items-center text-center">
-                <h1 class="lg:text-lg lg:font-bold lg:tracking-tight">PixelPlanetsPlus</h1>
-                <p class="text-sm text-zinc-400">procedural pixel worlds!</p>
-            </header>
-
-            <div class="flex flex-col gap-2">
-                <label for="planet-type" class="text-sm font-medium text-zinc-300">Celestial Body</label>
-                <select id="planet-type" class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm">
-                    <option>Islands</option>
-                </select>
-            </div>
-
-            <div class="flex flex-col gap-2">
-                <label for="background-mode" class="text-sm font-medium text-zinc-300">Background</label>
-                <select id="background-mode" class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm">
-                    <option>None</option>
-                    <option>Stars</option>
-                    <option>Gradient</option>
-                    <option>Stars on Gradient</option>
-                </select>
-            </div>
-
-            <div class="flex flex-col gap-2">
-                <label for="seed-value" class="text-sm font-medium text-zinc-300">Seed</label>
-                <div class="grid grid-cols-[1fr_auto] gap-2">
-                    <input type="text" inputmode="numeric" id="seed-value" value="1" class="min-w-0 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 font-mono text-sm">
-                    <button id="seed-reroll" type="button" class="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold transition hover:bg-indigo-500 active:scale-95">
-                        Reroll
+        <aside id="control-panel" class="editor-panel ui-panel" aria-label="Planet controls">
+            <div class="panel-head">
+                <header class="panel-brand">
+                    <img src="./favicon.svg" alt="" width="32" height="32">
+                    <div class="panel-name">
+                        <h1>PixelPlanetsPlus</h1>
+                        <p>procedural pixel worlds!</p>
+                    </div>
+                    <button id="link-copy" type="button" class="ui-btn ui-btn--sm" aria-label="Copy Link">
+                        <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-link"></use></svg>
+                        <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-check"></use></svg>
+                        <span class="panel-copy-words">Copy Link</span>
                     </button>
+                    <!-- Copy Link note: each data-show lists the states that its element appears in. -->
+                    <div id="link-copy-note" class="ui-popover ui-note ui-frame" popover="auto" role="group" aria-label="Copy link">
+                        <div class="ui-body">
+                            <div class="flex items-start gap-3">
+                                <div id="link-message" class="flex-1">
+                                    <p data-show="waiting">Getting the link…</p>
+                                    <p data-show="copied">Link copied!</p>
+                                    <p data-show="refused">Your browser wouldn't let me copy that. Here's the link:</p>
+                                    <p data-show="broken" data-part="problem">I couldn't make a link just now. Give it another go?</p>
+                                    <p data-show="working">Getting a code…</p>
+                                    <p data-show="short">Short link copied! The code is:</p>
+                                    <p data-show="short-refused">Here's your code and its link:</p>
+                                    <p data-show="failed">No short code right now, sorry. Your full link is still copied.</p>
+                                    <p data-show="failed-refused">No short code right now, sorry. Here's the full link:</p>
+                                </div>
+                                <button type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-part="close" aria-label="Close"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+                            </div>
+                            <output class="ui-code" data-part="code" data-show="short short-refused"></output>
+                            <input id="link-output" class="ui-input" data-part="link" data-show="refused short-refused failed-refused" type="text" readonly aria-label="Link to this planet">
+                            <button id="link-code" type="button" class="ui-btn ui-btn--sm" data-part="shorten" data-show="copied refused failed failed-refused">Get a short code</button>
+                        </div>
+                    </div>
+                    <button id="theme" type="button" class="ui-btn ui-btn--sm ui-btn--theme" data-tip="theme" aria-label="Next theme. Active theme: Nebula Indigo"><span data-part="name">Indigo</span></button>
+                </header>
+                <div id="tabs" class="ui-tabs" role="tablist" aria-label="Editor tabs">
+                    <button type="button" id="tab-world" class="ui-tab" role="tab" aria-selected="true" aria-controls="panel-world" data-tab="world">World</button>
+                    <button type="button" id="tab-surface" class="ui-tab" role="tab" aria-selected="false" aria-controls="panel-surface" data-tab="surface">Surface</button>
+                    <button type="button" id="tab-layers" class="ui-tab" role="tab" aria-selected="false" aria-controls="panel-layers" data-tab="layers">Layers</button>
+                    <button type="button" id="tab-lights" class="ui-tab" role="tab" aria-selected="false" aria-controls="panel-lights" data-tab="lights">Lights</button>
+                    <button type="button" id="tab-export" class="ui-tab" role="tab" aria-selected="false" aria-controls="panel-export" data-tab="export">Export</button>
                 </div>
             </div>
 
-            <div class="flex flex-col gap-2">
-                <div class="flex items-center justify-between gap-3">
-                    <label for="pixels" class="text-sm font-medium text-zinc-300">Pixels</label>
-                    <input type="number" id="pixels-number" min="12" max="2048" step="1" value="100" class="w-24 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-right font-mono text-sm">
+            <div id="panel-scroll" class="panel-scroll">
+                <!-- Tab 1: World -->
+                <div id="panel-world" class="panel-stack" role="tabpanel" aria-labelledby="tab-world">
+                    <details id="sec-body" class="ui-section ui-frame" open>
+                        <summary><h2>Body &amp; Seed</h2><span id="seed-pill" class="ui-pill">#1</span></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="planet-type">Celestial Body</label>
+                                    <button type="button" class="ui-tip" data-tip="celestialBody" aria-label="About Celestial Body">?</button>
+                                </div>
+                                <!-- The app fills this list with every type it can draw. -->
+                                <select id="planet-type" class="ui-select" autocomplete="off">
+                                    <option>Islands</option>
+                                </select>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="background-mode">Background</label>
+                                    <button type="button" class="ui-tip" data-tip="background" aria-label="About Background">?</button>
+                                </div>
+                                <select id="background-mode" class="ui-select" autocomplete="off">
+                                    <option>None</option>
+                                    <option>Stars</option>
+                                    <option>Gradient</option>
+                                    <option>Stars on Gradient</option>
+                                </select>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="seed-value">Seed</label>
+                                    <button type="button" class="ui-tip" data-tip="seed" aria-label="About Seed">?</button>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <input id="seed-value" class="ui-input ui-input--number" type="text" inputmode="numeric" value="1" autocomplete="off">
+                                    <button id="seed-reroll" type="button" class="ui-btn ui-btn--primary" data-tip="reroll"><svg class="ui-icon" aria-hidden="true"><use href="#icon-dice"></use></svg>Reroll</button>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-motion" class="ui-section ui-frame" open>
+                        <summary><h2>Pixels &amp; Motion</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pixels">Pixels</label>
+                                    <button type="button" class="ui-tip" data-tip="pixels" aria-label="About Pixels">?</button>
+                                    <input id="pixels-number" class="ui-input ui-input--number ui-input--short" type="number" min="12" max="2048" step="1" value="100" inputmode="numeric" autocomplete="off" aria-label="Pixels, typed">
+                                </div>
+                                <div id="pixel-presets" class="grid grid-cols-4 gap-1" role="group" aria-label="Pixel presets">
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="100" aria-pressed="true">OG 100</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="32" aria-pressed="false">32</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="64" aria-pressed="false">64</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="128" aria-pressed="false">128</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="256" aria-pressed="false">256</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="512" aria-pressed="false">512</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="1024" aria-pressed="false">1024</button>
+                                    <button type="button" class="ui-btn ui-btn--sm" data-value="2048" aria-pressed="false">2048</button>
+                                </div>
+                                <div class="ui-slider" data-planet="moon">
+                                    <input id="pixels" type="range" min="12" max="2048" step="1" value="100" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="rotation-speed">Speed</label>
+                                    <button type="button" class="ui-tip" data-tip="speed" aria-label="About Speed">?</button>
+                                    <output id="rotation-speed-value" class="ui-readout" for="rotation-speed">-0.10</output>
+                                </div>
+                                <div class="ui-slider" data-planet="gas" data-center>
+                                    <input id="rotation-speed" type="range" min="-2" max="2" step="0.05" value="-0.1" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="tilt">Tilt</label>
+                                    <button type="button" class="ui-tip" data-tip="tilt" aria-label="About Tilt">?</button>
+                                    <output id="tilt-value" class="ui-readout" for="tilt">0°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="tilt">
+                                    <input id="tilt" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                </div>
+                                <p id="tilt-hint" class="ui-hint" hidden>Position Angle turns the pulsar</p>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-pulsar" class="ui-section ui-frame" open hidden>
+                        <summary><h2>Pulsar</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-look">Look</label>
+                                    <button type="button" class="ui-tip" data-tip="pulsarLook" aria-label="About Look">?</button>
+                                </div>
+                                <select id="pulsar-look" class="ui-select" autocomplete="off">
+                                    <option value="custom">Custom</option>
+                                    <option value="Galaxy Pulsar">Galaxy Pulsar</option>
+                                    <option value="Lighthouse">Lighthouse</option>
+                                    <option value="Down the Barrel">Down the Barrel</option>
+                                    <option value="Magnetar">Magnetar</option>
+                                    <option value="Night Light">Night Light</option>
+                                    <option value="Tesla Coil">Tesla Coil</option>
+                                    <option value="Strange Attractor">Strange Attractor</option>
+                                    <option value="Grey Ghost">Grey Ghost</option>
+                                    <option value="Sideways Siren">Sideways Siren</option>
+                                    <option value="Millisecond Pulsar">Millisecond Pulsar</option>
+                                    <option value="Seeded">Seeded</option>
+                                </select>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-colors">Colors</label>
+                                    <button type="button" class="ui-tip" data-tip="pulsarColors" aria-label="About Colors">?</button>
+                                </div>
+                                <select id="pulsar-colors" class="ui-select" autocomplete="off">
+                                    <option value="seeded">Seeded</option>
+                                    <option value="lighthouse">Lighthouse</option>
+                                    <option value="stormglass">Stormglass</option>
+                                    <option value="magnetar">Magnetar</option>
+                                    <option value="aurora">Aurora</option>
+                                    <option value="candy">Candy</option>
+                                    <option value="ember">Ember</option>
+                                    <option value="absinthe">Absinthe</option>
+                                    <option value="ghost">Ghost</option>
+                                    <option value="custom">Custom</option>
+                                </select>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-spin">Spin Rate</label>
+                                    <button type="button" class="ui-tip" data-tip="spinRate" aria-label="About Spin Rate">?</button>
+                                    <output id="pulsar-spin-value" class="ui-readout" for="pulsar-spin">1.0 Hz, 60 RPM</output>
+                                </div>
+                                <div class="ui-slider" data-planet="orbit">
+                                    <input id="pulsar-spin" type="range" min="0" max="1000" step="1" value="239" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-lean">Magnetic Inclination</label>
+                                    <button type="button" class="ui-tip" data-tip="magneticInclination" aria-label="About Magnetic Inclination">?</button>
+                                    <output id="pulsar-lean-value" class="ui-readout" for="pulsar-lean">24°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="tilt">
+                                    <input id="pulsar-lean" type="range" min="0" max="90" step="1" value="24" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-tip">Viewing Angle</label>
+                                    <button type="button" class="ui-tip" data-tip="viewingAngle" aria-label="About Viewing Angle">?</button>
+                                    <output id="pulsar-tip-value" class="ui-readout" for="pulsar-tip">22°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="ring-pitch" data-center>
+                                    <input id="pulsar-tip" type="range" min="-90" max="90" step="1" value="22" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-roll">Position Angle</label>
+                                    <button type="button" class="ui-tip" data-tip="positionAngle" aria-label="About Position Angle">?</button>
+                                    <output id="pulsar-roll-value" class="ui-readout" for="pulsar-roll">0°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="ring-roll">
+                                    <input id="pulsar-roll" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-star">Star Radius</label>
+                                    <button type="button" class="ui-tip" data-tip="starRadius" aria-label="About Star Radius">?</button>
+                                    <output id="pulsar-star-value" class="ui-readout" for="pulsar-star">22%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="globe">
+                                    <input id="pulsar-star" type="range" min="0.06" max="0.24" step="0.005" value="0.11" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-pulse">Pulse</label>
+                                    <button type="button" class="ui-tip" data-tip="pulse" aria-label="About Pulse">?</button>
+                                    <output id="pulsar-pulse-value" class="ui-readout" for="pulsar-pulse">70%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="intensity">
+                                    <input id="pulsar-pulse" type="range" min="0" max="1" step="0.01" value="0.7" autocomplete="off">
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-pose" class="ui-section ui-frame" open hidden>
+                        <summary><h2>Pose</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="roll">Roll</label>
+                                    <button type="button" class="ui-tip" data-tip="roll" aria-label="About Roll">?</button>
+                                    <output id="roll-value" class="ui-readout" for="roll">0°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="roll">
+                                    <input id="roll" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pitch">Pitch</label>
+                                    <button type="button" class="ui-tip" data-tip="pitch" aria-label="About Pitch">?</button>
+                                    <output id="pitch-value" class="ui-readout" for="pitch">0°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="pitch">
+                                    <input id="pitch" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="yaw">Yaw</label>
+                                    <button type="button" class="ui-tip" data-tip="yaw" aria-label="About Yaw">?</button>
+                                    <output id="yaw-value" class="ui-readout" for="yaw">0°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="yaw">
+                                    <input id="yaw" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-look" class="ui-section ui-frame" open>
+                        <summary><h2>Look</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <span id="dither-label" class="ui-label">Dither</span>
+                                    <button type="button" class="ui-tip" data-tip="dither" aria-label="About Dither">?</button>
+                                </div>
+                                <div id="dither" class="ui-segments" role="group" aria-labelledby="dither-label">
+                                    <button type="button" data-value="off" aria-pressed="false">Off</button>
+                                    <button type="button" data-value="checker" aria-pressed="false">Checker</button>
+                                    <button type="button" data-value="bayer4" aria-pressed="true">4×4</button>
+                                    <button type="button" data-value="bayer8" aria-pressed="false">8×8</button>
+                                </div>
+                            </div>
+                            <div class="ui-option">
+                                <label class="ui-label" for="ca-toggle">Chromatic Aberration</label>
+                                <button type="button" class="ui-tip" data-tip="chromaticAberration" aria-label="About Chromatic Aberration">?</button>
+                                <input id="ca-toggle" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
+                            </div>
+                        </div>
+                    </details>
                 </div>
-                <div id="pixel-presets" class="grid grid-cols-4 gap-2">
-                    <button type="button" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs whitespace-nowrap hover:bg-zinc-700" data-pgc-define="button" data-pgc-define-name="Button" name="Button" data-pgc-edit="Inner text" data-pgc-edit-classes="text-xs,border,bg-zinc-800,border-zinc-700,hover:bg-zinc-700" data-px="100">OG 100</button>
-                    <button type="button" data-px="32" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">32</button>
-                    <button type="button" data-px="64" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">64</button>
-                    <button type="button" data-px="128" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">128</button>
-                    <button type="button" data-px="256" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">256</button>
-                    <button type="button" data-px="512" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">512</button>
-                    <button type="button" data-px="1024" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">1024</button>
-                    <button type="button" data-px="2048" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs hover:bg-zinc-700">2048</button>
+
+                <!-- Tab 2: Surface -->
+                <div id="panel-surface" class="panel-stack" role="tabpanel" aria-labelledby="tab-surface" hidden>
+                    <details id="sec-terrain" class="ui-section ui-frame" open>
+                        <summary><h2>Terrain &amp; Atmosphere</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="scale">Scale</label>
+                                    <button type="button" class="ui-tip" data-tip="scale" aria-label="About Scale">?</button>
+                                    <output id="scale-value" class="ui-readout" for="scale">1.00×</output>
+                                </div>
+                                <div class="ui-slider" data-planet="islands" data-center>
+                                    <input id="scale" type="range" min="-160" max="159" step="0.1" value="0" autocomplete="off">
+                                </div>
+                                <div class="ui-ends" aria-hidden="true"><span>0.33× Fine</span><span>1×</span><span>3× Huge</span></div>
+                                <p id="scale-hint" class="ui-hint" hidden>This type has nothing to scale</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="detail">Detail</label>
+                                    <button type="button" class="ui-tip" data-tip="detail" aria-label="About Detail">?</button>
+                                    <output id="detail-value" class="ui-readout" for="detail">0</output>
+                                </div>
+                                <div class="ui-slider" data-planet="lava" data-center data-notches>
+                                    <input id="detail" type="range" min="-2" max="3" step="1" value="0" autocomplete="off">
+                                </div>
+                                <p id="detail-hint" class="ui-hint" hidden>This type has no detail to change</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="cover">Cover</label>
+                                    <button id="cover-tip" type="button" class="ui-tip" data-tip="cover-islands" aria-label="About Cover">?</button>
+                                    <span id="cover-state" class="ui-pill ui-pill--ok">Seeded</span>
+                                    <span class="ui-row-end">
+                                        <button id="cover-reset" type="button" class="ui-btn ui-btn--sm ui-btn--icon" aria-label="Go back to the seed's cover" disabled><svg class="ui-icon" aria-hidden="true"><use href="#icon-reset"></use></svg></button>
+                                        <output id="cover-value" class="ui-readout" for="cover">0.50</output>
+                                    </span>
+                                </div>
+                                <div class="ui-slider" data-planet="clouds" data-seeded>
+                                    <input id="cover" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
+                                </div>
+                                <p id="cover-hint" class="ui-hint" hidden>This type has no cover</p>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-ring" class="ui-section ui-frame" open hidden>
+                        <summary><h2>Ring</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="ring-roll">Ring Roll</label>
+                                    <button type="button" class="ui-tip" data-tip="ringRoll" aria-label="About Ring Roll">?</button>
+                                    <output id="ring-roll-value" class="ui-readout" for="ring-roll">0°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="ring-roll">
+                                    <input id="ring-roll" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="ring-pitch">Ring Pitch</label>
+                                    <button type="button" class="ui-tip" data-tip="ringPitch" aria-label="About Ring Pitch">?</button>
+                                    <output id="ring-pitch-value" class="ui-readout" for="ring-pitch">10°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="ring-pitch" data-center>
+                                    <input id="ring-pitch" type="range" min="-90" max="90" step="1" value="10" autocomplete="off">
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-field" class="ui-section ui-frame" open hidden>
+                        <summary><h2>Magnetic Field</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-style">Style</label>
+                                    <button type="button" class="ui-tip" data-tip="fieldStyle" aria-label="About Style">?</button>
+                                </div>
+                                <select id="pulsar-style" class="ui-select" autocomplete="off">
+                                    <option value="plasma">Plasma</option>
+                                    <option value="lines">Field Lines</option>
+                                    <option value="coil">Poloidal Loops</option>
+                                    <option value="attractor">Strange Attractor</option>
+                                </select>
+                                <p id="pulsar-style-about" class="ui-hint ui-hint--plain">Currents crackling through the closed field, bursting out of the polar caps</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-field">Field Strength</label>
+                                    <button type="button" class="ui-tip" data-tip="fieldStrength" aria-label="About Field Strength">?</button>
+                                    <output id="pulsar-field-value" class="ui-readout" for="pulsar-field">70%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="nebula">
+                                    <input id="pulsar-field" type="range" min="0" max="1" step="0.01" value="0.7" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-size">Magnetosphere</label>
+                                    <button type="button" class="ui-tip" data-tip="magnetosphere" aria-label="About Magnetosphere">?</button>
+                                    <output id="pulsar-size-value" class="ui-readout" for="pulsar-size">120%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="globe">
+                                    <input id="pulsar-size" type="range" min="0.25" max="0.75" step="0.01" value="0.6" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-thickness">Field Spread</label>
+                                    <button type="button" class="ui-tip" data-tip="fieldSpread" aria-label="About Field Spread">?</button>
+                                    <output id="pulsar-thickness-value" class="ui-readout" for="pulsar-thickness">97%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="clouds">
+                                    <input id="pulsar-thickness" type="range" min="0" max="1" step="0.01" value="0.97" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-twist">Twist</label>
+                                    <button type="button" class="ui-tip" data-tip="twist" aria-label="About Twist">?</button>
+                                    <output id="pulsar-twist-value" class="ui-readout" for="pulsar-twist">None</output>
+                                </div>
+                                <div class="ui-slider" data-planet="tilt">
+                                    <input id="pulsar-twist" type="range" min="0" max="1" step="0.01" value="0" autocomplete="off">
+                                </div>
+                                <p id="pulsar-twist-hint" class="ui-hint" hidden>For Field Lines and Poloidal Loops</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-arcs">Reconnection</label>
+                                    <button type="button" class="ui-tip" data-tip="reconnection" aria-label="About Reconnection">?</button>
+                                    <output id="pulsar-arcs-value" class="ui-readout" for="pulsar-arcs">60%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="highlight">
+                                    <input id="pulsar-arcs" type="range" min="0" max="1" step="0.01" value="0.6" autocomplete="off">
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-beams" class="ui-section ui-frame" open hidden>
+                        <summary><h2>Emission Beams</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-beam-width">Beam Width</label>
+                                    <button type="button" class="ui-tip" data-tip="beamWidth" aria-label="About Beam Width">?</button>
+                                    <output id="pulsar-beam-width-value" class="ui-readout" for="pulsar-beam-width">12°</output>
+                                </div>
+                                <div class="ui-slider" data-planet="focus">
+                                    <input id="pulsar-beam-width" type="range" min="4" max="40" step="1" value="12" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-beam-length">Beam Length</label>
+                                    <button type="button" class="ui-tip" data-tip="beamLength" aria-label="About Beam Length">?</button>
+                                    <output id="pulsar-beam-length-value" class="ui-readout" for="pulsar-beam-length">60%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="star-size">
+                                    <input id="pulsar-beam-length" type="range" min="0" max="1" step="0.01" value="0.6" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-grain">Plasma Knots</label>
+                                    <button type="button" class="ui-tip" data-tip="plasmaKnots" aria-label="About Plasma Knots">?</button>
+                                    <output id="pulsar-grain-value" class="ui-readout" for="pulsar-grain">50%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="lava">
+                                    <input id="pulsar-grain" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+
                 </div>
-                <input type="range" id="pixels" min="12" max="2048" step="1" value="100">
+
+                <!-- Tab 3: Layers -->
+                <div id="panel-layers" class="panel-stack" role="tabpanel" aria-labelledby="tab-layers" hidden>
+                    <details id="sec-palette" class="ui-section ui-frame" open>
+                        <summary><h2>Palette</h2><span id="palette-count" class="ui-pill"></span></summary>
+                        <div class="ui-body">
+                            <div id="palette-strip" class="ui-strip" aria-hidden="true"></div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button id="palette-random" type="button" class="ui-btn" data-tip="randomPalette">Random</button>
+                                <button id="palette-reset" type="button" class="ui-btn" data-tip="resetPalette">Reset</button>
+                                <button id="palette-transfer" type="button" class="ui-btn col-span-2" data-tip="importExportPalette">Import/Export</button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-layers" class="ui-section ui-frame" open>
+                        <summary><h2>Layers</h2><span id="layers-shown" class="ui-pill"></span></summary>
+                        <div class="ui-body">
+                            <ul id="layer-options" class="ui-layers"></ul>
+                        </div>
+                    </details>
+
+                    <template id="layer-row">
+                        <li class="ui-layer ui-frame">
+                            <div class="ui-row">
+                                <span class="ui-label" data-part="name"></span>
+                                <button type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-part="eye">
+                                    <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-eye"></use></svg>
+                                    <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-eye-closed"></use></svg>
+                                </button>
+                            </div>
+                            <div class="ui-swatches" role="group" data-part="swatches"></div>
+                        </li>
+                    </template>
+                </div>
+
+                <!-- Tab 4: Lights -->
+                <div id="panel-lights" class="panel-stack" role="tabpanel" aria-labelledby="tab-lights" hidden>
+                    <fieldset id="light-controls" class="panel-stack">
+                        <legend class="ui-spoken">Lights</legend>
+                        <div class="ui-bar ui-frame">
+                            <h2>Lights</h2>
+                            <span id="light-count" class="ui-pill">1/3</span>
+                            <button id="light-add" type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-tip="addLight">+ Add Light</button>
+                        </div>
+                        <p id="light-help" class="ui-hint ui-hint--plain">Drag beside the planet to move the nearest unlocked light. With a keyboard, focus a light's Move button and press the arrow keys. Shift takes bigger steps.</p>
+                        <p id="light-hint" class="ui-hint" hidden>This type is self-lit and does not use external lights.</p>
+                        <div id="light-rows" class="panel-stack"></div>
+                    </fieldset>
+
+                    <template id="light-row">
+                        <div class="ui-card ui-frame" role="group">
+                            <div class="ui-card-head">
+                                <h3><button type="button" class="ui-card-toggle" data-part="toggle" aria-expanded="true"><span data-part="name"></span></button></h3>
+                                <button type="button" class="ui-swatch" data-part="color" aria-haspopup="dialog" aria-expanded="false"></button>
+                                <input type="checkbox" role="switch" class="ui-switch" data-part="on" autocomplete="off">
+                                <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lock">
+                                    <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
+                                    <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
+                                </button>
+                                <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--danger" data-part="remove"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+                            </div>
+                            <div class="ui-body" data-part="body">
+                                <div class="ui-buttons">
+                                    <button type="button" class="ui-btn ui-btn--sm" data-part="move" data-tip="moveLight" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">Move</button>
+                                </div>
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" data-part="intensity-label">Intensity</label>
+                                        <button type="button" class="ui-tip" data-tip="intensity" aria-expanded="false" aria-label="About Intensity">?</button>
+                                        <output class="ui-readout" data-part="intensity-value"></output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="intensity">
+                                        <input type="range" data-part="intensity" min="0" max="3" step="0.01" autocomplete="off">
+                                    </div>
+                                </div>
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" data-part="focus-label">Focus</label>
+                                        <button type="button" class="ui-tip" data-tip="focus" aria-expanded="false" aria-label="About Focus">?</button>
+                                        <output class="ui-readout" data-part="focus-value"></output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="focus">
+                                        <input type="range" data-part="focus" min="0" max="100" step="1" autocomplete="off">
+                                    </div>
+                                    <div class="ui-ends" aria-hidden="true"><span>Hard edge</span><span>Wide dither</span></div>
+                                    <p class="ui-hint" data-part="dither-hint" hidden>Shows when Dither is on. Exports with dither still use it.</p>
+                                </div>
+                                <p class="ui-hint" data-part="locked" hidden>Locked: drag and edits paused</p>
+                            </div>
+                        </div>
+                    </template>
+
+                    <details id="sec-light-look" class="ui-section ui-frame" open>
+                        <summary><h2>Light Look</h2></summary>
+                        <div class="ui-body">
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="drama">Overlap</label>
+                                    <button type="button" class="ui-tip" data-tip="overlap" aria-label="About Overlap">?</button>
+                                    <output id="drama-value" class="ui-readout" for="drama">0.50</output>
+                                </div>
+                                <div class="ui-slider" data-planet="drama">
+                                    <input id="drama" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
+                                </div>
+                                <p id="drama-hint" class="ui-hint" hidden>Needs two lights that are on, each above intensity 0 and not black.</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="highlight">Overexposure</label>
+                                    <button type="button" class="ui-tip" data-tip="overexposure" aria-label="About Overexposure">?</button>
+                                    <output id="highlight-value" class="ui-readout" for="highlight">0.18</output>
+                                </div>
+                                <div class="ui-slider" data-planet="highlight">
+                                    <input id="highlight" type="range" min="0" max="1" step="0.01" value="0.18" autocomplete="off">
+                                </div>
+                                <p id="highlight-hint" class="ui-hint" hidden>Needs a light that is on, above intensity 0 and not black.</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="tint-strength">Color Cast</label>
+                                    <button type="button" class="ui-tip" data-tip="colorCast" aria-label="About Color Cast">?</button>
+                                    <output id="tint-strength-value" class="ui-readout" for="tint-strength">0.89</output>
+                                </div>
+                                <div class="ui-slider" data-planet="tint">
+                                    <input id="tint-strength" type="range" min="0" max="1" step="0.01" value="0.89" autocomplete="off">
+                                </div>
+                                <p id="tintStrength-hint" class="ui-hint" hidden>Needs a light that is on, above intensity 0 and not black.</p>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+
+                <!-- Tab 5: Export -->
+                <div id="panel-export" class="panel-stack" role="tabpanel" aria-labelledby="tab-export" hidden>
+                    <div id="export-formats" class="ui-segments" role="group" aria-label="Export format">
+                        <button id="export-png" type="button" data-value="png" aria-pressed="true">PNG</button>
+                        <button id="export-svg" type="button" data-value="svg" aria-pressed="false">SVG</button>
+                        <button id="export-gif" type="button" data-value="gif" aria-pressed="false">GIF</button>
+                        <button id="export-spritesheet" type="button" data-value="spritesheet" aria-pressed="false">Spritesheet</button>
+                    </div>
+                    <p id="export-opening" class="ui-hint ui-hint--plain" role="status">The export tools open once the planet is up.</p>
+                    <form id="export-form" class="panel-stack" hidden>
+                        <details id="sec-export-size" class="ui-section ui-frame" open>
+                            <summary><h2>Planet Size</h2></summary>
+                            <div class="ui-body">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div class="ui-field">
+                                        <label class="ui-label" for="export-pixels">Pixels</label>
+                                        <input id="export-pixels" aria-describedby="export-size-detail" class="ui-input ui-input--number" type="number" min="12" max="2048" step="1" value="100" inputmode="numeric" autocomplete="off">
+                                    </div>
+                                    <div class="ui-field">
+                                        <label class="ui-label" for="export-scale">Zoom</label>
+                                        <select id="export-scale" class="ui-select" autocomplete="off">
+                                            <option value="1">1×</option>
+                                            <option value="2">2×</option>
+                                            <option value="3">3×</option>
+                                            <option value="4">4×</option>
+                                            <option value="6">6×</option>
+                                            <option value="8">8×</option>
+                                            <option value="12">12×</option>
+                                            <option value="16">16×</option>
+                                            <option value="24">24×</option>
+                                            <option value="32">32×</option>
+                                            <option value="48">48×</option>
+                                            <option value="64">64×</option>
+                                            <option value="96">96×</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <output id="export-size-readout" class="ui-readout ui-readout--wide" aria-live="polite">Planet in file: 100×100 px</output>
+                                <p id="export-size-detail" class="ui-hint ui-hint--plain">100 px planet × 1 zoom, pixel-sharp</p>
+                                <p id="export-size-warning" class="ui-hint ui-hint--warn" hidden>The planet is bigger than the canvas, so parts of it will be cropped.</p>
+                            </div>
+                        </details>
+
+                        <div id="export-static-controls" class="panel-stack">
+                            <details id="sec-export-canvas" class="ui-section ui-frame" open>
+                                <summary><h2>Canvas</h2></summary>
+                                <div class="ui-body">
+                                    <div class="field-by">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-width">Width</label>
+                                            <input id="export-width" class="ui-input ui-input--number" type="number" min="1" max="32768" step="1" value="1920" inputmode="numeric" autocomplete="off">
+                                        </div>
+                                        <span aria-hidden="true">×</span>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-height">Height</label>
+                                            <input id="export-height" class="ui-input ui-input--number" type="number" min="1" max="32768" step="1" value="1080" inputmode="numeric" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <label class="ui-label" for="export-size-preset">Preset</label>
+                                        <select id="export-size-preset" class="ui-select" autocomplete="off">
+                                            <option value="viewport">Current View</option>
+                                            <option value="1920x1080">1920 × 1080</option>
+                                            <option value="1080x1080">1080 × 1080</option>
+                                            <option value="3840x2160">3840 × 2160</option>
+                                            <option value="custom">Custom</option>
+                                        </select>
+                                    </div>
+                                    <button id="export-fit-canvas" type="button" class="ui-btn">Fit Canvas to Planet</button>
+                                </div>
+                            </details>
+
+                            <details id="sec-export-placement" class="ui-section ui-frame" open>
+                                <summary><h2>Placement</h2></summary>
+                                <div class="ui-body">
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-body-x">Planet X</label>
+                                            <input id="export-body-x" class="ui-input ui-input--number" type="number" min="-1000" max="1000" step="any" value="0.5" autocomplete="off">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-body-y">Planet Y</label>
+                                            <input id="export-body-y" class="ui-input ui-input--number" type="number" min="-1000" max="1000" step="any" value="0.5" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="export-phase">Animation Position</label>
+                                            <output id="export-phase-value" class="ui-readout" for="export-phase"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="orbit">
+                                            <input id="export-phase" type="range" min="0" max="1" step="any" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+
+                        <div id="export-animated-controls" class="panel-stack" hidden>
+                            <details id="sec-export-timing" class="ui-section ui-frame" open>
+                                <summary><h2>Timing</h2></summary>
+                                <div class="ui-body">
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-start-phase">Start</label>
+                                            <input id="export-start-phase" class="ui-input ui-input--number" type="number" min="0" max="1" step="any" value="0" autocomplete="off">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-end-phase">End</label>
+                                            <input id="export-end-phase" class="ui-input ui-input--number" type="number" min="0" max="1" step="any" value="1" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="export-preview-phase">Preview Position</label>
+                                            <output id="export-preview-phase-value" class="ui-readout" for="export-preview-phase"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="globe">
+                                            <input id="export-preview-phase" type="range" min="0" max="1" step="any" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-direction">Direction</label>
+                                            <select id="export-direction" class="ui-select" autocomplete="off">
+                                                <option value="forward">Forward</option>
+                                                <option value="reverse">Reverse</option>
+                                                <option value="ping-pong" title="Plays forward, then back.">Ping-Pong</option>
+                                            </select>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-animation-background">Background</label>
+                                            <select id="export-animation-background" class="ui-select" autocomplete="off">
+                                                <option value="transparent">Transparent</option>
+                                                <option value="current">Frozen Backdrop</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <p id="export-loop-warning" class="ui-hint ui-hint--warn" aria-live="polite" hidden>Partial ranges may not loop seamlessly.</p>
+                                    <div id="export-gif-controls" class="panel-stack">
+                                        <div class="grid grid-cols-2 gap-2">
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="export-fps">Frames/Second</label>
+                                                <input id="export-fps" class="ui-input ui-input--number" type="number" min="1" max="50" step="1" value="12" inputmode="numeric" autocomplete="off">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="export-duration">Duration (s)</label>
+                                                <input id="export-duration" class="ui-input ui-input--number" type="number" min="0.01" step="any" value="5" autocomplete="off">
+                                            </div>
+                                        </div>
+                                        <p id="export-fps-note" class="ui-hint" aria-live="polite" hidden>GIFs play at most 50 frames per second, so this one is set to 50.</p>
+                                        <div class="ui-option">
+                                            <label class="ui-label" for="export-gif-transparency">Transparent Edges</label>
+                                            <input id="export-gif-transparency" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
+                                        </div>
+                                    </div>
+                                </div>
+                            </details>
+
+                            <details id="export-spritesheet-controls" class="ui-section ui-frame" open hidden>
+                                <summary><h2>Spritesheet Grid</h2></summary>
+                                <div class="ui-body">
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-frames">Frames</label>
+                                            <input id="export-frames" class="ui-input ui-input--number" type="number" min="1" step="1" value="64" inputmode="numeric" autocomplete="off">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-columns">Columns</label>
+                                            <input id="export-columns" class="ui-input ui-input--number" type="number" min="1" step="1" value="8" inputmode="numeric" autocomplete="off">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-margin">Margin</label>
+                                            <input id="export-margin" class="ui-input ui-input--number" type="number" min="0" step="1" value="0" inputmode="numeric" autocomplete="off">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="export-animation-output">Download</label>
+                                            <select id="export-animation-output" class="ui-select" autocomplete="off">
+                                                <option value="spritesheet">Spritesheet ZIP</option>
+                                                <option value="sequence">PNG Sequence ZIP</option>
+                                                <option value="both">Both in One ZIP</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+
+                        <details id="sec-export-look" class="ui-section ui-frame" open>
+                            <summary><h2>Look &amp; Output</h2></summary>
+                            <div class="ui-body">
+                                <div class="ui-field">
+                                    <label class="ui-label" for="export-dither">Dither</label>
+                                    <select id="export-dither" class="ui-select" autocomplete="off">
+                                        <option value="off">Off</option>
+                                        <option value="checker">Checker</option>
+                                        <option value="bayer4" selected>4×4</option>
+                                        <option value="bayer8">8×8</option>
+                                    </select>
+                                </div>
+                                <div class="ui-option">
+                                    <label class="ui-label" for="export-chromatic-aberration">Chromatic Aberration</label>
+                                    <input id="export-chromatic-aberration" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
+                                </div>
+                                <p id="export-chromatic-aberration-note" class="ui-hint" hidden>Off: the image is under 500 px wide, too small for a whole-pixel color split.</p>
+                                <div id="export-png-controls" class="panel-stack">
+                                    <div class="ui-field">
+                                        <label class="ui-label" for="export-png-output">Download</label>
+                                        <select id="export-png-output" class="ui-select" autocomplete="off">
+                                            <option value="composite">PNG Image</option>
+                                            <option value="scene-package">PNG + Recipe ZIP</option>
+                                        </select>
+                                    </div>
+                                    <div class="ui-option">
+                                        <label class="ui-label" for="export-layer-passes">Save the planet's visible parts as separate images</label>
+                                        <input id="export-layer-passes" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+
+                        <details id="export-backdrop-controls" class="ui-section ui-frame" open>
+                            <summary><h2>Backdrop &amp; Stars</h2></summary>
+                            <div class="ui-body">
+                                <div class="flex items-end gap-2">
+                                    <div class="ui-field flex-1">
+                                        <label class="ui-label" for="export-background">Base</label>
+                                        <select id="export-background" class="ui-select" autocomplete="off">
+                                            <option value="transparent">Transparent</option>
+                                            <option value="solid">Solid Color</option>
+                                            <option value="gradient">Gradient</option>
+                                        </select>
+                                    </div>
+                                    <div id="export-matte-field" class="ui-field">
+                                        <span class="ui-label">Color</span>
+                                        <button id="export-matte-swatch" type="button" aria-label="Backdrop color" class="ui-swatch" aria-haspopup="dialog" aria-expanded="false"></button>
+                                        <input id="export-matte-color" type="hidden" value="#000000">
+                                    </div>
+                                </div>
+                                <div id="export-gradient-field" class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="export-gradient-phase">Gradient Position</label>
+                                        <output id="export-gradient-phase-value" class="ui-readout" for="export-gradient-phase"></output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="nebula">
+                                        <input id="export-gradient-phase" type="range" min="0" max="1" step="any" value="0" autocomplete="off">
+                                    </div>
+                                </div>
+                                <div class="ui-option">
+                                    <label class="ui-label" for="export-stars">Stars on Top</label>
+                                    <input id="export-stars" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
+                                </div>
+                                <div id="export-star-settings" class="panel-stack">
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="export-star-density">Density</label>
+                                            <output id="export-star-density-value" class="ui-readout" for="export-star-density"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="star-density">
+                                            <input id="export-star-density" type="range" min="0" max="2" step="any" value="1" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="export-star-brightness">Brightness</label>
+                                            <output id="export-star-brightness-value" class="ui-readout" for="export-star-brightness"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="star-brightness">
+                                            <input id="export-star-brightness" type="range" min="0" max="1" step="any" value="1" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="export-star-scale">Star Size</label>
+                                            <output id="export-star-scale-value" class="ui-readout" for="export-star-scale"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="star-size">
+                                            <input id="export-star-scale" type="range" min="0.25" max="4" step="any" value="1" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="export-special-stars">Special Stars</label>
+                                            <output id="export-special-stars-value" class="ui-readout" for="export-special-stars"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="special-stars">
+                                            <input id="export-special-stars" type="range" min="0" max="1" step="any" value="0.5" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <label class="ui-label" for="export-background-seed">Star Seed</label>
+                                        <div class="flex items-center gap-2">
+                                            <input id="export-background-seed" class="ui-input ui-input--number" type="text" inputmode="numeric" value="1" autocomplete="off">
+                                            <button id="export-background-reroll" type="button" class="ui-btn"><svg class="ui-icon" aria-hidden="true"><use href="#icon-dice"></use></svg>Reroll</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </form>
+                </div>
+
+                <footer class="panel-credits">
+                    <p>
+                        <a href="https://github.com/Deep-Fold/PixelPlanets" target="_blank" rel="noopener noreferrer">OG &amp; Algorithms</a> by
+                        <a href="https://github.com/Deep-Fold" target="_blank" rel="noopener noreferrer">Deep-Fold</a>
+                    </p>
+                    <p>
+                        <a href="https://github.com/Timur310/PixelPlanets" target="_blank" rel="noopener noreferrer">JS port</a> by
+                        <a href="https://github.com/Timur310" target="_blank" rel="noopener noreferrer">Timur310</a>
+                    </p>
+                    <p>
+                        <a href="https://github.com/XYAgainAgain/PixelPlanetsPlus" class="inline-flex items-center gap-1" target="_blank" rel="noopener noreferrer">
+                            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+                            PixelPlanetsPlus GitHub
+                        </a>
+                    </p>
+                </footer>
             </div>
 
-            <div class="flex flex-col gap-2">
-                <div class="flex items-baseline justify-between">
-                    <label for="rotation-speed" class="text-sm font-medium text-zinc-300">Rotation</label>
-                    <output id="rotation-speed-value" class="font-mono text-sm text-zinc-400">-0.1</output>
+            <footer id="export-footer" class="export-footer" hidden>
+                <p id="export-admission-message" class="ui-hint ui-hint--danger" aria-live="polite" hidden></p>
+                <p id="export-error" class="ui-hint ui-hint--danger" role="alert" hidden></p>
+                <p id="export-status" class="export-status" role="status" aria-live="polite"></p>
+                <div id="export-progress-wrap" class="ui-field" hidden>
+                    <div class="ui-row">
+                        <span id="export-progress-label" class="ui-label">Preparing export…</span>
+                        <span id="export-progress-value" class="ui-readout" aria-hidden="true">0%</span>
+                    </div>
+                    <progress id="export-progress" class="ui-progress" max="100" value="0" aria-labelledby="export-progress-label">0%</progress>
                 </div>
-                <input type="range" id="rotation-speed" min="-2" max="2" step="0.05" value="-0.1">
-            </div>
-
-            <div class="flex flex-col gap-2">
-                <div class="flex items-baseline justify-between">
-                    <label for="tilt" class="text-sm font-medium text-zinc-300">Tilt</label>
-                    <output id="tilt-value" class="font-mono text-sm text-zinc-400">0</output>
+                <div class="export-actions">
+                    <span id="export-footer-size" class="ui-readout"></span>
+                    <button id="export-download" type="submit" form="export-form" class="ui-btn ui-btn--primary">Download PNG</button>
+                    <button id="export-cancel" type="button" class="ui-btn" hidden>Cancel</button>
                 </div>
-                <input type="range" id="tilt" min="0" max="6.28" step="0.01" value="0">
-            </div>
-
-            <label class="flex items-center justify-between gap-3 text-sm font-medium text-zinc-300">
-                Dither
-                <input type="checkbox" id="dither" class="toggle" checked>
-            </label>
-
-            <label class="flex items-center justify-between gap-3 text-sm font-medium text-zinc-300">
-                Chromatic Aberration
-                <input type="checkbox" id="ca-toggle" class="toggle" checked>
-            </label>
-
-            <fieldset class="flex flex-col gap-2">
-                <legend class="mb-2 text-sm font-medium text-zinc-300">Layers</legend>
-                <div id="layer-options" class="flex flex-col gap-2"></div>
-            </fieldset>
-
-            <fieldset class="flex flex-col gap-3">
-                <legend class="mb-2 text-sm font-medium text-zinc-300">Colors</legend>
-                <div id="palette-swatches" class="palette-swatches" aria-label="Palette colors"></div>
-                <div class="grid grid-cols-[auto_1fr_1fr] gap-2">
-                    <label class="palette-picker-label" title="Edit selected color">
-                        <span class="sr-only">Edit selected color</span>
-                        <input type="color" id="palette-picker" value="#ffffff">
-                    </label>
-                    <button id="palette-random" type="button" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-2 text-xs hover:bg-zinc-700">Random</button>
-                    <button id="palette-reset" type="button" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-2 text-xs hover:bg-zinc-700">Reset</button>
-                </div>
-                <button id="palette-transfer" type="button" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-2 text-xs hover:bg-zinc-700">Import/Export</button>
-            </fieldset>
-
-            <fieldset class="flex flex-col gap-2">
-                <legend class="text-sm font-medium text-zinc-300">Export</legend>
-                <div class="grid grid-cols-3 gap-2">
-                    <button id="export-png" type="button" class="export-format-button" data-export-format="png" aria-controls="export-workspace" aria-pressed="false">PNG</button>
-                    <button id="export-gif" type="button" class="export-format-button" data-export-format="gif" aria-controls="export-workspace" aria-pressed="false">GIF</button>
-                    <button id="export-spritesheet" type="button" data-export-format="spritesheet" aria-controls="export-workspace" aria-pressed="false" aria-label="Spritesheet" class="export-format-button @container whitespace-nowrap"><span class="@max-[11ch]:hidden">Spritesheet</span><span class="hidden @max-[11ch]:inline" aria-hidden="true">Sprites</span></button>
-                </div>
-            </fieldset>
-
-            <footer class="mt-auto flex flex-col gap-1 text-xs text-zinc-500 place-items-center">
-              <p><a href="https://github.com/Deep-Fold/PixelPlanets" class="underline hover:text-zinc-300" target="_blank">OG &amp; Algorithms</a> by <a href="https://github.com/Deep-Fold" class="underline hover:text-zinc-300" target="_blank">Deep-Fold</a></p><p><a href="https://github.com/Deep-Fold" class="underline hover:text-zinc-300" target="_blank"></a><a href="https://github.com/Timur310/PixelPlanets" class="underline hover:text-zinc-300" target="_blank">JS port</a> by <a href="https://github.com/Timur310" class="underline hover:text-zinc-300" target="_blank">Timur310</a></p>
-                <p><a href="https://github.com/XYAgainAgain/PixelPlanetsPlus" class="gap-1 hover:text-zinc-300 inline-flex items-center underline" target="_blank"><svg class="btn__mark gap-1 inline-flex items-center" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>PixelPlanetsPlus GitHub</a></p></footer>
+            </footer>
         </aside>
     </div>
 
-    <!-- Chromatic aberration for #stage: the OG GUI's screen-space RGB shift, 0.001 of width -->
-    <svg width="0" height="0" aria-hidden="true" focusable="false">
+    <!-- Chromatic aberration filters; see app.css -->
+    <svg width="0" height="0" class="absolute" aria-hidden="true" focusable="false">
         <filter id="chromatic-aberration" primitiveUnits="objectBoundingBox" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
             <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
             <feOffset in="red" dx="-0.001" dy="0" result="red-shift"/>
@@ -290,20 +1039,53 @@
         </filter>
     </svg>
 
-    <dialog id="palette-dialog" class="palette-dialog rounded-xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 backdrop:bg-black/70">
-        <form method="dialog" class="flex min-w-72 flex-col gap-3 sm:min-w-96">
-            <div class="flex items-center justify-between gap-4">
-                <h2 class="font-semibold">Palette Import/Export</h2>
-                <button type="submit" class="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100" aria-label="Close palette dialog">×</button>
+    <!-- Color picker, shared by every swatch -->
+    <div id="color-picker" class="ui-popover ui-picker ui-frame" popover="auto" role="dialog" aria-labelledby="color-picker-title">
+        <div class="ui-head">
+            <h2 id="color-picker-title" data-part="title">Color</h2>
+            <button type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-part="close" aria-label="Close color picker"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+        </div>
+        <div class="ui-body">
+            <div class="ui-picker-field" data-part="field" role="slider" tabindex="0" aria-roledescription="color field" aria-label="Saturation and brightness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <canvas data-part="shades" aria-hidden="true"></canvas>
             </div>
-            <label for="palette-text" class="text-xs text-zinc-400">One #RRGGBB color per line</label>
-            <textarea id="palette-text" rows="12" spellcheck="false" class="rounded border border-zinc-700 bg-zinc-950 p-3 font-mono text-sm"></textarea>
-            <div class="grid grid-cols-3 gap-2">
-                <button id="palette-copy" type="button" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-2 text-xs hover:bg-zinc-700">Copy To</button>
-                <button id="palette-paste" type="button" class="rounded border border-zinc-700 bg-zinc-800 px-2 py-2 text-xs hover:bg-zinc-700">Paste From</button>
-                <button id="palette-apply" type="button" class="rounded bg-indigo-600 px-2 py-2 text-xs font-semibold hover:bg-indigo-500">Apply</button>
+            <div class="ui-slider ui-slider--hue" data-planet="hue">
+                <input type="range" data-part="hue" min="0" max="360" step="1" value="0" aria-label="Hue" autocomplete="off">
             </div>
-            <output id="palette-message" class="min-h-4 text-xs text-zinc-400" aria-live="polite"></output>
+            <div class="flex items-center gap-2">
+                <div class="ui-chips" role="group" aria-label="Old and new color">
+                    <button type="button" data-part="before" aria-label="Go back to the old color">Old</button>
+                    <span data-part="after">New</span>
+                </div>
+                <input class="ui-input ui-input--number ui-input--hex" type="text" data-part="hex" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Hex color">
+            </div>
+            <div class="ui-buttons">
+                <button type="button" class="ui-btn ui-btn--sm" data-part="reset">Reset Color</button>
+                <button type="button" class="ui-btn ui-btn--sm" data-part="eyedropper" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-dropper"></use></svg>Pick</button>
+            </div>
+            <div class="ui-field" data-part="quick">
+                <span class="ui-ends">Planet Colors</span>
+                <div class="ui-swatches" data-part="picks" role="group" aria-label="Planet colors"></div>
+            </div>
+        </div>
+    </div>
+
+    <dialog id="palette-dialog" class="ui-dialog ui-frame" aria-labelledby="palette-dialog-title">
+        <form method="dialog">
+            <div class="ui-head">
+                <h2 id="palette-dialog-title">Palette Import/Export</h2>
+                <button type="submit" class="ui-btn ui-btn--sm ui-btn--icon" aria-label="Close palette dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+            </div>
+            <div class="ui-body">
+                <label class="ui-label" for="palette-text">One #RRGGBB color per line, in layer order</label>
+                <textarea id="palette-text" class="ui-input" rows="12" spellcheck="false" autocomplete="off"></textarea>
+                <div class="ui-buttons">
+                    <button id="palette-copy" type="button" class="ui-btn">Copy to Clipboard</button>
+                    <button id="palette-paste" type="button" class="ui-btn">Paste from Clipboard</button>
+                    <button id="palette-apply" type="button" class="ui-btn ui-btn--primary">Apply</button>
+                </div>
+                <output id="palette-message" class="export-status" aria-live="polite"></output>
+            </div>
         </form>
     </dialog>
 </body>

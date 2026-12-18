@@ -1,17 +1,17 @@
-import { zip as createZip, strToU8, type AsyncZippable } from 'fflate'
-import { bodyFrameSize, createSpritesheetGrid } from './layout'
+import { strToU8 } from 'fflate'
+import { bodyFrameSize, createSpritesheetGrid, type SpritesheetGrid } from './layout'
 import { preflightRenderRequest, type PreflightLimits } from './preflight'
 import { createExportSession, type ExportFrame } from './runtime'
-import { generatePhaseSamples } from './timing'
+import { animatedFrameCounts, animationTiming, generatePhaseSamples } from './timing'
 import { createBackdropRasterizer } from './backdrop'
 import type { ExportRunOptions } from './contract'
 import { applyChromaticAberration, effectiveChromaticAberration } from './effects'
 import { SEQUENCE_FRAME_DIGITS, sequenceFramePrefix } from './filenames'
+import { blendOver, encodePngBands } from './raster'
 import type { BackdropSummaryV2, PhaseRangeV2, PostEffectsSummary, RenderRequest, SequenceMetadataV2, SpritesheetMetadataV2 } from './types'
 
 const DEFAULT_WORKING_LIMIT = 512 * 1024 * 1024
 const DEFAULT_BLOB_LIMIT = 512 * 1024 * 1024
-const FIXED_ZIP_DATE = new Date('2000-01-01T12:00:00.000Z')
 
 export interface AnimatedExportRunOptions extends ExportRunOptions {
     preflightLimits?: PreflightLimits
@@ -32,12 +32,7 @@ const runtimeLimits = (options: ExportRunOptions): PreflightLimits => {
 }
 
 export const preflightAnimatedExport = (request: RenderRequest, options: AnimatedExportRunOptions): void => {
-    const frameCount = request.format === 'spritesheet' ? uniquePhases(request).length : playbackPhases(request).length
-    const admissionRequest = frameCount === request.recipe.export.frameCount ? request : {
-        ...request,
-        recipe: { ...request.recipe, export: { ...request.recipe.export, frameCount } },
-    }
-    const result = preflightRenderRequest(admissionRequest, options.preflightLimits ?? runtimeLimits(options))
+    const result = preflightRenderRequest(request, options.preflightLimits ?? runtimeLimits(options))
     if (!result.admitted) throw Object.assign(new RangeError(result.reasons[0]), { details: result.details })
 }
 
@@ -48,90 +43,92 @@ export const playbackPhases = (request: RenderRequest): number[] => generatePhas
         request.recipe.export.direction,
     )
 
-export const uniquePhases = (request: RenderRequest): number[] => {
-    const phases = playbackPhases(request)
-    return request.recipe.export.direction === 'ping-pong'
-        ? phases.slice(0, Math.floor(phases.length / 2) + 1)
-        : phases
+export interface AnimationPlan {
+    phases: readonly number[]
+    order: readonly number[]
+    grid: SpritesheetGrid
 }
 
-type Canvas = OffscreenCanvas | HTMLCanvasElement
-
-const createCanvas = (width: number, height: number): Canvas => {
-    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height)
-    if (typeof document !== 'undefined') {
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        return canvas
+// Ping-Pong renders each outbound cell once, then plays the interior cells back: 0 1 2 3 2 1.
+export const animationPlan = (request: RenderRequest, cellWidth: number, cellHeight: number): AnimationPlan => {
+    const { export: settings } = request.recipe
+    const played = playbackPhases(request)
+    const { cells } = animatedFrameCounts(played.length, settings.direction)
+    const outbound = Array.from({ length: cells }, (_, index) => index)
+    return {
+        phases: played.slice(0, cells),
+        order: settings.direction === 'ping-pong' ? [...outbound, ...outbound.slice(1, -1).reverse()] : outbound,
+        grid: createSpritesheetGrid(cells, settings.columns, cellWidth, cellHeight, settings.margin),
     }
-    throw new Error('Canvas 2D is unavailable.')
 }
 
-const context = (canvas: Canvas): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D => {
-    const value = canvas.getContext('2d')
-    if (!value) throw new Error('Canvas 2D is unavailable.')
-    value.imageSmoothingEnabled = false
-    return value
-}
+export const encodePng = (pixels: Uint8ClampedArray, width: number, height: number, signal?: AbortSignal, worker?: Worker): Promise<Blob> => encodePngBands({
+    requestId: '', width, height, signal, worker,
+    band: (startY, rowCount) => pixels.slice(startY * width * 4, (startY + rowCount) * width * 4),
+})
 
-export const pngBlob = async (canvas: Canvas): Promise<Blob> => {
-    if ('convertToBlob' in canvas) return canvas.convertToBlob({ type: 'image/png' })
-    return new Promise((resolve, reject) => {
-        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('PNG encoding failed.')), 'image/png')
-    })
-}
+export const encodePngBytes = async (pixels: Uint8ClampedArray, width: number, height: number, signal?: AbortSignal, worker?: Worker): Promise<Uint8Array> =>
+    new Uint8Array(await (await encodePng(pixels, width, height, signal, worker)).arrayBuffer())
 
-/* The square frame every animated export writes: the body's canonical frame × zoom, planet centered. */
 export const animatedFrameSize = (request: RenderRequest): number =>
-    bodyFrameSize(request.recipe.celestialType, request.recipe.pixels, request.recipe.export.scale)
+    bodyFrameSize(request.recipe.celestialType, request.recipe.pixels, request.recipe.export.scale, request.recipe.knobs)
 
 export const hasFrozenBackdrop = (request: RenderRequest): boolean =>
     request.recipe.backdrop.base.kind !== 'transparent' || request.recipe.backdrop.stars !== null
 
-const frozenBackdrop = async (request: RenderRequest, width: number, height: number): Promise<Canvas | null> => {
-    const backdrop = request.recipe.backdrop
-    if (!hasFrozenBackdrop(request)) return null
-    const canvas = createCanvas(width, height)
-    const pixels = (await createBackdropRasterizer(backdrop, width, height)).renderBand(0, height)
-    context(canvas).putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0)
-    return canvas
-}
+const frozenBackdrop = async (request: RenderRequest, size: number, signal?: AbortSignal): Promise<Uint8ClampedArray | null> => hasFrozenBackdrop(request)
+    ? (await createBackdropRasterizer(request.recipe.backdrop, size, size, undefined, signal)).renderBand(0, size)
+    : null
 
-// chromaticOffset post-processes the flattened frame (backdrop included), exactly like the PNG composite.
+/* Returns a fresh buffer, safe to transfer to a worker. chromaticOffset also covers the backdrop, like the PNG composite. */
 export const upscaleFrame = (
     frame: ExportFrame,
     scale: number,
-    backdrop: Canvas | null,
+    backdrop: Uint8ClampedArray | null,
     chromaticOffset = 0,
-): Canvas => {
-    const output = createCanvas(frame.width * scale, frame.height * scale)
-    const outputContext = context(output)
-    if (backdrop) outputContext.drawImage(backdrop, 0, 0, output.width, output.height)
-    const source = createCanvas(frame.width, frame.height)
-    context(source).putImageData(new ImageData(new Uint8ClampedArray(frame.pixels), frame.width, frame.height), 0, 0)
-    outputContext.drawImage(source, 0, 0, output.width, output.height)
-    if (chromaticOffset > 0) {
-        const image = outputContext.getImageData(0, 0, output.width, output.height)
-        applyChromaticAberration(image.data, output.width, output.height, chromaticOffset)
-        outputContext.putImageData(image, 0, 0)
+): Uint8ClampedArray<ArrayBuffer> => {
+    const width = frame.width * scale
+    const height = frame.height * scale
+    if (scale === 1 && !backdrop) {
+        const copy = frame.pixels.slice()
+        applyChromaticAberration(copy, width, height, chromaticOffset)
+        return copy
     }
+    const output = backdrop ? backdrop.slice() : new Uint8ClampedArray(width * height * 4)
+    const texels = new Uint32Array(frame.pixels.buffer, frame.pixels.byteOffset, frame.width * frame.height)
+    const outputTexels = new Uint32Array(output.buffer)
+    for (let y = 0; y < height; y += 1) {
+        const repeat = y % scale
+        if (repeat > 0 && !backdrop) {
+            outputTexels.copyWithin(y * width, (y - repeat) * width, (y - repeat + 1) * width)
+            continue
+        }
+        const sourceRow = (y - repeat) / scale * frame.width
+        let target = y * width
+        for (let x = 0; x < frame.width; x += 1) {
+            const source = sourceRow + x
+            const texel = texels[source]!
+            const alpha = frame.pixels[source * 4 + 3]!
+            for (const end = target + scale; target < end; target += 1) {
+                if (alpha === 255) outputTexels[target] = texel
+                else if (alpha > 0) blendOver(output, target * 4, frame.pixels, source * 4)
+            }
+        }
+    }
+    applyChromaticAberration(output, width, height, chromaticOffset)
     return output
 }
-
-// Returns a fresh buffer the caller owns, so it can be transferred to a worker instead of cloned.
-export const canvasPixels = (canvas: Canvas): Uint8ClampedArray<ArrayBuffer> =>
-    context(canvas).getImageData(0, 0, canvas.width, canvas.height).data
 
 export const createAnimatedSession = async (request: RenderRequest, options: AnimatedExportRunOptions) => {
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 0, total: 1 })
     preflightAnimatedExport(request, options)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 1, total: 1 })
     throwIfAborted(options.signal)
-    const session = await createExportSession(request.recipe, options.gpu, { signal: options.signal })
+    const session = await createExportSession(request.recipe, options.gpu, {
+        signal: options.signal, timing: animationTiming(request.recipe.export, request.format === 'gif'),
+    })
     try {
-        const size = animatedFrameSize(request)
-        const backdrop = await frozenBackdrop(request, size, size)
+        const backdrop = await frozenBackdrop(request, animatedFrameSize(request), options.signal)
         return { session, backdrop }
     } catch (error) {
         session.dispose()
@@ -154,18 +151,12 @@ const backdropSummary = (request: RenderRequest): BackdropSummaryV2 =>
 const phaseRange = (phases: readonly number[]): PhaseRangeV2 =>
     ({ first: phases[0] ?? 0, step: phases.length > 1 ? (phases[phases.length - 1]! - phases[0]!) / (phases.length - 1) : 0 })
 
-// Ping-Pong renders each outbound cell once, then plays the interior cells back: 0 1 2 3 2 1.
-const pingPongOrder = (cellCount: number): number[] =>
-    [...Array.from({ length: cellCount }, (_, index) => index), ...Array.from({ length: Math.max(0, cellCount - 2) }, (_, index) => cellCount - 2 - index)]
-
 export const spritesheetMetadata = (
     request: RenderRequest,
-    width: number,
-    height: number,
+    { phases, order, grid }: AnimationPlan,
 ): SpritesheetMetadataV2 => {
     const { export: settings } = request.recipe
-    const phases = uniquePhases(request)
-    const grid = createSpritesheetGrid(phases.length, settings.columns, width, height, settings.margin)
+    const { width, height } = grid.frames[0]!
     return {
         schema: 'pixelplanetsplus-spritesheet@2',
         celestialType: request.recipe.celestialType,
@@ -176,7 +167,7 @@ export const spritesheetMetadata = (
         playback: {
             direction: settings.direction, loop: true, framesPerSecond: settings.framesPerSecond,
             frameDurationMilliseconds: 1000 / settings.framesPerSecond,
-            ...(settings.direction === 'ping-pong' ? { order: pingPongOrder(phases.length) } : {}),
+            ...(settings.direction === 'ping-pong' ? { order: [...order] } : {}),
         },
         scale: settings.scale,
         transparent: isTransparent(request),
@@ -206,35 +197,16 @@ export const sequenceMetadata = (
     ...postEffects(request, width),
 })
 
-export const zip = (entries: Record<string, Uint8Array>, signal?: AbortSignal): Promise<Blob> => new Promise((resolve, reject) => {
-    throwIfAborted(signal)
-    const deterministicEntries: AsyncZippable = {}
-    for (const [name, data] of Object.entries(entries)) deterministicEntries[name] = [data, { mtime: FIXED_ZIP_DATE }]
-    const archive = createZip(deterministicEntries, (error, data) => {
-        if (error) {
-            cleanup()
-            reject(error)
-            return
-        }
-        const copy = new Uint8Array(data.byteLength)
-        copy.set(data)
-        cleanup()
-        resolve(new Blob([copy.buffer], { type: 'application/zip' }))
-    })
-    const abort = (): void => {
-        archive()
-        cleanup()
-        reject(signal?.reason ?? new DOMException('The export was canceled.', 'AbortError'))
-    }
-    const cleanup = (): void => { signal?.removeEventListener('abort', abort) }
-    signal?.addEventListener('abort', abort, { once: true })
-})
-
 export const metadataBytes = (metadata: SpritesheetMetadataV2 | SequenceMetadataV2): Uint8Array =>
     strToU8(`${JSON.stringify(metadata, null, 2)}\n`)
 
-export const canvasForSheet = (width: number, height: number, backdrop: Canvas | null): Canvas => {
-    const canvas = createCanvas(width, height)
-    if (backdrop) context(canvas).drawImage(backdrop, 0, 0, width, height)
-    return canvas
+export const placeOnSheet = (
+    sheet: Uint8ClampedArray,
+    sheetWidth: number,
+    cell: Uint8ClampedArray,
+    { x, y, width, height }: { x: number, y: number, width: number, height: number },
+): void => {
+    for (let row = 0; row < height; row += 1) {
+        sheet.set(cell.subarray(row * width * 4, (row + 1) * width * 4), ((y + row) * sheetWidth + x) * 4)
+    }
 }

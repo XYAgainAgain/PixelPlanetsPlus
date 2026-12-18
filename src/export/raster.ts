@@ -3,6 +3,7 @@ import { applyChromaticAberration, effectiveChromaticAberration } from './effect
 import type { ExportFrame } from './runtime'
 import type { RenderProgress, SceneRecipeV2 } from './types'
 import type { BackdropRasterizer } from './backdrop'
+import type { PngRequest, PngResponse } from './workerProtocol'
 
 export const BAND_ROWS = 128
 
@@ -15,8 +16,7 @@ const pngEncodingError = (details: string): Error => Object.assign(
     { cause: new Error(details), details },
 )
 
-/* Source-over on premultiplied, display-encoded 8-bit values, exactly what the browser does when it stacks
-   the live planet canvas over the backdrop. No linearizing: soft edges must match the screen. */
+/* Source-over on premultiplied, display-encoded 8-bit values, as the browser stacks canvases; no linearizing, so soft edges match the screen. */
 export const blendOver = (
     target: Uint8ClampedArray,
     targetOffset: number,
@@ -25,6 +25,10 @@ export const blendOver = (
 ): void => {
     const sourceAlpha = source[sourceOffset + 3]! / 255
     if (sourceAlpha === 0) return
+    if (sourceAlpha === 1) {
+        for (let channel = 0; channel < 4; channel += 1) target[targetOffset + channel] = source[sourceOffset + channel]!
+        return
+    }
     const targetAlpha = target[targetOffset + 3]! / 255
     const keep = targetAlpha * (1 - sourceAlpha)
     const alpha = sourceAlpha + keep
@@ -56,7 +60,6 @@ export const composeBand = (
         : backdropRasterizer?.renderBand(startY, rowCount)
             ?? new Uint8ClampedArray(width * rowCount * 4)
     if (mode === 'background' || !body || !placement) return output
-    // Whole-number zoom of the canonical frame: every body texel becomes an exact scale × scale block.
     const { left, top, size } = placement
     for (let localY = 0; localY < rowCount; localY += 1) {
         const canvasY = startY + localY
@@ -89,11 +92,16 @@ interface EncodeOptions {
     signal?: AbortSignal
     onProgress?: (progress: RenderProgress) => void
     band: (startY: number, rowCount: number) => Uint8ClampedArray
+    // Reused across images and terminated by the caller; without one, each image starts and stops a worker.
+    worker?: Worker
 }
+
+export const createPngWorker = (): Worker => new Worker(new URL('./png.worker.ts', import.meta.url), { type: 'module' })
 
 export const encodePngBands = async (options: EncodeOptions): Promise<Blob> => {
     throwIfAborted(options.signal)
-    const worker = new Worker(new URL('./png.worker.ts', import.meta.url), { type: 'module' })
+    const worker = options.worker ?? createPngWorker()
+    const listeners = new AbortController()
     const chunks: BlobPart[] = []
     let completed = 0
     let resolveEvent: (() => void) | null = null
@@ -123,42 +131,46 @@ export const encodePngBands = async (options: EncodeOptions): Promise<Blob> => {
         if (reject) reject(error)
         else pendingError = error
     }
+    const post = (message: PngRequest, transfer: Transferable[] = []): void => { worker.postMessage(message, transfer) }
     const abort = (): void => {
-        worker.postMessage({ type: 'cancel' })
+        post({ type: 'cancel' })
         settleReject(options.signal?.reason ?? new DOMException('The export was canceled.', 'AbortError'))
     }
     options.signal?.addEventListener('abort', abort, { once: true })
-    worker.addEventListener('message', (event: MessageEvent<{ type: string, chunk?: Uint8Array, message?: string, rows?: number }>) => {
-        if (event.data.type === 'chunk' && event.data.chunk) chunks.push(event.data.chunk.slice().buffer as ArrayBuffer)
-        else if (event.data.type === 'error') settleReject(pngEncodingError(event.data.message ?? 'PNG encoding failed.'))
-        else if (event.data.type === 'done') {
+    worker.addEventListener('message', (event: MessageEvent<PngResponse>) => {
+        const response = event.data
+        if (response.type === 'chunk') chunks.push(response.chunk)
+        else if (response.type === 'error') settleReject(pngEncodingError(response.message))
+        else if (response.type === 'done') {
             done = true
             settleResolve()
-        } else if (event.data.type === 'ready' || event.data.type === 'progress') settleResolve()
-    })
+        } else settleResolve()
+    }, { signal: listeners.signal })
+    worker.addEventListener('messageerror', () => { settleReject(pngEncodingError('A PNG worker reply could not be read.')) }, { signal: listeners.signal })
     worker.addEventListener('error', (event) => {
         const details = event.error instanceof Error ? `${event.error.name}: ${event.error.message}` : event.message
         settleReject(pngEncodingError(details))
-    })
+    }, { signal: listeners.signal })
     try {
-        worker.postMessage({ type: 'start', width: options.width, height: options.height })
+        post({ type: 'start', width: options.width, height: options.height })
         await wait()
         for (let startY = 0; startY < options.height; startY += BAND_ROWS) {
             throwIfAborted(options.signal)
             const rowCount = Math.min(BAND_ROWS, options.height - startY)
             const rows = options.band(startY, rowCount)
-            worker.postMessage({ type: 'band', rows, rowCount }, [rows.buffer])
+            post({ type: 'band', rows, rowCount }, [rows.buffer])
             await wait()
             completed += rowCount
             options.onProgress?.({ requestId: options.requestId, stage: 'encode', completed, total: options.height })
         }
         throwIfAborted(options.signal)
-        worker.postMessage({ type: 'finish' })
+        post({ type: 'finish' })
         while (!done) await wait()
         throwIfAborted(options.signal)
         return new Blob(chunks, { type: 'image/png' })
     } finally {
         options.signal?.removeEventListener('abort', abort)
-        worker.terminate()
+        listeners.abort()
+        if (!options.worker) worker.terminate()
     }
 }

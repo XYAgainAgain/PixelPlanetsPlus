@@ -1,14 +1,19 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
-import { Fn, If, Loop, distance, float, floor, pow, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, ditherCheck, makeCircleNoise, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
-import type { UF, UV2 } from '../common'
+import { MeshBasicNodeMaterial, Vector2, Vector4, type Mesh } from 'three/webgpu'
+import { Fn, If, Loop, float, floor, pow, select, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import {
+    circleCutout, layerOctaves, layerSize, makeCircleNoise, makeFbm, pixelize, planetUv, rotateUv, roundedSize, spherify,
+} from '../common'
+import { createDiscMesh } from '../discMesh'
+import { createLighting } from '../lighting'
+import type { LightRig } from '../lightRig'
+import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
 export interface GasLayersSharedUniforms {
     pixels: UF
     rotation: UF
-    lightOrigin: UV2
-    seed: UF
+    rig: LightRig
+    seed: UV3
 }
 
 export const createGasLayersUniforms = (v: LayerValues, shared: GasLayersSharedUniforms) => ({
@@ -17,52 +22,58 @@ export const createGasLayersUniforms = (v: LayerValues, shared: GasLayersSharedU
     cloudCover: uniform(v.cloudCover ?? 0.61),
     stretch: uniform(v.stretch ?? 2.204),
     cloudCurve: uniform(v.cloudCurve ?? 1.376),
-    lightBorder1: uniform(v.lightBorder1 ?? 0.52),
-    lightBorder2: uniform(v.lightBorder2 ?? 0.62),
     bands: uniform(v.bands ?? 0.892),
-    shouldDither: uniform(v.shouldDither === false ? 0.0 : 1.0),
+    stormCut: uniform(0.625),
+    stormScales: uniform(new Vector2(1, 1)),
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
     darkColors: (v.darkColors ?? v.colors).map((c) => uniform(new Vector4(...c))),
 })
+/* Scales for each side of a moved cut; [1, 1] at Godot's 0.625 */
+export const stormScales = (cut: number): [number, number] => [0.625 / cut, 0.375 / Math.max(1 - cut, 0.01)]
+
 export type GasLayersUniforms = ReturnType<typeof createGasLayersUniforms>
 
 export const createGasLayersLayer = (v: LayerValues, u: GasLayersUniforms): Mesh => {
     const spec = v.noise ?? { hash: 15.5453, tiling: 'planet' as const }
-    const fbm = makeFbm(v.octaves ?? 3, spec)
+    const fbm = makeFbm(layerOctaves(v, 3), spec)
     const circleNoise = makeCircleNoise(spec)
-    const size = float(v.size ?? 10.107)
+    const size = layerSize(v, 10.107)
     const timeSpeed = float(v.timeSpeed ?? 0.05)
     const rotationOffset = v.rotationOffset ?? 0.0
 
     const fragment = Fn(() => {
         const raw = planetUv().toVar()
         const uv = pixelize(raw, u.pixels).toVar()
-        const lightD = distance(uv, u.lightOrigin).toVar()
-        const dith = ditherCheck(uv, raw, u.pixels).toVar()
+        const light = createLighting(uv, raw, u.pixels, u.rig, 'soft')
         const alpha = circleCutout(uv).toVar()
 
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
         uv.assign(spherify(uv))
 
         const band = fbm(vec2(0.0, uv.y.mul(size).mul(u.bands)), u.seed, size)
+        const scroll = vec2(u.time.mul(timeSpeed), 0.0).toVar()
         const turb = float(0.0).toVar()
         Loop(10, ({ i }) => {
             turb.addAssign(circleNoise(uv.mul(size).mul(0.3).add(float(i).add(11.0))
-                .add(vec2(u.time.mul(timeSpeed), 0.0)), u.seed, size))
+                .add(scroll), u.seed, size))
         })
 
-        const fbm1 = fbm(uv.mul(size), u.seed, size)
-        const fbm2 = fbm(uv.mul(vec2(1.0, 2.0)).mul(size).add(fbm1)
-            .add(vec2(u.time.mul(timeSpeed).negate(), 0.0)).add(turb), u.seed, size).toVar()
+        // Scrolls, unlike Godot's; one period more keeps it above 0, since below it GPU mod() can miss the wrap
+        const fbm1 = fbm(uv.mul(size).add(vec2(roundedSize(size).mul(2.0), 0.0)).sub(scroll), u.seed, size)
+        const fbm2 = fbm(uv.mul(vec2(1.0, 2.0)).mul(size).add(fbm1).sub(scroll).add(turb), u.seed, size).toVar()
         fbm2.mulAssign(pow(band, 2.0).mul(7.0))
-        const light = fbm2.add(lightD.mul(1.8)).toVar()
-        fbm2.addAssign(pow(lightD, 1.0).sub(0.3))
-        fbm2.assign(smoothstep(-0.2, float(4.0).sub(fbm2), light))
-        If(dith.and(u.shouldDither.greaterThanEqual(0.5)), () => { fbm2.mulAssign(1.1) })
+        const ramp = fbm2.add(light.distance.mul(1.8)).toVar()
+        fbm2.addAssign(light.distance.sub(0.3))
+        // Keeps the upper edge above the lower with every light off
+        fbm2.assign(smoothstep(-0.2, float(4.0).sub(fbm2).max(-0.1999), ramp))
+        fbm2.mulAssign(float(1.0).sub(light.rank).mul(u.rig.seamShare).mul(0.1).add(1.0))
 
-        const posterized = floor(fbm2.mul(4.0)).div(2.0)
+        const calm = fbm2.lessThan(u.stormCut)
+        // At scale 1, x - 0.625 + 0.625 rounds back to x
+        const banded = select(calm, fbm2.mul(u.stormScales.x), fbm2.sub(u.stormCut).mul(u.stormScales.y).add(0.625))
+        const posterized = floor(banded.mul(4.0)).div(2.0)
         const col = vec4(0.0, 0.0, 0.0, 1.0).toVar()
-        If(fbm2.lessThan(0.625), () => {
+        If(calm, () => {
             col.assign(u.colors[0])
             If(posterized.greaterThanEqual(0.5), () => { col.assign(u.colors[1]) })
             If(posterized.greaterThanEqual(1.0), () => { col.assign(u.colors[2]) })
@@ -73,10 +84,10 @@ export const createGasLayersLayer = (v: LayerValues, u: GasLayersUniforms): Mesh
             If(darkIndex.greaterThanEqual(2.0), () => { col.assign(u.darkColors[2]) })
         })
 
-        return vec4(col.xyz, alpha.mul(col.w))
+        return vec4(light.shade(col.xyz), alpha.mul(col.w))
     })
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    return new Mesh(new PlaneGeometry(1, 1), material)
+    return createDiscMesh(material)
 }

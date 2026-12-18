@@ -11,11 +11,12 @@ import {
     createSpritesheetGrid,
     fitCanvasToArt,
     placeBody,
-    nearestExportScale,
     nudgeNormalizedCenter,
     snapLight,
 } from './layout'
 import { composeBand } from './raster'
+import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
+import { DEFAULT_KNOBS } from '../tsl/settings'
 import { preflightRenderRequest } from './preflight'
 import type { RenderRequest, SceneRecipeV2 } from './types'
 
@@ -77,13 +78,16 @@ describe('export layout', () => {
         expect(bodyFrameSize('terranWet', 100, 4)).toBe(400)
         expect(bodyFrameSize('gasGiant2', 100, 2)).toBe(600)
         expect(bodyFrameSize('star', 33, 8)).toBe(528)
-        // The accretion disk quad is 3× the core, so the frame is too, matching what the live view shows.
+        // The accretion disk quad is 3× the core
         expect(canonicalFrameSize('blackHole', 12)).toBe(36)
         expect(canonicalFrameSize('blackHole', 100)).toBe(300)
+        // Twice the reach: 0.98 body widths by default, 1.64 at full beam length
+        expect(canonicalFrameSize('pulsar', 100)).toBe(196)
+        expect(canonicalFrameSize('pulsar', 100, { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, beamLength: 1 } })).toBe(328)
     })
 
     it('pads Islands by whole cells so its atmosphere rim is never cropped', () => {
-        // The rim reaches 0.02 quad units past each edge, plus one cell for pixelize's floor.
+        // The rim reaches 0.02 quad units past each edge, plus one cell for pixelize's floor
         expect(canonicalFrameSize('islands', 100)).toBe(106)
         expect(canonicalFrameSize('islands', 12)).toBe(16)
         for (const pixels of [12, 100, 137, 2048]) {
@@ -93,19 +97,10 @@ describe('export layout', () => {
         }
     })
 
-    it('migrates a free-form body size to the nearest whole-number zoom', () => {
-        expect(nearestExportScale(100, 100)).toBe(1)
-        expect(nearestExportScale(10, 100)).toBe(1)
-        expect(nearestExportScale(290, 100)).toBe(4)
-        expect(nearestExportScale(270, 100)).toBe(2)
-        expect(nearestExportScale(5000, 100)).toBe(8)
-    })
-
     it('agrees with preflight and the compositor on the body frame size', () => {
         const recipe = sceneRecipe()
         const request: RenderRequest = { id: 't', recipe, format: 'gif', includeMetadata: false, includeLayers: false }
         expect(preflightRenderRequest(request, { maxTextureDimension2D: 4096 }).estimate.frame.width).toBe(bodyFrameSize('terranWet', 10, 4))
-        // A 10×10 canonical frame of opaque texels at 4× lands as an exact 40×40 block centered on the canvas.
         const frame = { width: 10, height: 10, pixels: new Uint8ClampedArray(10 * 10 * 4).fill(255) }
         const band = composeBand(recipe, frame, 0, 48, 'mask', null)
         const covered: number[] = []
@@ -141,7 +136,6 @@ describe('export layout', () => {
         expect(moved[1]).toBe(0.5)
     })
 
-    // Deep-Fold's disc fills texels 1…N−1 of its frame, the case that used to hug the right and bottom edges.
     const discFrame = (cells: number, first: number): { width: number, height: number, pixels: Uint8ClampedArray } => {
         const pixels = new Uint8ClampedArray(cells * cells * 4)
         for (let y = first; y < cells; y += 1) for (let x = first; x < cells; x += 1) pixels[(y * cells + x) * 4 + 3] = 255

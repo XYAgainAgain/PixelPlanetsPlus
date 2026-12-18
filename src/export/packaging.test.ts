@@ -4,9 +4,13 @@ import type { describe as describeFunction, expect as expectFunction, it as itFu
 declare const describe: typeof describeFunction
 declare const expect: typeof expectFunction
 declare const it: typeof itFunction
+// Node's, for the time zone test; the project carries no Node types.
+declare const process: { env: Record<string, string | undefined> }
 
 import { createBackdropRasterizer } from './backdrop'
-import { playbackPhases, sequenceMetadata, spritesheetMetadata, uniquePhases, zip } from './animated'
+import { animationPlan, playbackPhases, sequenceMetadata, spritesheetMetadata } from './animated'
+import { storeZip } from './archive'
+import { HISTOGRAM_SIZE, buildGifPalette, countGifColors, createGifColorCounts, indexGifFrame } from './gifPalette'
 import { createSpritesheetGrid } from './layout'
 import { bodyLocalToLightUv, lightUvToBodyLocal } from './runtime'
 import { exportFilename, sequenceFrameFilename } from './filenames'
@@ -47,7 +51,6 @@ const request = (overrides: Partial<SceneRecipeV2['export']> = {}): RenderReques
 
 const bytes = async (blob: Blob): Promise<Uint8Array> => new Uint8Array(await blob.arrayBuffer())
 
-// A consumer's view: rebuild every cell rectangle from the JSON document alone, nothing else.
 const sliceFromMetadata = (json: string) => {
     const metadata = JSON.parse(json) as SpritesheetMetadataV2
     const { count, columns, margin } = metadata.grid
@@ -77,7 +80,7 @@ describe('export packaging', () => {
         playbackPhases(request({ direction: 'reverse' })).forEach((phase, index) => {
             expect(phase).toBeCloseTo([1, 0.8, 0.6, 0.4, 0.2][index]!, 12)
         })
-        expect(uniquePhases(request({ direction: 'ping-pong', frameCount: 6 }))).toEqual([0, 1 / 3, 2 / 3, 1])
+        expect(animationPlan(request({ direction: 'ping-pong', frameCount: 6 }), 8, 6).phases).toEqual([0, 1 / 3, 2 / 3, 1])
     })
 
     it('samples each ping-pong turnaround endpoint exactly once', () => {
@@ -93,30 +96,35 @@ describe('export packaging', () => {
             { direction: 'reverse', frameCount: 7, columns: 4, margin: 0, startPhase: 0.25, endPhase: 0.75 },
         ] as const) {
             const exportRequest = request(overrides)
-            const metadata = spritesheetMetadata(exportRequest, 8, 6)
-            const grid = createSpritesheetGrid(uniquePhases(exportRequest).length, overrides.columns, 8, 6, overrides.margin)
+            const plan = animationPlan(exportRequest, 8, 6)
+            const metadata = spritesheetMetadata(exportRequest, plan)
+            const grid = createSpritesheetGrid(plan.phases.length, overrides.columns, 8, 6, overrides.margin)
             const slices = sliceFromMetadata(JSON.stringify(metadata))
 
             expect(metadata.schema).toBe('pixelplanetsplus-spritesheet@2')
             expect(metadata.image).toEqual({ width: grid.width, height: grid.height })
             expect(slices.map(({ phase: _phase, ...rect }) => rect)).toEqual(grid.frames)
-            slices.forEach((slice, index) => { expect(slice.phase).toBeCloseTo(uniquePhases(exportRequest)[index]!, 12) })
-            // Every slice lies inside the image the metadata declares.
+            slices.forEach((slice, index) => { expect(slice.phase).toBeCloseTo(plan.phases[index]!, 12) })
             expect(slices.every(slice => slice.x + slice.width <= metadata.image.width && slice.y + slice.height <= metadata.image.height)).toBe(true)
         }
     })
 
     it('keeps v2 spritesheet metadata compact and states playback order only when it is not identity', () => {
-        const pingPong = spritesheetMetadata(request({ direction: 'ping-pong', frameCount: 6, columns: 2, margin: 1, framesPerSecond: 10 }), 8, 6)
+        const sheetMetadata = (overrides: Partial<SceneRecipeV2['export']>, size = 8) =>
+            spritesheetMetadata(request(overrides), animationPlan(request(overrides), size, size))
+        const pingPong = sheetMetadata({ direction: 'ping-pong', frameCount: 6, columns: 2, margin: 1, framesPerSecond: 10 })
         expect(pingPong.playback.order).toEqual([0, 1, 2, 3, 2, 1])
         expect(pingPong.playback.frameDurationMilliseconds).toBe(100)
-        expect(spritesheetMetadata(request({ frameCount: 5, columns: 3 }), 8, 6).playback.order).toBeUndefined()
-        const large = spritesheetMetadata(request({ frameCount: 64, columns: 8 }), 400, 400)
+        expect(sheetMetadata({ frameCount: 5, columns: 3 }).playback.order).toBeUndefined()
+        const large = sheetMetadata({ frameCount: 64, columns: 8 }, 400)
         expect(JSON.stringify(large).length).toBeLessThan(700)
     })
 
     it.each(['forward', 'reverse', 'ping-pong'] as const)('derives %s playback order structurally when start equals end', direction => {
-        const metadata = spritesheetMetadata(request({ direction, frameCount: 6, startPhase: 0.4, endPhase: 0.4 }), 8, 6)
+        const still = request({ direction, frameCount: 6, startPhase: 0.4, endPhase: 0.4 })
+        const plan = animationPlan(still, 8, 6)
+        const metadata = spritesheetMetadata(still, plan)
+        expect(plan.order).toEqual(direction === 'ping-pong' ? [0, 1, 2, 3, 2, 1] : [0, 1, 2, 3, 4, 5])
         expect(metadata.phases).toEqual({ first: 0.4, step: 0 })
         if (direction === 'ping-pong') {
             expect(metadata.grid.count).toBe(4)
@@ -155,17 +163,88 @@ describe('export packaging', () => {
         expect(new Set(formats.map(format => exportFilename(recipe, format))).size).toBe(formats.length)
     })
 
-    it('round-trips ZIP entries and produces deterministic bytes', async () => {
-        const entries = {
-            'scene.json': new TextEncoder().encode('{"seed":7}\n'),
-            'frames/0001.png': new Uint8Array([0, 1, 2, 255]),
-        }
-        const first = await bytes(await zip(entries))
-        const second = await bytes(await zip(entries))
-        const unpacked = unzipSync(first)
+    it('stores ZIP entries uncompressed, round-trips them, and produces deterministic bytes', async () => {
+        const entries = [
+            { name: 'scene.json', data: new TextEncoder().encode('{"seed":7}\n') },
+            { name: 'frames/0001.png', data: new Uint8Array(200_000).map((_, index) => index % 7) },
+        ]
+        const first = await bytes(storeZip(entries))
+        const second = await bytes(storeZip(entries))
 
-        expect(unpacked).toEqual(entries)
+        expect(unzipSync(first)).toEqual(Object.fromEntries(entries.map(({ name, data }) => [name, data])))
         expect(second).toEqual(first)
+        // Local file headers start PK\3\4 and hold the compression method at offset 8; 0 is stored.
+        const view = new DataView(first.buffer, first.byteOffset, first.byteLength)
+        const methods: number[] = []
+        for (let offset = 0; offset + 30 <= first.length; offset += 1) {
+            if (view.getUint32(offset, true) === 0x04034b50) methods.push(view.getUint16(offset + 8, true))
+        }
+        expect(methods).toEqual([0, 0])
+        expect(first.length).toBeGreaterThan(200_000)
+        expect(() => storeZip(entries, AbortSignal.abort())).toThrow()
+    })
+
+    it('writes the same ZIP bytes in every time zone', async () => {
+        const entries = [{ name: 'a.json', data: new Uint8Array([1, 2, 3]) }]
+        const zone = process.env.TZ
+        try {
+            process.env.TZ = 'UTC'
+            const utc = await bytes(storeZip(entries))
+            process.env.TZ = 'America/New_York'
+            expect(await bytes(storeZip(entries))).toEqual(utc)
+        } finally {
+            if (zone === undefined) delete process.env.TZ
+            else process.env.TZ = zone
+        }
+    })
+
+    it('keeps GIF index 0 clear and decides transparency by alpha alone, past the exact-color cap', () => {
+        const pixels = HISTOGRAM_SIZE * 2
+        const rgba = new Uint8ClampedArray((pixels + 4) * 4)
+        for (let bucket = 0; bucket < HISTOGRAM_SIZE; bucket += 1) {
+            const color = [(bucket >> 8) * 17, ((bucket >> 4) & 15) * 17, (bucket & 15) * 17]
+            rgba.set([...color, 255], bucket * 4)
+            rgba.set([...color.map((channel) => channel ^ 8), 255], (HISTOGRAM_SIZE + bucket) * 4)
+        }
+        rgba.set([255, 255, 255, 1, 255, 255, 255, 127, 0, 0, 0, 128, 0, 0, 0, 254], pixels * 4)
+        const counts = createGifColorCounts(pixels + 4, true)
+        countGifColors(counts, rgba)
+        expect(counts.exact).toBeNull()
+        const table = buildGifPalette(counts)
+        expect(table.palette.length).toBeLessThanOrEqual(256)
+        expect(table.palette[0]).toEqual([0, 0, 0])
+        const indexed = indexGifFrame(rgba, table)
+        expect(Array.from(indexed.subarray(pixels, pixels + 2))).toEqual([0, 0])
+        for (const index of indexed.subarray(pixels + 2)) {
+            expect(index).toBeGreaterThan(0)
+            expect(Math.max(...table.palette[index]!)).toBeLessThan(64)
+        }
+        expect(indexed.subarray(0, pixels).every((index) => index > 0)).toBe(true)
+
+        const opaque = createGifColorCounts(pixels + 4, false)
+        countGifColors(opaque, rgba)
+        expect(buildGifPalette(opaque).palette).toHaveLength(256)
+    })
+
+    it('keeps every GIF color exact when the animation fits the palette, even two in one 5-6-5 cell', () => {
+        // #8f4d57 and #8e4c56 share a 5-6-5 cell; the last pixel is clear.
+        const colors = [[0x8f, 0x4d, 0x57], [0x8e, 0x4c, 0x56], [0x52, 0x33, 0x3f], [0x0f, 0x0f, 0x1f], [0xf0, 0xf0, 0xf0]]
+        const rgba = new Uint8ClampedArray([...colors.flatMap((color) => [...color, 255]), 0x8f, 0x4d, 0x57, 0])
+        const counts = createGifColorCounts(3, true)
+        countGifColors(counts, rgba)
+        const table = buildGifPalette(counts)
+        const indexed = indexGifFrame(rgba, table)
+        expect(Array.from(indexed.subarray(0, colors.length), (index) => table.palette[index])).toEqual(colors)
+        expect(indexed[colors.length]).toBe(0)
+    })
+
+    it('builds a GIF palette for an animation with no opaque pixel at all', () => {
+        const clear = new Uint8ClampedArray(16 * 4)
+        const counts = createGifColorCounts(4, true)
+        countGifColors(counts, clear)
+        const table = buildGifPalette(counts)
+        expect(table.palette).toHaveLength(2)
+        expect(Array.from(indexGifFrame(clear, table))).toEqual(Array(16).fill(0))
     })
 
     it('keeps star rasters deterministic, appends density, and changes with seed', async () => {
@@ -183,20 +262,20 @@ describe('export packaging', () => {
         const low = (await createBackdropRasterizer(backdrop, 512, 512, frames)).renderBand(0, 512)
         const high = (await createBackdropRasterizer(denser, 512, 512, frames)).renderBand(0, 512)
         const other = (await createBackdropRasterizer(changed, 512, 512, frames)).renderBand(0, 512)
+        const sameBytes = (left: Uint8ClampedArray, right: Uint8ClampedArray): boolean => left.length === right.length && left.every((value, index) => value === right[index])
         const populated = (raster: Uint8ClampedArray): number[] => Array.from({ length: raster.length / 4 }, (_, index) => index)
             .filter(index => raster[index * 4 + 3]! > 0)
 
-        expect((await createBackdropRasterizer(backdrop, 512, 512, frames)).renderBand(0, 512)).toEqual(low)
+        expect(sameBytes((await createBackdropRasterizer(backdrop, 512, 512, frames)).renderBand(0, 512), low)).toBe(true)
         expect(populated(high).length).toBeGreaterThan(populated(low).length)
         expect(populated(low).every(index => high[index * 4 + 3]! > 0)).toBe(true)
-        expect(other).not.toEqual(low)
+        expect(sameBytes(other, low)).toBe(false)
 
-        // Stars on a solid matte: every pixel is opaque, and the stars change pixels the bare matte leaves black.
         const matte = { base: { kind: 'solid', color: '#102030' }, stars: null } as const
         const bare = (await createBackdropRasterizer(matte, 512, 512, frames)).renderBand(0, 512)
         const starry = (await createBackdropRasterizer({ ...matte, stars }, 512, 512, frames)).renderBand(0, 512)
         expect(Array.from({ length: 512 * 512 }, (_, index) => starry[index * 4 + 3]).every(alpha => alpha === 255)).toBe(true)
         expect(Array.from(bare.subarray(0, 4))).toEqual([16, 32, 48, 255])
-        expect(starry).not.toEqual(bare)
+        expect(sameBytes(starry, bare)).toBe(false)
     })
 })

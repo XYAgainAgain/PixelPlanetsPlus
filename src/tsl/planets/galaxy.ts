@@ -1,43 +1,64 @@
-import { Group } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
-import { getMultiplier } from '../common'
+import { createDitherMode } from '../lightRig'
+import { createLayerTuning } from '../knobs'
+import { seedUniform } from '../common'
 import { PLANETS } from '../values'
+import { SEEDED_COVERS, anchored, anchoredCover } from '../covers'
 import { createGalaxyLayer, createGalaxyUniforms as createGalaxyLayerUniforms } from '../layers/galaxy'
 
 export const galaxyMetadata = PLANETS.galaxy
 const [GALAXY] = galaxyMetadata.layers
-
-const GALAXY_TIME = getMultiplier(GALAXY.size, GALAXY.timeSpeed) * GALAXY.timeK
+// Radians per phase unit, near Godot's 0.56, so the live phase's wrap at 1,000 lands on 89 whole turns
+const SPIN = 2 * Math.PI * 89 / 1000
 
 export const createGalaxyUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(200.0),
         rotation: uniform(0.0),
-        seed: uniform(convertSeed(rootSeed)),
+        seed: seedUniform(rootSeed),
+        ditherMode: createDitherMode(),
     }
     const galaxy = createGalaxyLayerUniforms(GALAXY, shared)
-    return { ...shared, galaxy }
+    return { ...shared, tuning: createLayerTuning(galaxyMetadata.layers), galaxy }
 }
 export type GalaxyUniforms = ReturnType<typeof createGalaxyUniforms>
 
 export const reseedGalaxy = (u: GalaxyUniforms, rootSeed: number): void => {
-    u.seed.value = convertSeed(rootSeed)
+    u.seed.value.set(...convertSeed(rootSeed))
 }
 
 export const updateGalaxyTime = (u: GalaxyUniforms, t: number): void => {
-    u.galaxy.time.value = t * GALAXY_TIME
+    // Untuned on purpose: this time is a spin angle, so its speed must not follow Scale.
+    u.galaxy.time.value = t * SPIN / GALAXY.timeSpeed
 }
 
 export const setGalaxyCustomTime = (u: GalaxyUniforms, t: number): void => {
     u.galaxy.time.value = t * Math.PI * 2 * GALAXY.timeSpeed
 }
 
+const buildGalaxyLayers = (u: GalaxyUniforms) => {
+    const [galaxy] = u.tuning.layers
+    return [
+        createGalaxyLayer(galaxy, u.galaxy),
+    ]
+}
+
+// The arms' reach at Cover 0, untouched, and at Cover 1
+const BAREST_REACH = 0.3
+const GODOT_REACH = 0.7
+const FULLEST_REACH = 0.95
+// Distance from the center to the quad's edge, in the layer's zoomed units
+const QUAD_RIM = 0.6875
+const NO_RIM = 10
+
 export const createGalaxy = (rootSeed: number) => {
     const uniforms = createGalaxyUniforms(rootSeed)
-    const galaxy = new Group()
-    const layer = createGalaxyLayer(GALAXY, uniforms.galaxy)
-    layer.renderOrder = 0
-    galaxy.add(layer)
-    return { group: galaxy, uniforms }
+    const knob = anchoredCover(SEEDED_COVERS.galaxy, (step) => {
+        const reach = anchored(step, BAREST_REACH, GODOT_REACH, FULLEST_REACH)
+        uniforms.galaxy.reach.value = reach
+        // Past Godot's reach the arms could pass the quad's edge, so an ellipse inside it bounds them instead.
+        uniforms.galaxy.rim.value = reach > GODOT_REACH ? QUAD_RIM : NO_RIM
+    })
+    return { uniforms, buildLayers: () => buildGalaxyLayers(uniforms), ...knob }
 }

@@ -1,6 +1,8 @@
 @import "tailwindcss";
+@import "./ui/themes.css";
+@import "./ui/ui.css";
 
-/* Bundled so visitors get the UI font; theme.css only references the family by name */
+/* theme.css only names the family */
 @font-face {
   font-family: 'Departure Mono';
   src: url('../fonts/DepartureMono-Regular.woff2') format('woff2');
@@ -10,34 +12,133 @@
 @theme {
   --font-sans: 'Departure Mono', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Departure Mono', ui-monospace, monospace;
-  --layout-stage-block: 45dvh;
-  --layout-panel-block: 55dvh;
-  --layout-stage-inline: 80vw;
-  --layout-panel-inline: 20vw;
+  --layout-panel-inline: clamp(22rem, 24vw, 25.5rem);
+  --layout-panel-inline-short: 20rem;
+  --layout-stage-block: clamp(11rem, 42dvh, 25rem);
+  --layout-stage-block-export: clamp(10rem, 36dvh, 22rem);
 }
 
-/* Project-wide styles beyond Tailwind utilities live here */
+/* Stage height with Export closed, 0 where Export doesn't shrink it; main.ts reads it in px */
+@property --live-block {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Over css/theme.css: 100vh overflows phones, and the font has no bold */
+html,
 body {
-  accent-color: var(--color-indigo-500);
+  min-block-size: 0;
 }
 
-/* The OG GUI's full-screen RGB shift (GUI.tscn post shader, aberration 0.001 of width);
-   canvases only, so panel text, the FPS readout, and error banners stay crisp. */
+h1,
+h2,
+h3 {
+  font-weight: 400;
+}
+
+body {
+  block-size: 100dvh;
+  overflow: hidden;
+  background: var(--color-void);
+  color: var(--color-ink);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.skip {
+  position: fixed;
+  inset: 0.5rem auto auto 0.5rem;
+  z-index: 30;
+
+  &:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.editor {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--layout-panel-inline);
+  block-size: 100%;
+}
+
+.editor-stage {
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+  place-items: center;
+  overflow: hidden;
+  background: #000000;
+}
+
+.stage-placeholder {
+  margin: 0;
+  color: var(--color-ink-dim);
+  font-size: 0.875rem;
+  user-select: none;
+}
+
+.stage-chip {
+  position: absolute;
+  inset-block-end: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 2;
+  margin: 0;
+  padding: 0.25rem 0.55rem;
+  background: color-mix(in srgb, var(--color-panel) 88%, transparent);
+  color: var(--color-ink-muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Above the export workspace */
+.stage-notes {
+  position: absolute;
+  inset-block-start: 0.75rem;
+  inset-inline: 0.75rem;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
+  pointer-events: none;
+}
+
+.stage-note {
+  --edge: var(--color-accent);
+  display: flex;
+  max-inline-size: 36rem;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  background: var(--color-panel);
+  line-height: 1.4;
+  pointer-events: auto;
+}
+
+.stage-note--danger {
+  --edge: var(--color-danger);
+  background: var(--color-danger-deep);
+}
+
+/* The OG GUI's RGB shift; canvases only, so text stays crisp */
 #canvas-stack {
   filter: url('#chromatic-aberration');
 }
 
-/* Subtle fixed-px shift for the wordmark; heavier objectBoundingBox variant stays on the stage */
+/* Fixed-px shift for the wordmark; the stage uses the objectBoundingBox variant */
 h1 {
   filter: url('#chromatic-aberration-text');
 }
 
-body.ca-off #canvas-stack,
-body.ca-off h1 {
+body.ca-off :is(#canvas-stack, h1) {
   filter: none;
 }
 
-/* Scoped to the renderer stack: the export preview canvas also lives in #stage and must stay in flow */
+/* The export preview canvas also lives in #stage and must stay in flow */
 #canvas-stack canvas {
   position: absolute;
   image-rendering: pixelated;
@@ -45,11 +146,12 @@ body.ca-off h1 {
 
 #canvas-stack canvas:not(#star-layer) {
   inset: 0;
+  z-index: 1;
   inline-size: 100%;
   block-size: 100%;
 }
 
-/* Square canvas sized by JS; centered so its max-dimension side covers the stage both ways */
+/* Sized by JS; centered so its longer side covers the stage both ways */
 #star-layer {
   inset: 50% auto auto 50%;
   z-index: 0;
@@ -57,132 +159,329 @@ body.ca-off h1 {
   pointer-events: none;
 }
 
-#canvas-stack canvas:not(#star-layer) {
-  z-index: 1;
+/* The head, export footer, and Phosphor scanlines stay put while .panel-scroll scrolls (see the 30rem rule) */
+.editor-panel {
+  display: flex;
+  min-inline-size: 0;
+  min-block-size: 0;
+  flex-direction: column;
+  border-inline-start: 2px solid var(--color-line);
+  background: var(--color-panel);
 }
 
-#planet-type,
-#background-mode {
-  color-scheme: dark;
+.panel-head {
+  container-type: inline-size;
+  border-block-end: 2px solid var(--color-line);
 }
 
-.palette-swatches {
+.panel-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-block-end: 2px solid var(--color-line);
+
+  > img {
+    inline-size: 2rem;
+    block-size: 2rem;
+    image-rendering: pixelated;
+  }
+
+  h1,
+  p {
+    margin: 0;
+    line-height: 1.25;
+  }
+
+  h1 {
+    font-size: 0.875rem;
+    letter-spacing: 0.02em;
+  }
+}
+
+.panel-name {
+  flex: 1;
+  min-inline-size: 0;
+  white-space: nowrap;
+
+  > p {
+    color: var(--color-ink-muted);
+    font-size: 0.6875rem;
+  }
+
+  > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @container (width < 27rem) {
+    > p {
+      font-size: 0.625rem;
+    }
+  }
+
+  @container (width < 23.5rem) {
+    > h1 {
+      font-size: 0.8125rem;
+      letter-spacing: 0;
+    }
+
+    > p {
+      display: none;
+    }
+  }
+
+  @container (width < 22rem) {
+    > h1 {
+      font-size: 0.75rem;
+    }
+  }
+}
+
+/* A tight row shortens the theme button to its square, then Copy Link to its icon */
+@container (width < 27rem) {
+  #theme {
+    inline-size: 1.75rem;
+    padding: 0;
+
+    &::before {
+      inline-size: 0.875rem;
+      block-size: 0.875rem;
+    }
+
+    > span {
+      display: none;
+    }
+
+    @media (pointer: coarse) {
+      inline-size: 2.25rem;
+    }
+  }
+}
+
+@container (width < 21.5rem) {
+  .panel-copy-words {
+    display: none;
+  }
+}
+
+.panel-scroll {
+  display: flex;
+  min-block-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 0.6rem 0.35rem;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--color-line-strong) var(--color-well);
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+
+#pixel-presets > .ui-btn {
+  min-inline-size: 0;
+  padding-inline: 0.2rem;
+}
+
+.field-by {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(1.75rem, 1fr));
-  gap: 0.375rem;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 0.4rem;
+
+  > span {
+    padding-block-end: 0.5rem;
+    color: var(--color-ink-dim);
+  }
 }
 
-.palette-swatch {
-  aspect-ratio: 1;
-  min-inline-size: 1.75rem;
-  border: 2px solid color-mix(in oklab, var(--swatch) 65%, white 35%);
-  border-radius: 0.375rem;
-  background: var(--swatch);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, black 30%, transparent);
-}
-
-.palette-swatch[aria-pressed="true"] {
-  outline: 2px solid var(--color-indigo-400);
-  outline-offset: 2px;
-}
-
-.palette-picker-label {
-  display: grid;
-  inline-size: 2.5rem;
-  min-block-size: 2.25rem;
-  overflow: hidden;
-  border: 1px solid var(--color-zinc-700);
-  border-radius: 0.375rem;
-  cursor: pointer;
-}
-
-#palette-picker {
-  inline-size: 140%;
-  block-size: 140%;
-  translate: -14% -14%;
+.panel-stack {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
   border: 0;
-  cursor: pointer;
 }
 
-.palette-dialog {
-  margin: auto;
+.panel-credits {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  margin-block: auto 0.25rem;
+  color: var(--color-ink-dim);
+  font-size: 0.6875rem;
+
+  > p {
+    margin: 0;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+
+    &:hover {
+      color: var(--color-ink);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent-bright);
+      outline-offset: 2px;
+    }
+  }
 }
 
-.palette-dialog::backdrop {
-  backdrop-filter: blur(0.25rem);
+#export-formats > button {
+  flex-basis: auto;
 }
 
+/* The workspace covers the stage; its footer sits under the panel's scroll */
 .export-workspace {
   position: absolute;
   inset: 0;
   z-index: 4;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  background: var(--color-black);
+  background: #000000;
 }
 
-.export-workspace[hidden] {
-  display: none;
+.export-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-block-end: 2px solid var(--color-line);
+  background: var(--color-panel);
 }
 
-.export-workspace [hidden] {
-  display: none;
+.export-help {
+  grid-row: 3;
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  border-block-start: 2px solid var(--color-line);
+  background: var(--color-panel);
+  color: var(--color-ink-muted);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .export-preview-stage {
   position: relative;
+  grid-row: 2;
   display: grid;
   place-items: center;
-  inline-size: 100%;
-  block-size: 100%;
   min-block-size: 0;
+  padding: 1.25rem;
   overflow: hidden;
-  background:
-    linear-gradient(45deg, var(--color-zinc-900) 25%, transparent 25% 75%, var(--color-zinc-900) 75%),
-    linear-gradient(45deg, var(--color-zinc-900) 25%, var(--color-zinc-950) 25% 75%, var(--color-zinc-900) 75%);
-  background-position: 0 0, 0.5rem 0.5rem;
-  background-size: 1rem 1rem;
+  background: var(--color-void);
 }
 
+/* Neutral greys in every theme, so the checkerboard never tints the art */
 .export-preview {
-  max-inline-size: 100%;
-  max-block-size: 100%;
   display: block;
+  background: repeating-conic-gradient(#27272a 0 25%, #18181b 0 50%) 0 0 / 1rem 1rem;
+  box-shadow:
+    0 -2px var(--color-accent),
+    0 2px var(--color-accent),
+    -2px 0 var(--color-accent),
+    2px 0 var(--color-accent),
+    0 12px 32px rgb(0 0 0 / 0.65);
   image-rendering: pixelated;
   touch-action: none;
 }
 
-.export-preview:focus-visible {
-  outline: 2px solid var(--color-indigo-400);
-  outline-offset: -2px;
-}
-
 .export-drag-handle {
   position: absolute;
-  z-index: 2;
-  border: 1px solid color-mix(in srgb, var(--color-indigo-300) 75%, transparent);
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--color-indigo-500) 16%, transparent);
+  padding: 0;
+  border: 0;
+  appearance: none;
+  background: none;
   cursor: grab;
   touch-action: none;
   translate: -50% -50%;
+
+  &:active {
+    cursor: grabbing;
+  }
 }
 
-.export-drag-handle:active {
-  cursor: grabbing;
-}
-
+/* Grab area at the planet's center; the dashed box shows while in use */
 .export-body-handle {
   z-index: 3;
   inline-size: var(--export-body-handle-size, 3rem);
   block-size: var(--export-body-handle-size, 3rem);
+
+  &:focus-visible:focus-visible {
+    outline: none;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: calc(var(--export-art-inline, 100%) + 0.5rem);
+    block-size: calc(var(--export-art-block, 100%) + 0.5rem);
+    border: 2px dashed transparent;
+    pointer-events: none;
+    translate: -50% -50%;
+  }
+
+  &:is(:hover, :focus-visible, [data-dragging])::after {
+    border-color: var(--color-accent-bright);
+  }
 }
 
+/* Over a small planet the badge opens into a frame, under the planet's handle */
 .export-light-handle {
-  inline-size: max(2rem, var(--export-light-handle-size, 0px));
-  block-size: max(2rem, var(--export-light-handle-size, 0px));
-  border: 2px solid var(--color-yellow-300);
-  background: color-mix(in srgb, var(--color-yellow-400) 35%, transparent);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 0 0.75rem color-mix(in srgb, var(--color-yellow-300) 55%, transparent);
+  z-index: 4;
+  --ring: max(2rem, var(--export-light-handle-size, 0px));
+  inline-size: var(--ring);
+  block-size: var(--ring);
+
+  &::before {
+    content: attr(data-number);
+    position: absolute;
+    inset: calc(50% - 0.75rem) auto auto calc(50% - 0.75rem);
+    display: grid;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    place-items: center;
+    background: var(--light-color, white);
+    box-shadow: 0 -2px #000000, 0 2px #000000, -2px 0 #000000, 2px 0 #000000, 0 0 0 4px rgb(255 255 255 / 0.35);
+    color: var(--light-ink, black);
+    font-size: 0.75rem;
+    line-height: 1;
+  }
+
+  &[data-ring] {
+    z-index: 2;
+    border: 2px solid color-mix(in srgb, var(--light-color, white) 80%, white);
+    box-shadow: 0 0 0 2px #000000, inset 0 0 0 2px #000000;
+
+    &::before {
+      inset: -0.75rem auto auto -0.75rem;
+    }
+  }
+
+  &[data-locked] {
+    cursor: not-allowed;
+
+    &::before {
+      outline: 2px dashed #ffffff;
+      outline-offset: 4px;
+    }
+  }
+
+  &:focus-visible:focus-visible {
+    outline: 2px solid var(--color-accent-bright);
+    outline-offset: 2px;
+  }
 }
 
 @media (pointer: coarse) {
@@ -195,228 +494,190 @@ body.ca-off h1 {
     min-inline-size: 2.5rem;
     min-block-size: 2.5rem;
   }
-}
 
-.export-light-handle[data-ring] {
-  background: transparent;
-}
+  .export-help-keys {
+    display: none;
+  }
 
-.export-light-handle[hidden] {
-  display: none;
-}
+  .panel-credits {
+    gap: 0.6rem;
 
-.export-controls {
-  display: flex;
-  min-block-size: 100%;
-  flex-direction: column;
-  gap: 1rem;
-  overflow-y: auto;
-  color-scheme: dark;
-}
-
-.export-controls[hidden] {
-  display: none;
-}
-
-#control-panel.export-active {
-  overflow: hidden;
-}
-
-#control-panel.export-active > :not(#export-form) {
-  display: none;
-}
-
-.export-field {
-  display: flex;
-  min-inline-size: 0;
-  flex-direction: column;
-  gap: 0.25rem;
-  color: var(--color-zinc-400);
-  font-size: 0.6875rem;
-}
-
-.export-field > input:not([type='range'], [type='color']),
-.export-field > select {
-  min-inline-size: 0;
-  border: 1px solid var(--color-zinc-700);
-  border-radius: 0.375rem;
-  background: var(--color-zinc-800);
-  padding: 0.5rem;
-  color: var(--color-zinc-100);
-  font-size: 0.75rem;
-}
-
-.export-field > input[type='color'] {
-  inline-size: 100%;
-  min-block-size: 2rem;
-  border: 1px solid var(--color-zinc-700);
-  border-radius: 0.375rem;
-  background: var(--color-zinc-800);
-}
-
-.export-format-button,
-.export-secondary-button,
-.export-icon-button {
-  border: 1px solid var(--color-zinc-700);
-  background: var(--color-zinc-800);
-  color: var(--color-zinc-100);
-}
-
-.export-format-button {
-  border-radius: 0.5rem;
-  padding: 0.5rem;
-  font-size: 0.75rem;
-}
-
-.export-secondary-button {
-  border-radius: 0.375rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.75rem;
-}
-
-.export-icon-button {
-  inline-size: 2rem;
-  block-size: 2rem;
-  border-radius: 0.375rem;
-  font-size: 1rem;
-}
-
-.export-format-button:hover,
-.export-secondary-button:hover,
-.export-icon-button:hover {
-  background: var(--color-zinc-700);
-}
-
-.export-format-button[aria-pressed='true'] {
-  border-color: var(--color-indigo-400);
-  background: var(--color-indigo-600);
-}
-
-.export-format-button:focus-visible,
-.export-secondary-button:focus-visible,
-.export-icon-button:focus-visible {
-  outline: 2px solid var(--color-indigo-400);
-  outline-offset: 2px;
-}
-
-.export-warning {
-  border-inline-start: 2px solid var(--color-amber-400);
-  padding-inline-start: 0.5rem;
-  color: var(--color-amber-200);
-  font-size: 0.6875rem;
-}
-
-.export-footer {
-  position: sticky;
-  inset-block-end: -1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  border-block-start: 1px solid var(--color-zinc-700);
-  background: var(--color-zinc-900);
-  padding-block: 0.75rem 1rem;
-}
-
-#export-progress {
-  block-size: 0.5rem;
-  accent-color: var(--color-indigo-500);
-}
-
-.toggle {
-  appearance: none;
-  flex-shrink: 0;
-  inline-size: 2.5rem;
-  block-size: 1.375rem;
-  border: 1px solid var(--color-zinc-700);
-  border-radius: 999px;
-  background: var(--color-zinc-800);
-  cursor: pointer;
-  position: relative;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.toggle::after {
-  content: '';
-  position: absolute;
-  inset-block-start: 0.125rem;
-  inset-inline-start: 0.125rem;
-  inline-size: 1.125rem;
-  block-size: 1.125rem;
-  border-radius: 50%;
-  background: var(--color-zinc-400);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .toggle::after {
-    transition: translate 0.15s ease, background-color 0.15s ease;
+    a {
+      padding-block: 0.35rem;
+    }
   }
 }
 
-.toggle:checked {
-  background: var(--color-indigo-600);
-  border-color: var(--color-indigo-500);
+.export-footer {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border-block-start: 2px solid var(--color-line-strong);
+  background: var(--color-panel);
+  box-shadow: 0 -4px var(--color-drop);
 }
 
-.toggle:checked::after {
-  translate: 1.125rem 0;
-  background: white;
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+
+  > .ui-btn--primary {
+    flex: 1 1 auto;
+    min-block-size: 2.5rem;
+    font-size: 0.8125rem;
+  }
 }
 
-.toggle:focus-visible {
-  outline: 2px solid var(--color-indigo-400);
-  outline-offset: 2px;
+/* Stands in for the size in .export-bar where that is hidden */
+#export-footer-size {
+  display: none;
 }
 
-.toggle:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.export-status {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+
+  &:empty {
+    display: none;
+  }
 }
 
-@property --frac {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0.5;
+@media (forced-colors: active) {
+  .editor-stage {
+    forced-color-adjust: none;
+  }
+
+  .panel-credits a {
+    color: LinkText;
+  }
 }
 
-/* Rotation speed is signed, so its fill grows from the center instead of the left edge. */
-#rotation-speed {
-  --thumb: 1rem;
-  --pos: calc(var(--thumb) / 2 + var(--frac) * (100% - var(--thumb)));
-  appearance: none;
-  inline-size: 100%;
-  block-size: var(--thumb);
-  cursor: pointer;
-  background:
-    linear-gradient(to right,
-      var(--color-zinc-700) 0 min(50%, var(--pos)),
-      var(--color-indigo-500) min(50%, var(--pos)) max(50%, var(--pos)),
-      var(--color-zinc-700) max(50%, var(--pos)) 100%
-    ) no-repeat center / 100% 0.375rem;
+/* Phones and narrow windows at 200%: stage on top, panel scrolls under it */
+@media (width < 58rem) {
+  .editor {
+    grid-template: var(--layout-stage-block) minmax(0, 1fr) / minmax(0, 1fr);
+
+    &:has(#export-workspace:not([hidden])) {
+      grid-template-rows: var(--layout-stage-block-export) minmax(0, 1fr);
+    }
+  }
+
+  .editor-stage {
+    --live-block: var(--layout-stage-block);
+  }
+
+  .panel-scroll {
+    padding-inline: 0.6rem;
+    scrollbar-gutter: auto;
+  }
+
+  .export-preview-stage {
+    padding: 0.5rem;
+  }
+
+  #export-footer-size {
+    display: block;
+  }
+
+  .editor-panel {
+    border-block-start: 2px solid var(--color-line);
+    border-inline-start: 0;
+  }
+
+  .export-bar {
+    display: none;
+  }
 }
 
-#rotation-speed::-moz-range-track,
-#rotation-speed::-moz-range-progress {
-  background: none;
-  block-size: var(--thumb);
+/* Short and wide (phone on its side, zoomed laptop): a stage on top leaves no room to scroll */
+@media (width >= 36rem) and (width < 58rem) and (height < 34rem) {
+  .editor {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--layout-panel-inline-short);
+
+    &:has(#export-workspace:not([hidden])) {
+      grid-template-rows: minmax(0, 1fr);
+    }
+  }
+
+  .editor-stage {
+    --live-block: 0px;
+  }
+
+  .editor-panel {
+    border-block-start: 0;
+    border-inline-start: 2px solid var(--color-line);
+  }
 }
 
-#rotation-speed::-webkit-slider-runnable-track {
-  background: none;
-  block-size: var(--thumb);
+@media (height < 34rem) {
+  .export-help {
+    display: none;
+  }
+
+  .panel-name > p {
+    display: none;
+  }
 }
 
-#rotation-speed::-moz-range-thumb {
-  border: none;
-  border-radius: 50%;
-  inline-size: var(--thumb);
-  block-size: var(--thumb);
-  background: var(--color-indigo-400);
+/* Keyboard up: the panel scrolls as one; excludes the deep-zoom conditions below, which scroll the page */
+@media (width < 58rem) and (height < 30rem) and (not ((width < 36rem) and (height < 18rem))) and (not ((width < 36rem) and (height < 26rem) and (pointer: fine))) {
+  .editor-panel {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--color-line-strong) var(--color-well);
+    scrollbar-width: thin;
+  }
+
+  .panel-scroll {
+    flex: none;
+    overflow: visible;
+  }
+
+  /* Mirrors themes.css, on the grid cell: an overlay inside a scroller scrolls away */
+  [data-theme='phosphor'] .editor-panel::after {
+    content: none;
+  }
+
+  @media (forced-colors: none) {
+    [data-theme='phosphor'] .editor {
+      position: relative;
+
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        grid-area: 2 / 1 / 3 / 2;
+        z-index: 20;
+        pointer-events: none;
+        background: repeating-linear-gradient(to bottom, transparent 0 2px, rgb(57 255 114 / 0.04) 2px 3px);
+
+        @media (width >= 36rem) {
+          grid-area: 1 / 2 / 2 / 3;
+        }
+      }
+    }
+  }
 }
 
-#rotation-speed::-webkit-slider-thumb {
-  appearance: none;
-  border-radius: 50%;
-  inline-size: var(--thumb);
-  block-size: var(--thumb);
-  background: var(--color-indigo-400);
+/* Deep zoom: the whole page scrolls; a phone's keyboard must not trigger it */
+@media (width < 36rem) and (height < 26rem) and (pointer: fine), (width < 36rem) and (height < 18rem) {
+  body {
+    block-size: auto;
+    overflow: auto;
+  }
+
+  .editor {
+    display: block;
+    block-size: auto;
+  }
+
+  .editor-stage {
+    --live-block: 0px;
+    block-size: 11rem;
+  }
 }

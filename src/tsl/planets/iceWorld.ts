@@ -1,7 +1,8 @@
-import { Group, Vector2 } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
-import { getMultiplier } from '../common'
+import { createLightRig } from '../lightRig'
+import { createLayerTuning } from '../knobs'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
 import { PLANETS } from '../values'
 import { createPlanetUnderLayer, createPlanetUnderUniforms } from '../layers/planetUnder'
 import { createLakesLayer, createLakesUniforms } from '../layers/lakes'
@@ -9,49 +10,53 @@ import { createCloudLayer, createCloudUniforms } from '../layers/cloudLayer'
 
 const [LAND, LAKES, CLOUDS] = PLANETS.iceWorld.layers
 
-const LAND_TIME = getMultiplier(LAND.size, LAND.timeSpeed) * LAND.timeK
-const LAKES_TIME = getMultiplier(LAKES.size, LAKES.timeSpeed) * LAKES.timeK
-const CLOUDS_TIME = getMultiplier(CLOUDS.size, CLOUDS.timeSpeed) * CLOUDS.timeK
-
 export const createIceWorldUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(LAND.pixels),
         rotation: uniform(0.0),
-        lightOrigin: uniform(new Vector2(...LAND.lightOrigin)),
-        seed: uniform(convertSeed(rootSeed)),
+        rig: createLightRig(),
+        seed: seedUniform(rootSeed),
     }
     const land = createPlanetUnderUniforms(LAND, shared)
     const lakes = createLakesUniforms(LAKES, shared)
     const clouds = createCloudUniforms(CLOUDS, shared)
-    return { ...shared, land, lakes, clouds }
+    return { ...shared, tuning: createLayerTuning(PLANETS.iceWorld.layers, [0, 1]), land, lakes, clouds }
 }
 export type IceWorldUniforms = ReturnType<typeof createIceWorldUniforms>
 
 export const reseedIceWorld = (u: IceWorldUniforms, rootSeed: number): void => {
-    u.seed.value = convertSeed(rootSeed)
+    u.seed.value.set(...convertSeed(rootSeed))
 }
 
 export const updateIceWorldTime = (u: IceWorldUniforms, t: number): void => {
-    u.land.time.value = t * LAND_TIME
-    u.lakes.time.value = t * LAKES_TIME
-    u.clouds.time.value = t * CLOUDS_TIME
+    const [land, lakes, clouds] = u.tuning.layers
+    u.land.time.value = t * layerRate(land)
+    u.lakes.time.value = t * layerRate(lakes)
+    u.clouds.time.value = t * layerRate(clouds)
 }
 
 export const setIceWorldCustomTime = (u: IceWorldUniforms, t: number): void => {
-    u.land.time.value = t * getMultiplier(LAND.size, LAND.timeSpeed)
-    u.lakes.time.value = t * getMultiplier(LAKES.size, LAKES.timeSpeed)
-    u.clouds.time.value = t * getMultiplier(CLOUDS.size, CLOUDS.timeSpeed)
+    const [land, lakes, clouds] = u.tuning.layers
+    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
+    u.lakes.time.value = t * getMultiplier(lakes.size, lakes.timeSpeed)
+    u.clouds.time.value = t * getMultiplier(clouds.size, clouds.timeSpeed)
+}
+
+const buildIceWorldLayers = (u: IceWorldUniforms) => {
+    const [land, lakes, clouds] = u.tuning.layers
+    return [
+        createPlanetUnderLayer(land, u.land),
+        createLakesLayer(lakes, u.lakes),
+        createCloudLayer(clouds, u.clouds),
+    ]
 }
 
 export const createIceWorld = (rootSeed: number) => {
     const uniforms = createIceWorldUniforms(rootSeed)
-    const planet = new Group()
-    const layers = [
-        createPlanetUnderLayer(LAND, uniforms.land),
-        createLakesLayer(LAKES, uniforms.lakes),
-        createCloudLayer(CLOUDS, uniforms.clouds),
-    ]
-    layers.forEach((mesh, i) => { mesh.renderOrder = i })
-    planet.add(...layers)
-    return { group: planet, uniforms }
+    return {
+        uniforms,
+        buildLayers: () => buildIceWorldLayers(uniforms),
+        phasePerQuad: () => layerPhasePerQuad(uniforms.tuning.layers[1]),
+        cover: { uniform: uniforms.clouds.cloudCover, forSeed: () => CLOUDS.cloudCover },
+    }
 }

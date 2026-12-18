@@ -4,9 +4,9 @@ declare const describe: typeof describeFunction
 declare const expect: typeof expectFunction
 declare const it: typeof itFunction
 
-import { preflightRenderRequest } from './preflight'
+import { gifKeptFrameBytes, preflightRenderRequest, previewRefusal, proposeFit } from './preflight'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
-import { PLANETS } from '../tsl/values'
+import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import type { RenderRequest, SceneRecipeV2 } from './types'
 
 const request = (overrides: Partial<SceneRecipeV2['canvas'] & { pixels: number, frameCount: number, columns: number, margin: number }> = {}, format: RenderRequest['format'] = 'png'): RenderRequest => ({
@@ -68,6 +68,29 @@ describe('export preflight', () => {
         expect(result.details.join(' ')).toMatch(/Canonical render-target width 2049px exceeds the export ceiling of 2048px/)
     })
 
+    it('sizes a Ping-Pong sheet by its cells and counts every frame of a sequence packed beside it', () => {
+        const pingPong = (includeSequence: boolean): RenderRequest => {
+            const base = request({ pixels: 256, frameCount: 126, columns: 8 }, 'spritesheet')
+            return { ...base, includeSequence, recipe: { ...base.recipe, export: { ...base.recipe.export, direction: 'ping-pong' } } }
+        }
+        const limits = { maxTextureDimension2D: 8192 }
+        const sheet = preflightRenderRequest(pingPong(false), limits).estimate
+        const both = preflightRenderRequest(pingPong(true), limits).estimate
+        expect(sheet.output.height).toBe(Math.ceil(64 / 8) * sheet.frame.height)
+        const frameBytes = sheet.frame.width * sheet.frame.height * 4
+        expect(both.compressedOutputBytes - sheet.compressedOutputBytes).toBeGreaterThanOrEqual(64 * frameBytes)
+        expect(both.compressedOutputBytes - sheet.compressedOutputBytes).toBeLessThan(65 * frameBytes * 1.01 + 65 * 1024)
+        expect(both.blobBytes - sheet.blobBytes).toBeGreaterThanOrEqual(126 * frameBytes)
+    })
+
+    it('counts the cell PNGs of Both in One once, so a 96-frame 512 px sheet fits the 512 MiB fallback', () => {
+        const base = request({ pixels: 512, frameCount: 96, columns: 12 }, 'spritesheet')
+        const result = preflightRenderRequest({ ...base, includeSequence: true },
+            { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2, maxBlobBytes: 512 * 1024 ** 2 })
+        expect(result.estimate.output).toMatchObject({ width: 6144, height: 4096 })
+        expect(result.admitted).toBe(true)
+    })
+
     it('holds spritesheets and animated frames to the same ceiling', () => {
         const sheet = preflightRenderRequest(request({ pixels: 1100, frameCount: 8, columns: 8 }, 'spritesheet'), { maxTextureDimension2D: 16384 })
         expect(sheet.admitted).toBe(false)
@@ -100,10 +123,24 @@ describe('export preflight', () => {
         const canvasBytes = 256 * 256 * 4
         const packaged = (includeLayers: boolean) => preflightRenderRequest(
             { ...request({}, 'scene-package'), includeLayers }, { maxTextureDimension2D: 4096 }).estimate
-        // composite, body, background, and silhouette are always written before any optional layer pass.
         expect(SCENE_PACKAGE_BASE_PASSES.map((pass) => pass.name)).toEqual(['composite.png', 'body.png', 'background.png', 'silhouette.png'])
         expect(packaged(false).passBufferBytes).toBe(canvasBytes * 4)
         expect(packaged(true).passBufferBytes).toBe(canvasBytes * (4 + PLANETS.terranWet.layers.length))
+    })
+
+    it('counts a still frame\'s straightened copy, and a full-canvas backdrop only when the backdrop has something to draw', () => {
+        const still = (format: RenderRequest['format'], backdrop: SceneRecipeV2['backdrop']) => {
+            const base = request({}, format)
+            return preflightRenderRequest({ ...base, recipe: { ...base.recipe, backdrop } }, { maxTextureDimension2D: 4096 }).estimate
+        }
+        const canvasBytes = 256 * 256 * 4
+        const blank = still('png', { base: { kind: 'transparent' }, stars: null })
+        expect(blank.encoderBytes).toBe(blank.renderTarget.width ** 2 * 4)
+        expect(still('png', { base: { kind: 'solid', color: '#000000' }, stars: null }).encoderBytes - blank.encoderBytes).toBe(canvasBytes)
+        for (const format of ['svg', 'scene-package'] as const) {
+            const starry = { base: { kind: 'transparent' as const }, stars: { seed: 1, density: 1, brightness: 1, starScale: 1, specialStarMix: 0.5 } }
+            expect(still(format, starry).encoderBytes - still(format, { base: { kind: 'transparent' }, stars: null }).encoderBytes).toBe(canvasBytes)
+        }
     })
 
     it('counts every simultaneous GIF buffer, including the frozen backdrop and the transferred RGBA', () => {
@@ -115,9 +152,64 @@ describe('export preflight', () => {
         const frameBytes = 100 * 100 * 4
         const bare = preflightRenderRequest(transparent, { maxTextureDimension2D: 4096 }).estimate
         const withBackdrop = preflightRenderRequest(starry, { maxTextureDimension2D: 4096 }).estimate
-        // Readback, straightened copy, and 2D source at canonical size; zoomed canvas; worker RGBA; indexed frame.
-        expect(bare.encoderBytes).toBe(frameBytes * 3 + frameBytes + frameBytes + 100 * 100 + 4096 * 4 + 256 * 4 + 32_768 * 4)
+        expect(bare.encoderBytes).toBe(frameBytes * 3 + frameBytes * 4 + frameBytes + frameBytes + 100 * 100 + 4096 * 4 + 256 * 4 + 32_768 * 4
+            + Math.ceil(bare.compressedOutputBytes * 1.125) + 2 * 1024 ** 2)
         expect(withBackdrop.encoderBytes - bare.encoderBytes).toBe(frameBytes)
+        expect(gifKeptFrameBytes(2048, 60)).toBe(0)
+        // gifenc 1.0.3: one 512 px frame of high-entropy indices encodes to 361,086 bytes
+        expect(preflightRenderRequest(request({ pixels: 512, frameCount: 1 }, 'gif'), { maxTextureDimension2D: 4096 }).estimate.compressedOutputBytes)
+            .toBeGreaterThanOrEqual(361_086)
+    })
+
+    it('counts what a stored ZIP keeps alive: every encoded frame and the finished Blob', () => {
+        const sequence = preflightRenderRequest(request({ pixels: 400, frameCount: 400 }, 'png-sequence'), { maxTextureDimension2D: 8192 }).estimate
+        expect(sequence.compressedOutputBytes).toBeGreaterThanOrEqual(400 * sequence.frame.width * sequence.frame.height * 4)
+        expect(sequence.blobBytes).toBe(sequence.compressedOutputBytes)
+        expect(sequence.peakWorkingBytes).toBe(sequence.gpuTextureBytes + sequence.encoderBytes + sequence.compressedOutputBytes + sequence.blobBytes)
+    })
+
+    it("counts the pulsar's depth buffer, and the live and export beam bakes while the frame is small enough to bake", () => {
+        const pulsar = (pixels: number) => {
+            const base = request({ pixels })
+            return preflightRenderRequest({ ...base, recipe: { ...base.recipe, celestialType: 'pulsar' } }, { maxTextureDimension2D: 8192 }).estimate
+        }
+        const { largestSide, texelBytes } = PLANETS.pulsar.beamBake
+        const baking = pulsar(600)
+        const side = baking.renderTarget.width
+        expect(side).toBeLessThanOrEqual(largestSide)
+        expect(baking.gpuTextureBytes).toBe(side * side * 4 * 3 + 2 * side * side * texelBytes)
+        // Default beams reach 0.98 body widths: 2156 px
+        const large = pulsar(1100)
+        expect(large.renderTarget.width).toBeGreaterThan(largestSide)
+        expect(large.gpuTextureBytes).toBe(large.renderTarget.width ** 2 * 4 * 3)
+    })
+
+    it('refuses a preview whose canonical frame the device cannot render', () => {
+        expect(previewRefusal('gasGiant2', 2048, { maxTextureDimension2D: 4096 })).toMatch(/too big to preview/)
+        expect(previewRefusal('gasGiant2', 1024, { maxTextureDimension2D: 4096 })).toBe('')
+        expect(previewRefusal('terranWet', 4096, { maxTextureDimension2D: 16384, maxWorkingBytes: 64 * 1024 ** 2 })).toMatch(/more memory/)
+        // Firefox and Safari report no deviceMemory: 512 MiB budget
+        const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
+        for (const type of Object.keys(PLANETS) as PlanetTypeId[]) {
+            for (const pixels of [626, 1024, 2048]) {
+                const base = request({ width: 64, height: 64, pixels })
+                const still = preflightRenderRequest({ ...base, recipe: { ...base.recipe, celestialType: type } }, limits)
+                expect(previewRefusal(type, pixels, limits) === '').toBe(still.admitted)
+            }
+        }
+        expect(previewRefusal('gasGiant2', 2048, limits)).toBe('')
+    })
+
+    it('proposes a fit only when the fitted canvas could export', () => {
+        const zoomed = (scale: 1 | 24): RenderRequest => {
+            const base = request({ pixels: 2048 })
+            return { ...base, recipe: { ...base.recipe, body: { ...base.recipe.body, center: [0.2, 0.7] }, export: { ...base.recipe.export, scale } } }
+        }
+        const limits = { maxTextureDimension2D: 8192 }
+        expect(proposeFit(zoomed(24), null, limits)).toEqual({
+            refusal: 'A fitted canvas would be 49152 × 49152 px, too big to export on this device. Try a lower zoom or fewer pixels.',
+        })
+        expect(proposeFit(zoomed(1), { x: 10, y: 20, width: 300, height: 200 }, limits)).toEqual({ canvas: { width: 300, height: 200 } })
     })
 
     it('never mutates or reduces a blocked request', () => {

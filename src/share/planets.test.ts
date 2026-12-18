@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest'
+import { PLANETS, type PlanetTypeId } from '../tsl/values'
+import { createPlanet } from '../tsl/registry'
+import { DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, defaultLight } from '../tsl/settings'
+import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
+
+const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
+
+const FROZEN: [PlanetTypeId, [number, number] | null, string, string][] = [
+    ['islands', [-1100, -1100], '#92e8c0#4fa4b8#2c354d#c8d45d#63ab3f#2f5753#283540#dfe0e8#a3a7c2#686f99#404973#add8e6#007fff#000080',
+        '#743d3d#5d3e31#463924#5e9ac2#475d92#2f2f61#1f1831#f0eef3#e3dde6#daccda#cebbc8#ac8b8a#735554#432c2b'],
+    ['terranWet', [-1100, -1100], '#63ab3f#3b7d4f#2f5753#283540#4fa4b8#404973#f5ffe8#dfe0e8#686f99#404973',
+        '#5e9ac2#475d92#2f2f61#1f1831#743d3d#3a2f1e#f0eef3#e3dde6#daccda#cebbc8'],
+    ['terranDry', [-1000, -2000], '#ff8933#e64539#ad2f45#52333f#3d2936#ffd9ad#f0a373#b35c52#5e3b40',
+        '#3be734#2c9435#3b4b3a#461d38#330a27#a7f4a4#6ced67#4f5d4e#461d38'],
+    ['noAtmosphere', [-2500, -2500], '#a3a7c2#4c6885#3a3f5e#4c6885#3a3f5e',
+        '#57cf52#5b4e55#532046#5b4e55#532046'],
+    ['gasGiant1', [-2500, -2500], '#3b2027#3b2027#000000#21181b#f0b541#cf752b#ab5130#7d3833',
+        '#034300#002e03#041a06#090c08#b892aa#b06397#924079#562348'],
+    ['gasGiant2', [-6000, -2000], '#eec39a#d9a066#8f563b#663931#45283c#222034#eec39a#b37a50#8f563b#553036#322337#222034',
+        '#32ff2a#20be2b#2b7433#44373b#54103e#4d0035#32ff2a#20be2b#2b7433#44373b#54103e#4d0035'],
+    ['iceWorld', [-2000, -2000], '#faffff#c7d4e1#928fb8#4fa4b8#4c6885#3a3f5e#e1f2ff#c0e3ff#5e70a5#404973',
+        '#5e9ac2#3f5382#201f41#743d3d#4d3828#272314#f0eef3#e3dde6#daccda#cebbc8'],
+    ['lavaWorld', [-2000, -2000], '#8f4d57#52333f#3d2936#52333f#3d2936#ff8933#e64539#ad2f45',
+        '#4ea6e2#345197#1a1a4b#345197#1a1a4b#cfbadf#947c95#4a3e46'],
+    ['asteroid', [-4200, -4200], '#a3a7c2#4c6885#3a3f5e',
+        '#57cf52#5b4e55#532046'],
+    ['legacyAsteroid', [-5000, -5000], '#a3a7c2#4c6885#3a3f5e',
+        '#57cf52#5b4e55#532046'],
+    ['blackHole', null, '#272736#ffffeb#ed7b39#ffffeb#fff540#ffb84a#ed7b39#bd4035',
+        '#272736#dbffd9#a93383#dbffd9#9de1a4#908b8a#a93383#ad047c'],
+    ['galaxy', null, '#ffffeb#ffe98d#b5e066#65a566#395d64#32394d#322947',
+        '#859694#85ac7a#afc7bb#c1c4c6#949665#404d0f#322947'],
+    ['star', null, '#ffffe4#f5ffe8#ffd832#ff823b#7c191a#ffd832#f5ffe8',
+        '#f0f2f2#f0f2f2#85ac78#88ab8a#7d888c#85ac78#f0f2f2'],
+    ['evaporite', [-1600, -1800], '#ffeee6#e0b8b4#75587a#fae49a#c8b67b#c8ebd6#a0bcab#d7b1ad#b89794#f5d283#cc9549#a87339#654230#33263a#e5b084#a0b3ae#ab8897#ffeee6#ffe45a#eea12c#a9531f#86ead0#2aa9a4#17596f#2b2031',
+        '#ffeee6#e0b8b4#75587a#9aa2fa#7b82c8#e6ebc8#b8bca0#d7b1ad#b89794#f58385#cc495a#a8394e#653044#26273a#a198c8#adb384#ab8897#ffeee6#5a5dff#2c5dee#1f61a9#b9ea86#4ea92a#176f17#202131'],
+]
+
+// Layers, then the cover seed 42 gives
+const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
+    islands: ['Water Land Cloud', 45],
+    terranWet: ['Land Cloud', 64],
+    terranDry: ['Land Dust', 33],
+    noAtmosphere: ['Ground Craters', 47],
+    gasGiant1: ['Cloud Cloud2', 71],
+    gasGiant2: ['GasLayers Ring', 61],
+    iceWorld: ['Land Lakes Clouds', 45],
+    lavaWorld: ['Land Craters LavaRivers', 26],
+    asteroid: ['Asteroid', 50],
+    legacyAsteroid: ['Asteroid', 58],
+    blackHole: ['BlackHole Disk', 76],
+    galaxy: ['Galaxy', 45],
+    star: ['Blobs Star StarFlares', 61],
+    evaporite: ['SaltFlats Cracks Terraces Brine', 26],
+    pulsar: ['Pulsar', null],
+}
+
+describe('share tables', () => {
+    it('keeps the type order that links number', () => {
+        expect(SHARE_TYPES).toEqual([
+            'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'gasGiant2', 'iceWorld', 'lavaWorld',
+            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar',
+        ])
+        expect(new Set(SHARE_TYPES).size).toBe(SHARE_TYPES.length)
+    })
+
+    it.each(FROZEN)('still gives %s its colors and light', (type, light, colors, random) => {
+        expect(standingLight(type)).toEqual(light)
+        expect(defaultColors(type, 42).map(hex).join('')).toBe(colors)
+        expect(randomPalettes(type, 42, 2)[1]!.map(hex).join('')).toBe(random)
+        expect([layerNames(type).join(' '), seededCover(type, 42)]).toEqual(FROZEN_REST[type])
+    })
+
+    it('still reads a left-out setting as the same value', () => {
+        expect([DEFAULT_KNOBS, DEFAULT_LOOK, DEFAULT_DITHER, defaultLight([0, 0])]).toEqual([
+            { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, roll: 0, pitch: 0, yaw: 0 },
+            { drama: 0.5, tintStrength: 0.89, highlight: 0.18 }, 'bayer4',
+            { position: [0, 0], color: '#ffffff', intensity: 1, focus: 20, on: true },
+        ])
+    })
+
+    it.each(SHARE_TYPES)('matches the real %s', (type) => {
+        for (const seed of [1, 149_804, 2 ** 40 + 7]) {
+            const planet = createPlanet(PLANETS[type].name, seed)
+            const colors = (): string[] => planet.palette.colors().map((color) => color.toHex())
+            expect(defaultColors(type, seed).map(hex)).toEqual(colors())
+            expect(standingLight(type)?.map((value) => value / 1e4)).toEqual(planet.lights?.get()[0]!.position)
+            const cover = seededCover(type, seed)
+            expect(cover === null ? null : cover / 100).toBe(planet.cover())
+            expect(abilitiesOf(type)).toMatchObject({ ring: planet.hasRing, solid: planet.solid !== undefined })
+            expect(layerNames(type).length).toBeLessThanOrEqual(planet.group.children.length)
+            for (const palette of randomPalettes(type, seed, 3)) {
+                planet.palette.randomize()
+                expect(palette.map(hex)).toEqual(colors())
+            }
+            planet.dispose()
+        }
+    })
+})

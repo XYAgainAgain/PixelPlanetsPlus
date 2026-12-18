@@ -1,17 +1,21 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
-import { Fn, If, distance, float, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
-import type { UF, UV2 } from '../common'
+import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
+import { Fn, If, float, step, uniform, vec2, vec4 } from 'three/tsl'
+import {
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify, whereVisible,
+} from '../common'
+import { createDiscMesh } from '../discMesh'
+import { createLighting } from '../lighting'
+import type { LightRig } from '../lightRig'
+import type { NF, UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* LandMasses/PlanetLandmass.gdshader: the continents over the Islands water.
-   Statement order follows the Godot fragment (rotate before spherify, unlike PlanetUnder). */
+/* LandMasses/PlanetLandmass.gdshader; statement order follows Godot: rotate, then spherify, unlike PlanetUnder */
 
 export interface LandmassSharedUniforms {
     pixels: UF
     rotation: UF
-    lightOrigin: UV2
-    seed: UF
+    rig: LightRig
+    seed: UV3
 }
 
 export const createLandmassUniforms = (v: LayerValues, shared: LandmassSharedUniforms) => ({
@@ -25,46 +29,50 @@ export const createLandmassUniforms = (v: LayerValues, shared: LandmassSharedUni
 export type LandmassUniforms = ReturnType<typeof createLandmassUniforms>
 
 export const createLandmassLayer = (v: LayerValues, u: LandmassUniforms): Mesh => {
-    const fbm = makeFbm(v.octaves ?? 6, v.noise ?? { hash: 15.5453, tiling: 'planet' })
-    const size = float(v.size ?? 4.292)
+    const fbm = makeFbm(layerOctaves(v, 6), v.noise ?? { hash: 15.5453, tiling: 'planet' })
+    const size = layerSize(v, 4.292)
     const timeSpeed = float(v.timeSpeed ?? 0.2)
-    // The one rotation rule: layer rotation = shared tilt + rotationOffset (0.2 on Islands)
     const rotationOffset = v.rotationOffset ?? 0.0
 
     const fragment = Fn(() => {
-        // Pre-mutation reads frozen with .toVar(); see planetUnder.ts for the TSL gotcha
         const raw = planetUv().toVar()
         const uv = pixelize(raw, u.pixels).toVar()
-        const dLight = distance(uv, u.lightOrigin).toVar()
+        const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
         uv.assign(spherify(uv))
 
+        // The relief offset scales with the absolute light uv; a normalized direction moves the terrain
+        const origin = u.rig.relief.xy
         const baseFbmUv = uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0))
-        const fbm1 = fbm(baseFbmUv, u.seed, size)
-        const fbm2 = fbm(baseFbmUv.sub(u.lightOrigin.mul(fbm1)), u.seed, size).toVar()
-        const fbm3 = fbm(baseFbmUv.sub(u.lightOrigin.mul(1.5).mul(fbm1)), u.seed, size).toVar()
-        const fbm4 = fbm(baseFbmUv.sub(u.lightOrigin.mul(2.0).mul(fbm1)), u.seed, size).toVar()
+        const fbm1 = fbm(baseFbmUv, u.seed, size).toVar()
+        alpha.mulAssign(step(u.landCutoff, fbm1))
 
-        If(dLight.lessThan(u.lightBorder1), () => { fbm4.mulAssign(0.9) })
-        If(dLight.greaterThan(u.lightBorder1), () => {
-            fbm2.mulAssign(1.05); fbm3.mulAssign(1.05); fbm4.mulAssign(1.05)
+        return whereVisible(alpha, () => {
+            const dContrast = light.distance.pow(2.0).mul(0.1).toVar()
+            const relief = (reach: number, dusk: number): NF => {
+                const height = fbm(baseFbmUv.sub(origin.mul(reach).mul(fbm1)), u.seed, size).toVar()
+                If(light.distance.greaterThan(u.lightBorder1), () => { height.mulAssign(1.05) })
+                If(light.distance.greaterThan(u.lightBorder2), () => { height.mulAssign(dusk) })
+                return height
+            }
+            const col = vec4(u.colors[0]).toVar()
+            If(relief(1.0, 1.3).add(dContrast).greaterThanEqual(fbm1), () => {
+                col.assign(u.colors[1])
+                If(relief(1.5, 1.4).add(dContrast).greaterThanEqual(fbm1), () => {
+                    col.assign(u.colors[2])
+                    const fbm4 = relief(2.0, 1.8)
+                    If(light.distance.lessThan(u.lightBorder1), () => { fbm4.mulAssign(0.9) })
+                    If(fbm4.add(dContrast).greaterThanEqual(fbm1), () => { col.assign(u.colors[3]) })
+                })
+            })
+
+            return vec4(light.shade(col.xyz), alpha.mul(col.w))
         })
-        If(dLight.greaterThan(u.lightBorder2), () => {
-            fbm2.mulAssign(1.3); fbm3.mulAssign(1.4); fbm4.mulAssign(1.8)
-        })
-
-        const dContrast = dLight.pow(2.0).mul(0.1)
-        const col = vec4(u.colors[3]).toVar()
-        If(fbm4.add(dContrast).lessThan(fbm1), () => { col.assign(u.colors[2]) })
-        If(fbm3.add(dContrast).lessThan(fbm1), () => { col.assign(u.colors[1]) })
-        If(fbm2.add(dContrast).lessThan(fbm1), () => { col.assign(u.colors[0]) })
-
-        return vec4(col.xyz, step(u.landCutoff, fbm1).mul(alpha).mul(col.w))
     })
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    return new Mesh(new PlaneGeometry(1, 1), material)
+    return createDiscMesh(material)
 }

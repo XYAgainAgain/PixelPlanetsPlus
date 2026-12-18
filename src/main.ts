@@ -1,56 +1,106 @@
-import { LinearSRGBColorSpace, Mesh, PerspectiveCamera, WebGPURenderer } from 'three/webgpu'
-import { BACKGROUND_MODES, createBackground, type BackgroundMode } from './background'
-import { createGpuContext, routeBackend, type GpuBackend, type GpuHost } from './gpu'
+import { LinearSRGBColorSpace, PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
+import { createBackground, type BackgroundMode } from './background'
+import { completePipelines, createGpuContext, deviceLoss, onDeviceLoss, type GpuHost } from './gpu'
 import { createLiveView, type LiveView } from './liveView'
 import { Color } from './palette'
 import { createThrottle } from './throttle'
-import type { SceneComposer } from './export/composer'
-import { bodyLocalToLightUv, lightUvToBodyLocal, snapLight } from './export/layout'
-import type { BackdropV2, SceneRecipeV2 } from './export/types'
-import { decodeWorldParams, encodeWorldParams } from './export/worldParams'
-import { canonicalChromaticAberration } from './export/effects'
-import { LAND_PHASE_PER_QUAD } from './tsl/planets/islands'
+import { $, moveSlider, showReadout, signed, type OnEdit } from './editor/controls'
+import { createLayerList } from './editor/layerList'
+import { createLightCards, type EditorLight } from './editor/lightCards'
+import { setupPulsarControls } from './editor/pulsarControls'
+import { setupStageGestures } from './editor/stageGestures'
+import { setupPaletteDialog } from './editor/paletteDialog'
+import { backendOf, initializeForcedWebGL, initializeRenderer } from './editor/renderer'
+import type { ComposerFormat, SceneComposer } from './export/composer'
+import { LIGHT_REACH, framingScale, lightUvToBodyLocal, snapLight, tiltRadians } from './export/layout'
+import { ditherModeOf, lightsOf, sameLights, withDither, withLights } from './export/sceneLook'
+import { openingCanvas, openingZoom } from './export/openingZoom'
+import type { BackdropV2, ExportScale, SceneRecipeV2 } from './export/types'
+import { chromaticAberrationSetting, withChromaticAberration } from './export/effects'
+import { ShareLinkError, decodeShare, defaultWorld, encodeShare, type SharedWorld } from './share/codec'
+import { createLinkActions, lookupCode, openingMessage, shortCodesOn } from './share/linkActions'
+import { readShareLink, withPayload } from './share/links'
 import { PLANET_FACTORIES, createPlanet, type PlanetRuntime } from './tsl/registry'
-import { PLANETS, type PlanetTypeId } from './tsl/values'
+import { BUILD_ERROR } from './tsl/rock/body'
+import { effectiveLights } from './tsl/lightRig'
+import {
+    DEFAULT_KNOBS, DEFAULT_LOOK, KNOB_LIMITS, MAX_LIGHTS, defaultLight, hundredths, isDefaultLook,
+    type DitherMode, type LightSource, type PlanetKnobs,
+} from './tsl/settings'
+import { DEFAULT_PULSAR } from './tsl/pulsar/spec'
+import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
+import { setupColorPicker } from './ui/colorPicker'
+import { setupCopyLink } from './ui/copyLink'
+import { announce, setDescribed } from './ui/dom'
+import { setAvailable } from './ui/hint'
+import { setupNumberField } from './ui/numberField'
+import { setupSections } from './ui/sections'
+import { pressSegment, segmentField, setupSegments } from './ui/segments'
+import { setupSelects } from './ui/select'
+import { refreshSlider, setupSliders } from './ui/slider'
+import { setupTabs } from './ui/tabs'
+import { setupThemes } from './ui/theme'
+import { setupTooltips } from './ui/tooltip'
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
-    const el = document.getElementById(id)
-    if (!el) throw new Error(`missing #${id}`)
-    return el as T
+const START_WORLD: SharedWorld = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? { ...defaultWorld('islands', 1), speed: 0 }
+    : defaultWorld('islands', 1)
+
+const withoutPulsar = ({ pulsar: _pulsar, ...knobs }: PlanetKnobs): PlanetKnobs => knobs
+
+interface Opened {
+    world: SharedWorld | null
+    problem: string | null
 }
 
-// The scene codec (and its deflate dependency) only loads for scene links and customized worlds.
-const loadRecipeCodec = () => import('./export/recipe')
-
-const seedFromUrl = (): number => {
-    const raw = new URLSearchParams(location.search).get('seed')
-    const n = raw === null ? NaN : Number(raw)
-    return Number.isSafeInteger(n) && n >= 0 ? n : Math.floor(Math.random() * 1_000_000)
-}
-
-const backgroundFromUrl = (): BackgroundMode => {
-    const raw = new URLSearchParams(location.search).get('background')
-    return BACKGROUND_MODES.find((mode) => mode.toLowerCase() === raw?.toLowerCase()) ?? 'Stars'
-}
-
-const sceneFromUrl = async (): Promise<{ recipe: SceneRecipeV2 | null, warning: string | null }> => {
-    const payload = new URLSearchParams(location.search).get('scene')
-    if (payload === null) return { recipe: null, warning: null }
+const openPayload = (payload: string): Opened => {
     try {
-        const { decodeSceneRecipe } = await loadRecipeCodec()
-        return { recipe: decodeSceneRecipe(payload), warning: null }
+        return { world: decodeShare(payload), problem: null }
     } catch (error) {
-        console.error('Scene link could not be decoded.', error)
-        return {
-            recipe: null,
-            warning: "That link didn't load quite right, so we started you off with a fresh planet instead.",
-        }
+        if (!(error instanceof ShareLinkError)) throw error
+        console.info(`Link not opened: ${error.detail}`)
+        return { world: null, problem: error.message }
     }
 }
 
-const WORLD_PARAM_KEYS = ['t', 's', 'p', 'r', 'ti', 'd', 'l', 'bg', 'bs', 'pal'] as const
+const openAddress = async (): Promise<Opened> => {
+    const shared = readShareLink(location)
+    if (!shared) return { world: START_WORLD, problem: null }
+    if (shared.kind === 'world') return openPayload(shared.payload)
+    const found = await lookupCode(shared.codes)
+    return found.ok ? openPayload(found.payload) : { world: null, problem: openingMessage(found.reason, found.code ?? shared.codes[0]!) }
+}
 
-const hasWorldParams = (params: URLSearchParams): boolean => WORLD_PARAM_KEYS.some((key) => params.has(key))
+const liveDitherOf = (world: SharedWorld): DitherMode => world.framed ? world.liveDither : ditherModeOf(world.recipe)
+
+const startPhase = (world: SharedWorld): number => world.framed && world.speed === 0 ? world.livePhase : world.recipe.body.phase
+
+interface LinkSource {
+    payload: () => string
+    /* Resolves once no code lookup is pending */
+    settled: () => Promise<void>
+}
+
+const wireCopyLink = (started: Promise<LinkSource>): void => {
+    const actions = started.then(({ payload, settled }) => ({ ...createLinkActions(payload, () => location.href), settled }), () => {
+        throw new Error('The planet never started, so there is no link to it yet. Reload to try again.')
+    })
+    actions.catch(() => {})
+    setupCopyLink({
+        button: $<HTMLButtonElement>('link-copy'),
+        note: $('link-copy-note'),
+        getLink: async () => {
+            const { getLink, settled } = await actions
+            await settled()
+            return getLink()
+        },
+        getShortCode: async (link) => (await actions).getShortCode(link),
+        shortCodes: shortCodesOn,
+    })
+}
+
+let nextLightId = 1
+const editorLight = (light: LightSource, id = nextLightId++): EditorLight => ({ ...light, id, locked: false })
 
 const planetId = (planet: PlanetRuntime): PlanetTypeId => {
     const entry = Object.entries(PLANETS).find(([, metadata]) => metadata.name === planet.metadata.name)
@@ -74,113 +124,40 @@ const backgroundModeForRecipe = (backdrop: BackdropV2): BackgroundMode => {
     return gradient ? 'Gradient' : 'None'
 }
 
-const framingScale = (planet: PlanetRuntime, stageAspect: number): number => {
-    const displayScale = planet.metadata.guiZoom === 2.5 ? 1.5 : planet.metadata.guiZoom === 2 ? 1.25 : 1
-    const requestedScale = displayScale / planet.metadata.relativeScale
-    const largestLayer = Math.max(...planet.metadata.layers.map((layer) => layer.quadScale))
-    const cameraHeight = 2 * Math.tan((75 * Math.PI) / 360)
-    return Math.min(requestedScale, cameraHeight / largestLayer) * Math.min(1, stageAspect)
-}
-
-const disposePlanet = (planet: PlanetRuntime): void => {
-    planet.group.traverse((object) => {
-        if (!(object instanceof Mesh)) return
-        object.geometry.dispose()
-        const materials = Array.isArray(object.material) ? object.material : [object.material]
-        for (const material of materials) material.dispose()
-    })
-    planet.group.removeFromParent()
-}
-
-// Live cap: past ~2048 the monster fragment shaders blow the 2 s GPU timeout.
+// Larger targets push the heaviest fragment shaders past the 2 s GPU timeout.
 const LIVE_TARGET_CAP = 2048
-// Canvas reconfigures are what hang pre-155 Firefox, so stage resizes coalesce to one per 150 ms plus a settle.
+const NEW_LIGHT_COLORS = ['#ffffff', '#ff9a3c', '#4dd2ff'] as const
+const NEW_LIGHT_POSITIONS: readonly (readonly [number, number])[] = [[-0.2, -0.2], [0.38, 0.16], [-0.2, 0.45]]
+// Body units
+const NEW_LIGHT_CLEARANCE = 0.1
+// ms
+const CODE_PATIENCE = 1500
+// ms between canvas reconfigures, which hang Firefox before 155
 const CANVAS_RESIZE_INTERVAL = 150
+// s
+const FIRST_PICTURE_LIMIT = 10
 
-async function init(): Promise<void> {
+async function init(): Promise<LinkSource> {
     const stage = $('stage')
-    // Renderer canvases mount here, not on #stage: the aberration filter must not touch text
     const canvasStack = $('canvas-stack')
     const starCanvas = $<HTMLCanvasElement>('star-layer')
-    const urlParams = new URLSearchParams(location.search)
-    const decodedScene = await sceneFromUrl()
-    let loadedScene = decodedScene.recipe
-    const hasLegacyParams = urlParams.has('seed') || urlParams.has('background')
-    const seededWorldDefaults = decodeWorldParams(new URLSearchParams())
-    const decodedWorld = loadedScene || decodedScene.warning || !hasWorldParams(urlParams) ? null : decodeWorldParams(urlParams)
-    const loadedWorld = decodedWorld
-        ? {
-            ...seededWorldDefaults,
-            ...decodedWorld,
-            body: { ...seededWorldDefaults.body, ...decodedWorld.body },
-        }
-        : null
-    let seed = loadedScene?.seed ?? loadedWorld?.seed ?? (decodedScene.warning || !hasLegacyParams ? 1 : seedFromUrl())
+    const openingAddress = location.href
+    const opening = openAddress()
     const seedInput = $<HTMLInputElement>('seed-value')
-    seedInput.value = String(seed)
-
-    const backendOf = (candidate: WebGPURenderer): GpuBackend => {
-        const backend = candidate.backend as unknown as { isWebGPUBackend?: boolean }
-        return backend.isWebGPUBackend ? 'webgpu' : 'webgl'
-    }
-    const initializeForcedWebGL = async (canvas?: HTMLCanvasElement): Promise<WebGPURenderer> => {
-        const fallback = new WebGPURenderer({ antialias: false, alpha: true, forceWebGL: true, canvas })
-        let watchdog = 0
-        try {
-            await Promise.race([
-                fallback.init(),
-                new Promise<never>((_, reject) => {
-                    watchdog = window.setTimeout(() => { reject(new Error('Forced WebGL initialization timed out after 4 seconds')) }, 4000)
-                }),
-            ])
-            console.info(`Renderer backend: ${backendOf(fallback)} (forced fallback)`)
-            return fallback
-        } catch (error: unknown) {
-            fallback.dispose()
-            throw error
-        } finally {
-            window.clearTimeout(watchdog)
-        }
-    }
-    const initializeRenderer = async (canvas?: HTMLCanvasElement): Promise<{ renderer: WebGPURenderer, forced: boolean }> => {
-        const route = routeBackend(location.search, navigator.userAgent)
-        if (route.backend === 'webgl') {
-            console.info(`${route.reason}; using WebGL.`)
-            return { renderer: await initializeForcedWebGL(canvas), forced: true }
-        }
-        const primary = new WebGPURenderer({ antialias: false, alpha: true, canvas })
-        let watchdog = 0
-        try {
-            await Promise.race([
-                primary.init(),
-                new Promise<never>((_, reject) => {
-                    watchdog = window.setTimeout(() => { reject(new Error('WebGPU initialization timed out after 4 seconds')) }, 4000)
-                }),
-            ])
-            console.info(`Renderer backend: ${backendOf(primary)} (${route.reason})`)
-            return { renderer: primary, forced: false }
-        } catch (error: unknown) {
-            console.info('WebGPU initialization failed or stalled; trying forced WebGL.', error)
-            primary.dispose()
-        } finally {
-            window.clearTimeout(watchdog)
-        }
-
-        return { renderer: await initializeForcedWebGL(canvas), forced: true }
-    }
 
     let initialized = await initializeRenderer()
     let renderer = initialized.renderer
-    let rendererWasForced = initialized.forced
+    // three.js can fall back to WebGL unprompted, and WebGPU is never retried after that.
+    let rendererWasForced = initialized.forced || backendOf(renderer) === 'webgl'
     const configureRenderer = (candidate: WebGPURenderer): void => {
         // Legacy r139 wrote gl_FragColor straight to canvas; linear output matches the look
         candidate.outputColorSpace = LinearSRGBColorSpace
         candidate.setPixelRatio(1)
         candidate.setClearColor(0x000000, 0)
+        completePipelines(candidate)
     }
     configureRenderer(renderer)
 
-    // One renderer for the whole page: the live view, the composer preview, and every export share it.
     let gpuGeneration = 0
     let gpuState = createGpuContext(renderer, backendOf(renderer), gpuGeneration)
     const gpu: GpuHost = { current: () => gpuState.context }
@@ -189,6 +166,12 @@ async function init(): Promise<void> {
         renderer = next
         gpuGeneration += 1
         gpuState = createGpuContext(renderer, backendOf(renderer), gpuGeneration)
+        configureRenderer(renderer)
+        canvas.replaceWith(renderer.domElement)
+        canvas = renderer.domElement
+        bufferWidth = 0
+        bufferHeight = 0
+        applyCanvasSize()
     }
     const liveTargetCap = (): number => Math.min(LIVE_TARGET_CAP, gpu.current().textureLimit)
 
@@ -196,29 +179,42 @@ async function init(): Promise<void> {
     camera.position.z = 1
     let liveView: LiveView = createLiveView(camera)
 
-    const loadedRecipe = loadedScene ?? loadedWorld
-    const lightOf = (body: PlanetRuntime): [number, number] | null => body.lightOrigin
-        ? lightUvToBodyLocal([body.lightOrigin.value.x, body.lightOrigin.value.y])
-        : null
-    let defaultLight: [number, number] | null = null
+    let world = START_WORLD
+    // The frame and backdrop a composer session or its link left behind; null while the live ones say it all.
+    let loadedScene: SceneRecipeV2 | null = null
+    let seed = world.recipe.seed
+    let backgroundSeed = seed
+    let knobs = DEFAULT_KNOBS
+    let look = DEFAULT_LOOK
+    // Null on self-lit types, which keep `lights` for the next lit type.
+    let standingLights: readonly LightSource[] | null = null
+    let lights: readonly EditorLight[] = []
     const createStartPlanet = (): PlanetRuntime => {
-        const created = createPlanet(loadedRecipe?.celestialType ? PLANETS[loadedRecipe.celestialType].name : 'Islands', seed)
-        defaultLight = lightOf(created)
-        if (!loadedRecipe) return created
-        created.pixels.value = loadedRecipe.pixels ?? created.pixels.value
-        created.rotation.value = loadedRecipe.body?.rotation ?? created.rotation.value
-        created.setDither(loadedRecipe.dither ?? true)
-        if (loadedRecipe.palette) created.palette.setColors(loadedRecipe.palette.flat().map(Color.fromHex))
-        const layerIndices = new Map(created.metadata.layers.map((layer, index) => [layer.node, index]))
-        for (const layer of loadedRecipe.layers ?? []) {
-            const index = layerIndices.get(layer.id)
-            if (index !== undefined) created.setLayerVisible(index, layer.visible)
-        }
-        if (loadedRecipe.body?.light && created.lightOrigin) created.lightOrigin.value.set(...bodyLocalToLightUv(loadedRecipe.body.light))
+        const { recipe } = world
+        loadedScene = world.framed ? recipe : null
+        seed = recipe.seed
+        backgroundSeed = recipe.backdrop.stars?.seed ?? seed
+        knobs = recipe.knobs ?? DEFAULT_KNOBS
+        look = recipe.look ?? DEFAULT_LOOK
+        const created = createPlanet(PLANETS[recipe.celestialType].name, seed, knobs)
+        // Started now so a failure reaches the build note.
+        created.solid?.ready().catch(() => {})
+        standingLights = created.lights?.get() ?? null
+        lights = (lightsOf(recipe) ?? standingLights ?? [defaultLight([0, 0])]).map((light, index) => editorLight(light, lights[index]?.id))
+        created.lights?.set(lights)
+        created.setLook(look)
+        created.pixels.value = recipe.pixels
+        created.rotation.value = tiltRadians(recipe.body.rotation)
+        created.setDither(liveDitherOf(world))
+        created.updateTime(startPhase(world))
+        created.palette.setColors(recipe.palette.flat().map(Color.fromHex))
+        recipe.layers.forEach(({ visible }, index) => { created.setLayerVisible(index, visible) })
         return created
     }
+    const onTime = await Promise.race([opening, new Promise<null>((resolve) => { window.setTimeout(resolve, CODE_PATIENCE, null) })])
+    world = onTime?.world ?? START_WORLD
     let planet = createStartPlanet()
-    liveView.scene.add(planet.group)
+    liveView.show(planet)
     const safeBackground = (mode: BackgroundMode, backgroundSeed: number) => {
         try {
             return createBackground(mode, backgroundSeed, starCanvas)
@@ -227,25 +223,25 @@ async function init(): Promise<void> {
             return createBackground('None', backgroundSeed, starCanvas)
         }
     }
-    let backgroundSeed = loadedRecipe?.backdrop?.stars?.seed ?? seed
-    let background = safeBackground(loadedRecipe?.backdrop
-        ? backgroundModeForRecipe(loadedRecipe.backdrop)
-        : decodedScene.warning ? 'Stars' : backgroundFromUrl(), backgroundSeed)
+    let background = safeBackground(backgroundModeForRecipe(world.recipe.backdrop), backgroundSeed)
 
     let canvas = renderer.domElement
 
-    // Pixels and planet changes only touch the body target, never the canvas context.
     const syncBody = (): void => {
-        liveView.syncBody(planet, framingScale(planet, camera.aspect), liveTargetCap())
+        liveView.syncBody(liveTargetCap())
     }
 
     let bufferWidth = 0
     let bufferHeight = 0
-    // The canvas follows the stage's device-pixel box only, so a Pixels drag never reconfigures it.
+    let sizePending = false
     const applyCanvasSize = (): void => {
+        // Resizing clears the canvas, and the live loop can't reblit while an export holds the queue.
+        if (gpu.current().queue.busy()) {
+            sizePending = true
+            return
+        }
         const w = stage.clientWidth
         const h = stage.clientHeight
-        // A collapsed flex stage would mean aspect NaN and a zero-size GPU texture
         if (w === 0 || h === 0) return
         camera.aspect = w / h
         camera.updateProjectionMatrix()
@@ -265,183 +261,195 @@ async function init(): Promise<void> {
     const canvasResize = createThrottle(applyCanvasSize, CANVAS_RESIZE_INTERVAL)
     const resize = (): void => { canvasResize.request() }
     new ResizeObserver(resize).observe(stage)
-    // Android keyboards resize the visual viewport without always re-firing the observer;
-    // re-running layout when the viewport settles un-wedges the stage after keyboard close
+    // Android keyboards can resize the visual viewport without firing the observer, wedging the stage.
     window.visualViewport?.addEventListener('resize', resize)
     // Zoom changes devicePixelRatio, which no ResizeObserver content box reports.
     window.addEventListener('resize', resize)
 
-    canvasStack.appendChild(renderer.domElement)
+    canvasStack.appendChild(canvas)
     applyCanvasSize()
     background.update(0, 0)
 
     const presentFirstFrame = async (candidate: WebGPURenderer): Promise<void> => {
-        // compileAsync never settles on Firefox (both backends); treat it as a best-effort
-        // warmup with a 3 s budget and rely on render()'s synchronous compile path instead.
-        await Promise.race([
-            liveView.compile(candidate).catch(() => {}),
-            new Promise<void>((resolve) => { window.setTimeout(resolve, 3000) }),
-        ])
-        liveView.render(candidate)
-        await new Promise<void>((resolve) => { requestAnimationFrame(() => { resolve() }) })
+        let timer = 0
+        const late = new Promise<never>((_, reject) => {
+            if (backendOf(candidate) === 'webgl') return
+            let seconds = 0
+            timer = window.setInterval(() => {
+                if (!document.hidden) seconds += 1
+                if (seconds === FIRST_PICTURE_LIMIT) reject(new Error('The first shaders took too long to build.'))
+            }, 1000)
+        })
+        try {
+            // The editor stays live during recovery, so a type change can start another batch before anything draws.
+            do await Promise.race([liveView.build(candidate), late])
+            while (!liveView.render(candidate))
+        } finally {
+            window.clearInterval(timer)
+        }
+        // The loss handler installs after this frame, so a loss while waiting goes to the fallback.
+        await Promise.race([new Promise<void>((resolve) => { requestAnimationFrame(() => { resolve() }) }), deviceLoss(candidate)])
     }
 
-    try {
-        await presentFirstFrame(renderer)
-        console.info(`First frame presented with ${backendOf(renderer)}.`)
-    } catch (error: unknown) {
-        if (rendererWasForced) throw error
-        console.info('First WebGPU frame failed or stalled; rebuilding with forced WebGL.', error)
-        renderer.dispose()
-        canvas.remove()
-        disposePlanet(planet)
+    // A WebGPU first frame that fails or stalls starts over on forced WebGL; beforeWebGL runs between the two renderers.
+    const presentOrFallBack = async (beforeWebGL: () => void): Promise<void> => {
+        try {
+            await presentFirstFrame(renderer)
+            console.info(`First frame presented with ${backendOf(renderer)}.`)
+        } catch (error: unknown) {
+            if (rendererWasForced) throw error
+            console.info('First WebGPU frame failed or stalled; rebuilding with forced WebGL.', error)
+            gpuState.markLost()
+            renderer.dispose()
+            beforeWebGL()
+            adoptRenderer(await initializeForcedWebGL())
+            rendererWasForced = true
+            await presentFirstFrame(renderer)
+            console.info('First frame presented with forced WebGL after WebGPU first-frame failure.')
+        }
+    }
+
+    await presentOrFallBack(() => {
+        planet.dispose()
         liveView.dispose()
         liveView = createLiveView(camera)
         planet = createStartPlanet()
-        liveView.scene.add(planet.group)
-        adoptRenderer(await initializeForcedWebGL())
-        rendererWasForced = true
-        configureRenderer(renderer)
-        canvas = renderer.domElement
-        canvasStack.appendChild(canvas)
-        bufferWidth = 0
-        bufferHeight = 0
-        applyCanvasSize()
-        await presentFirstFrame(renderer)
-        console.info('First frame presented with forced WebGL after WebGPU first-frame failure.')
-    }
+        liveView.show(planet)
+    })
     $('stage-placeholder').remove()
-    if (decodedScene.warning) {
-        const warning = document.createElement('p')
-        warning.className = 'absolute top-3 left-1/2 z-20 max-w-xl -translate-x-1/2 rounded border border-amber-700 bg-amber-950/95 px-3 py-2 text-xs text-amber-100'
-        warning.setAttribute('role', 'status')
-        warning.textContent = decodedScene.warning
-        stage.appendChild(warning)
+    const linkNote = $('link-note')
+    const showLinkNote = (text: string | null): void => {
+        $('link-note-text').textContent = text ?? ''
+        linkNote.hidden = text === null
     }
+    $('link-note-close').addEventListener('click', () => { showLinkNote(null) })
+    showLinkNote(onTime ? onTime.problem : 'Looking up that planet…')
 
-    // Drag does two things depending on where it starts: off the disc it moves the light like
-    // the Godot original, on the disc it spins the planet. Mode locks at pointerdown.
-    canvas.style.touchAction = 'none'
-    // Past 1.1 from disc center every pixel clears light_border_2 and the planet goes flat
-    // black; 0.85 keeps a lit crescent no matter how far the drag wanders.
-    const LIGHT_REACH = 0.85
-    // Scrubbed against the land layer, which is the thing the eye tracks. Negative because
-    // advancing time slides the surface against the drag, not with it.
-    const SCRUB_PER_UV = -LAND_PHASE_PER_QUAD
-    const MOMENTUM_TAU = 0.5
+    // Pointer events go to the stack, which outlives a canvas that recovery replaces.
+    canvasStack.style.touchAction = 'none'
+    // The pulsar's live loops divide it (LIVE_LOOP and CALM_LOOP in tsl/pulsar/motion.ts), and so does each stillSpan.
     const PHASE_WRAP = 1_000
-    // A flick faster than 20 quad widths/second is a glitchy sample, not an intent
-    const MAX_FLICK = 20 * Math.abs(SCRUB_PER_UV)
 
-    // The quad is 1 unit tall at the camera's unit distance, so its on-screen side is the view
-    // height there. Screen y-down matches the shaders' Godot UV space, so no flip anywhere.
+    // Screen y-down matches the shaders' Godot UV space, so no flip anywhere.
     const quadUvFromPointer = (e: PointerEvent): { x: number, y: number } | null => {
         const rect = canvas.getBoundingClientRect()
         if (rect.height === 0) return null
         const quadPx = rect.height / (2 * Math.tan((camera.fov * Math.PI) / 360))
-        const scale = framingScale(planet, camera.aspect)
+        const scale = framingScale(planet.metadata, camera.aspect, planet.knobs())
         return {
             x: (e.clientX - (rect.left + rect.width / 2)) / (quadPx * scale) + 0.5,
             y: (e.clientY - (rect.top + rect.height / 2)) / (quadPx * scale) + 0.5,
         }
     }
 
-    const setLight = (uv: { x: number, y: number }): void => {
-        planet.lightOrigin?.value.set(...bodyLocalToLightUv(snapLight(lightUvToBodyLocal([uv.x, uv.y]), LIGHT_REACH)))
-        scheduleSceneUrl()
+    const dragLight = (id: number, uv: { x: number, y: number }): void => {
+        const position = snapLight(lightUvToBodyLocal([uv.x, uv.y]), LIGHT_REACH)
+        setLights(lights.map((light) => light.id === id ? { ...light, position } : light))
+    }
+    // Lit lights go first, since moving an unlit one shows nothing.
+    const nearestLight = (uv: { x: number, y: number }): number | null => {
+        const free = lights.filter((light) => !light.locked)
+        const shining = new Set(effectiveLights(free).map(({ light }) => light))
+        const lit = free.filter((light) => shining.has(light))
+        const away = ({ position }: EditorLight): number => Math.hypot(position[0] + 0.5 - uv.x, position[1] + 0.5 - uv.y)
+        return (lit.length > 0 ? lit : free).sort((a, b) => away(a) - away(b))[0]?.id ?? null
     }
 
-    // Each layer scrolls the shared phase at its own Godot-derived rate, so phase is just
-    // Godot's seconds and slider 0.1 means 1×: one full surface wrap every 25 seconds.
-    let speed = -0.1
+    // Phase is Godot's seconds; slider 0.1 means 1×, one surface wrap per 25 s.
+    let speed = 0
     // Wrapped at PHASE_WRAP so any finite link phase stays precise in float math.
-    let phase = (((loadedRecipe?.body?.phase ?? 0) % PHASE_WRAP) + PHASE_WRAP) % PHASE_WRAP
-    // 0–1; the latest live spin or composer edit, which links and exports carry
-    let sharedPhase = loadedScene ? loadedScene.body.phase : phase % 1
+    let phase = 0
+    // The latest live spin or composer edit, which framed links and stills carry
+    let sharedPhase = 0
     let last = -1
-    // Leftover phase rate from a flick, in phase units per second, decaying back to baseline
-    let momentum = 0
 
-    let dragMode: 'light' | 'spin' | null = null
-    let dragPointerId = -1
-    let lastDragX = 0
-    let lastDragT = 0
-    let dragVelocity = 0
-
-    canvas.addEventListener('pointerdown', (e) => {
-        // A second finger must not retarget a drag whose mode is already locked
-        if (dragMode !== null) return
-        const uv = quadUvFromPointer(e)
-        if (!uv) return
-        canvas.setPointerCapture(e.pointerId)
-        dragPointerId = e.pointerId
-        if (Math.hypot(uv.x - 0.5, uv.y - 0.5) <= 0.5) {
-            dragMode = 'spin'
-            lastDragX = uv.x
-            lastDragT = e.timeStamp / 1000
-            dragVelocity = 0
-            momentum = 0
-        } else {
-            if (planet.metadata.lightDrag && planet.lightOrigin) {
-                dragMode = 'light'
-                setLight(uv)
-            } else {
-                canvas.releasePointerCapture(e.pointerId)
-                dragPointerId = -1
-            }
-        }
-    })
-
-    canvas.addEventListener('pointermove', (e) => {
-        if (dragMode === null || e.pointerId !== dragPointerId) return
-        const uv = quadUvFromPointer(e)
-        if (!uv) return
-        if (dragMode === 'light') {
-            setLight(uv)
-            return
-        }
-        const now = e.timeStamp / 1000
-        const dt = now - lastDragT
-        const dPhase = (uv.x - lastDragX) * SCRUB_PER_UV
-        phase = (phase + dPhase + PHASE_WRAP) % PHASE_WRAP
-        sharedPhase = phase % 1
-        scheduleSceneUrl()
-        if (dt > 0) {
-            const v = Math.max(-MAX_FLICK, Math.min(MAX_FLICK, dPhase / dt))
-            // Blend so one stuttering frame can't define the flick; the first sample of a
-            // drag has nothing to blend with (velocity is zeroed at pointerdown).
-            dragVelocity = dragVelocity === 0 ? v : dragVelocity * 0.5 + v * 0.5
-        }
-        lastDragX = uv.x
-        lastDragT = now
-    })
-
-    const endDrag = (e: PointerEvent, keepMomentum: boolean): void => {
-        if (e.pointerId !== dragPointerId) return
-        if (dragMode === 'spin' && keepMomentum) {
-            // A pointer parked for a beat before release is a placement, not a throw
-            momentum = (e.timeStamp / 1000 - lastDragT) < 0.12 ? dragVelocity : 0
-        }
-        dragMode = null
-        dragPointerId = -1
-        dragVelocity = 0
+    const turnSolid = (dx: number, dy: number): void => {
+        if (!planet.solid) return
+        knobs = { ...knobs, ...planet.solid.drag(dx, dy) }
+        syncPose()
     }
-    canvas.addEventListener('pointerup', (e) => { endDrag(e, true) })
-    canvas.addEventListener('pointercancel', (e) => { endDrag(e, false) })
+    // Links carry whole degrees, so a body at rest takes the pose its sliders show.
+    const restSolid = (): void => {
+        if (!planet.solid) return
+        setKnobs({})
+        commitAddress()
+    }
 
-    // Sampled every quarter second: a per-frame readout is unreadable and churns layout
+    const gestures = setupStageGestures({
+        stack: canvasStack,
+        planet: () => planet,
+        uvAt: quadUvFromPointer,
+        tip: () => knobs.pulsar?.tip ?? DEFAULT_PULSAR.tip,
+        turnPhase: (delta) => { phase = (phase + delta + PHASE_WRAP) % PHASE_WRAP },
+        turnSolid,
+        setTip: (tip) => {
+            const pulsar = knobs.pulsar ?? DEFAULT_PULSAR
+            if (tip === pulsar.tip) return
+            setKnobs({ pulsar: { ...pulsar, tip } }, false)
+            pulsarControls.sync(true)
+        },
+        spun: () => {
+            sharedPhase = linkPhase()
+            scheduleAddress()
+        },
+        rest: restSolid,
+        pickLight: nearestLight,
+        moveLight: dragLight,
+        showDragged: (id) => { lightCards.setDragged(id) },
+        commit: () => { commitAddress() },
+    })
+
     const fpsOut = $('fps')
     let fpsFrames = 0
     let fpsSince = -1
 
+    // s
+    const BUILD_NOTE_DELAY = 0.4
+    const buildNote = $('build-note')
+    let buildingSince = -1
+    const syncBuildNote = (t: number): void => {
+        const state = planet.solid?.state() ?? 'ready'
+        if (state !== 'building') buildingSince = -1
+        else if (buildingSince < 0) buildingSince = t
+        const note = state === 'failed' ? BUILD_ERROR
+            : buildingSince >= 0 && t - buildingSince >= BUILD_NOTE_DELAY ? 'Shaping the asteroid…' : ''
+        if (buildNote.textContent !== note) buildNote.textContent = note
+        buildNote.hidden = note === ''
+    }
+
+    const showShaderNote = (failed: boolean): void => {
+        let note = document.getElementById('shader-status')
+        if (!failed) {
+            note?.remove()
+            return
+        }
+        if (note) return
+        note = document.createElement('p')
+        note.id = 'shader-status'
+        note.className = 'stage-note stage-note--danger ui-frame'
+        note.setAttribute('role', 'status')
+        note.textContent = "This planet's shaders failed to build on this device."
+        $('stage-notes').appendChild(note)
+    }
+
+    // What the frame on screen was drawn from; empty forces the next draw.
+    let drawn: readonly unknown[] = []
+    const exportWorkspace = $('export-workspace')
+    const isComposing = (): boolean => !exportWorkspace.hidden
+
     const animate = (timeMs: number): void => {
         const t = timeMs / 1000
-        // An export or preview holds the shared renderer: freeze on the last frame, resume without a jump.
-        if (gpu.current().queue.busy()) {
+        // An export or preview holds the renderer, or the workspace covers the stage: freeze without a time jump.
+        if (gpu.current().queue.busy() || isComposing()) {
             last = t
             fpsFrames = 0
             fpsSince = -1
+            drawn = []
             return
+        }
+        if (sizePending) {
+            sizePending = false
+            applyCanvasSize()
         }
         if (fpsSince < 0) fpsSince = t
         else if (t - fpsSince >= 0.25) {
@@ -450,29 +458,29 @@ async function init(): Promise<void> {
             fpsSince = t
         }
         fpsFrames += 1
-        // Clamp: a backgrounded tab returns with a multi-second gap that would teleport the
-        // surface and turn any live momentum into one enormous jump.
         const dt = last < 0 ? 0 : Math.min(t - last, 0.1)
         last = t
-        // Slider is negated from Godot's baseline on purpose: right = surface drifts right
-        // (counterclockwise from the north pole). Flick momentum rides on top and decays.
-        phase = (phase + dt * (momentum - speed / 0.1) + PHASE_WRAP) % PHASE_WRAP
-        if (momentum !== 0) {
-            momentum *= Math.exp(-dt / MOMENTUM_TAU)
-            if (Math.abs(momentum) < 1) momentum = 0
-        }
+        const held = gestures.held()
+        // Negated from Godot's baseline, so a right drag moves the surface right.
+        const rate = held === 'spin' ? 0 : gestures.momentum() - speed / 0.1 * planet.phaseRate
+        // At rest it takes the link's value, so a paused planet and its link match.
+        phase = rate === 0 && held === null ? linkPhase() : (phase + dt * rate + PHASE_WRAP) % PHASE_WRAP
+        gestures.advance(dt)
         planet.updateTime(phase)
+        syncBuildNote(t)
         background.update(t, dt)
+        const inputs = [renderer, planet, planet.revision(), planet.pixels.value, planet.rotation.value, phase, liveView.revision()]
+        if (inputs.length === drawn.length && inputs.every((input, index) => input === drawn[index])) return
         try {
-            liveView.render(renderer)
+            if (liveView.render(renderer)) drawn = inputs
         } catch (error: unknown) {
-            if (background.mode === 'None') throw error
-            console.error('Background rendering failed; continuing with black.', error)
-            background.dispose()
-            background = safeBackground('None', backgroundSeed)
-            liveView.render(renderer)
+            console.error('The live view failed to draw; the next frame tries again.', error)
         }
+        showShaderNote(liveView.failed())
     }
+
+    // Stills render on the live clock, so this is a still's phase too.
+    const linkPhase = (): number => Math.round(phase * 1e4) / 1e4 % PHASE_WRAP
 
     const syncAnimationLoop = (): void => {
         if (recovering) {
@@ -482,6 +490,7 @@ async function init(): Promise<void> {
         renderer.setAnimationLoop(document.hidden ? null : animate)
         if (!document.hidden) {
             last = -1
+            drawn = []
             fpsFrames = 0
             fpsSince = -1
         }
@@ -494,18 +503,19 @@ async function init(): Promise<void> {
         if (!output) {
             output = document.createElement('p')
             output.id = 'renderer-status'
-            output.className = 'pointer-events-none absolute inset-x-6 top-6 z-10 rounded-lg border border-red-800 bg-red-950/90 p-3 text-center text-sm text-red-100'
+            output.className = 'stage-note stage-note--danger ui-frame'
             output.setAttribute('role', 'alert')
-            stage.appendChild(output)
+            $('stage-notes').appendChild(output)
         }
         output.textContent = message
     }
 
     const installDeviceLossHandler = (): void => {
-        renderer.onDeviceLost = (info): void => {
-            if (recovering) return
+        const watched = renderer
+        onDeviceLoss(watched, (info): void => {
+            // Disposing a lost renderer can report another loss.
+            if (recovering || watched !== renderer) return
             renderer.setAnimationLoop(null)
-            // In-flight exports and previews reject with a visible message instead of waiting forever.
             gpuState.markLost()
             console.error(`WebGPU device lost: ${info.message}`, info.originalEvent)
             if (recoveryAttempted) {
@@ -516,21 +526,18 @@ async function init(): Promise<void> {
             recoveryAttempted = true
             recovering = true
             showRendererMessage('The graphics device was lost. Attempting to recover…')
-            const lostRenderer = renderer
             void (async () => {
                 try {
-                    lostRenderer.dispose()
-                    initialized = await initializeRenderer(canvas)
+                    watched.dispose()
+                    initialized = rendererWasForced ? { renderer: await initializeForcedWebGL(), forced: true } : await initializeRenderer()
                     adoptRenderer(initialized.renderer)
-                    rendererWasForced = initialized.forced
-                    configureRenderer(renderer)
+                    rendererWasForced = initialized.forced || backendOf(renderer) === 'webgl'
+                    await presentOrFallBack(() => {})
                     installDeviceLossHandler()
-                    bufferWidth = 0
-                    bufferHeight = 0
-                    applyCanvasSize()
                     document.getElementById('renderer-status')?.remove()
                     recovering = false
                     syncAnimationLoop()
+                    composer?.resetPreview()
                 } catch (error: unknown) {
                     recovering = true
                     renderer.setAnimationLoop(null)
@@ -538,18 +545,21 @@ async function init(): Promise<void> {
                     console.error(error)
                 }
             })()
-        }
+        })
     }
     installDeviceLossHandler()
     document.addEventListener('visibilitychange', syncAnimationLoop)
     syncAnimationLoop()
 
-    // Controls
     const typeSelect = $<HTMLSelectElement>('planet-type')
-    typeSelect.replaceChildren(...PLANET_FACTORIES.map(({ metadata }) => new Option(metadata.name, metadata.name)))
-    typeSelect.value = planet.metadata.name
+    const typeOptions = (legacy: boolean): HTMLOptionElement[] => PLANET_FACTORIES
+        .filter(({ metadata }: { metadata: PlanetValues }) => (metadata.legacy ?? false) === legacy)
+        .map(({ metadata }) => new Option(metadata.name, metadata.name))
+    const legacyTypes = document.createElement('optgroup')
+    legacyTypes.label = 'Legacy'
+    legacyTypes.append(...typeOptions(true))
+    typeSelect.replaceChildren(...typeOptions(false), document.createElement('hr'), legacyTypes)
     const backgroundSelect = $<HTMLSelectElement>('background-mode')
-    backgroundSelect.value = background.mode
 
     // A live backdrop change outranks the one a composer session or link left behind.
     const followLiveBackdrop = (modeChanged: boolean): void => {
@@ -558,6 +568,7 @@ async function init(): Promise<void> {
         const backdrop = modeChanged ? liveBackdropRecipe(background.mode, backgroundSeed, 0)
             : stars ? { ...loadedScene.backdrop, stars: { ...stars, seed: backgroundSeed } } : loadedScene.backdrop
         loadedScene = { ...loadedScene, backdrop }
+        dropPlainScene()
     }
 
     backgroundSelect.addEventListener('change', () => {
@@ -570,320 +581,496 @@ async function init(): Promise<void> {
 
     const pixelsInput = $<HTMLInputElement>('pixels')
     const pixelsNumber = $<HTMLInputElement>('pixels-number')
+    const pixelPresets = $('pixel-presets')
     const tiltInput = $<HTMLInputElement>('tilt')
-    const ditherInput = $<HTMLInputElement>('dither')
+    const ditherInput = segmentField($('dither'))
+    const lookInputs = { drama: $<HTMLInputElement>('drama'), tintStrength: $<HTMLInputElement>('tint-strength'), highlight: $<HTMLInputElement>('highlight') }
+    const scaleInput = $<HTMLInputElement>('scale')
+    const detailInput = $<HTMLInputElement>('detail')
+    const coverInput = $<HTMLInputElement>('cover')
+    const ringRollInput = $<HTMLInputElement>('ring-roll')
+    const ringPitchInput = $<HTMLInputElement>('ring-pitch')
+    const poseInputs = { roll: $<HTMLInputElement>('roll'), pitch: $<HTMLInputElement>('pitch'), yaw: $<HTMLInputElement>('yaw') }
+    const coverReset = $<HTMLButtonElement>('cover-reset')
+    const coverState = $('cover-state')
+    const coverTip = $('cover-tip')
     const caToggle = $<HTMLInputElement>('ca-toggle')
-    const layerOptions = $('layer-options')
-    const paletteSwatches = $('palette-swatches')
-    const palettePicker = $<HTMLInputElement>('palette-picker')
-    const paletteDialog = $<HTMLDialogElement>('palette-dialog')
-    const paletteText = $<HTMLTextAreaElement>('palette-text')
-    const paletteMessage = $<HTMLOutputElement>('palette-message')
-    let activeSwatch = 0
-    // The sync calls below apply these fields to the planet, so they must hold the link's values first.
-    if (loadedRecipe) {
-        pixelsNumber.value = String(loadedRecipe.pixels ?? planet.pixels.value)
-        tiltInput.value = String(loadedRecipe.body?.rotation ?? planet.rotation.value)
-        ditherInput.checked = loadedRecipe.dither ?? true
+    const onEdit: OnEdit = (finished) => {
+        pulsarControls.refresh()
+        if (finished) commitAddress()
+        else scheduleAddress()
     }
-
-    const syncPalette = (): void => {
-        const colors = planet.palette.colors()
-        activeSwatch = Math.min(activeSwatch, colors.length - 1)
-        paletteSwatches.replaceChildren(...colors.map((color, index) => {
-            const swatch = document.createElement('button')
-            swatch.type = 'button'
-            swatch.className = 'palette-swatch'
-            swatch.style.setProperty('--swatch', color.toHex())
-            swatch.setAttribute('aria-label', `Color ${index + 1}: ${color.toHex()}`)
-            swatch.setAttribute('aria-pressed', String(index === activeSwatch))
-            swatch.addEventListener('click', () => {
-                activeSwatch = index
-                syncPalette()
-                palettePicker.click()
-            })
-            return swatch
-        }))
-        palettePicker.value = colors[activeSwatch]?.toHex() ?? '#000000'
-    }
-
-
-    const syncLayers = (): void => {
-        const layerIndices = planet.metadata.layerMenu ?? planet.metadata.layers.map((_, index) => index)
-        layerOptions.replaceChildren(...layerIndices.map((index) => {
-            const layer = planet.metadata.layers[index]!
-            const label = document.createElement('label')
-            label.className = 'flex items-center gap-2 text-sm text-zinc-300'
-            const checkbox = document.createElement('input')
-            checkbox.type = 'checkbox'
-            checkbox.checked = planet.group.children[index]?.visible ?? true
-            checkbox.addEventListener('change', () => {
-                planet.setLayerVisible(index, checkbox.checked)
-            })
-            label.append(checkbox, document.createTextNode(layer.node))
-            return label
-        }))
-    }
+    const picker = setupColorPicker($('color-picker'))
+    const layerList = createLayerList({ picker, planet: () => planet, onEdit })
+    const lightCards = createLightCards({
+        picker, onEdit,
+        lights: () => lights,
+        setLights: (next) => { setLights(next) },
+        quickPicks: () => planet.palette.colors().map((color) => color.toHex()),
+        ditherOff: () => ditherInput.value === 'off',
+    })
 
     const syncDither = (): void => {
-        planet.setDither(ditherInput.checked)
-        ditherInput.disabled = planet.metadata.ditherLayers.length === 0
+        planet.setDither(ditherInput.value as DitherMode)
     }
 
+    const syncLook = (): void => {
+        planet.setLook(look)
+        for (const key of ['drama', 'tintStrength', 'highlight'] as const) {
+            const input = lookInputs[key]
+            moveSlider(input, look[key])
+            showReadout(input, look[key].toFixed(2))
+        }
+        syncLookAvailability()
+    }
+
+    const syncLookAvailability = (): void => {
+        const lit = effectiveLights(lights).length
+        const selfLit = planet.lights === undefined
+        const idle = { drama: lit < 2, highlight: lit === 0, tintStrength: lit === 0 }
+        for (const key of ['drama', 'tintStrength', 'highlight'] as const) {
+            const input = lookInputs[key]
+            input.disabled = selfLit || idle[key]
+            setDescribed(input, 'light-hint', selfLit)
+            const hint = document.getElementById(`${key}-hint`)
+            if (!hint) continue
+            hint.hidden = selfLit || !idle[key]
+            setDescribed(input, hint.id, !hint.hidden)
+        }
+    }
+
+    const syncLights = (): void => {
+        lightCards.sync(!planet.lights)
+        syncLookAvailability()
+    }
+
+    const setLights = (next: readonly EditorLight[]): void => {
+        lights = next
+        planet.lights?.set(lights)
+        syncLights()
+        scheduleAddress()
+    }
+
+    const clearance = (spot: readonly [number, number]): number =>
+        Math.min(...lights.map(({ position }) => Math.hypot(position[0] - spot[0], position[1] - spot[1])))
+    $('light-add').addEventListener('click', () => {
+        if (lights.length >= MAX_LIGHTS) return
+        const color = NEW_LIGHT_COLORS.find((candidate) => !lights.some((light) => light.color === candidate)) ?? NEW_LIGHT_COLORS[0]
+        const position = lights.length === 0 ? standingLights?.[0]?.position ?? NEW_LIGHT_POSITIONS[0]!
+            : NEW_LIGHT_POSITIONS.find((spot) => clearance(spot) > NEW_LIGHT_CLEARANCE)
+                ?? NEW_LIGHT_POSITIONS.reduce((best, spot) => clearance(spot) > clearance(best) ? spot : best)
+        setLights([...lights, editorLight({ ...defaultLight(position), color })])
+        commitAddress()
+        announce(`Light ${lights.length} added`)
+        // The button disables itself at the limit, which would drop keyboard focus.
+        if ($<HTMLButtonElement>('light-add').disabled) $('light-rows').lastElementChild?.querySelector<HTMLElement>('[data-part="toggle"]')?.focus()
+    })
+
+    // The Scale slider runs in hundredths of a doubling, so equal travel is an equal ratio.
+    const scaleFromSlider = (): number => {
+        const [minimum, maximum] = KNOB_LIMITS.scale
+        return Math.min(maximum, Math.max(minimum, hundredths(2 ** (Number(scaleInput.value) / 100))))
+    }
+
+    const syncKnobReadouts = (): void => {
+        const { scale, detail, ringRoll, ringPitch } = knobs
+        showReadout(scaleInput, `${scale.toFixed(2)}×`)
+        showReadout(detailInput, signed(detail))
+        showReadout(ringRollInput, `${ringRoll}°`)
+        showReadout(ringPitchInput, `${ringPitch}°`)
+        const cover = planet.cover()
+        const pinned = knobs.cover !== null && cover !== null
+        showReadout(coverInput, cover === null ? '–' : cover.toFixed(2))
+        coverState.hidden = cover === null
+        coverState.textContent = pinned ? 'Pinned' : 'Seeded'
+        coverState.classList.toggle('ui-pill--spark', pinned)
+        coverState.classList.toggle('ui-pill--ok', !pinned)
+        coverReset.disabled = !pinned
+        coverInput.parentElement?.toggleAttribute('data-seeded', !pinned)
+        refreshSlider(coverInput)
+    }
+
+    const syncPose = (): void => {
+        for (const key of ['roll', 'pitch', 'yaw'] as const) {
+            moveSlider(poseInputs[key], knobs[key])
+            showReadout(poseInputs[key], `${knobs[key]}°`)
+        }
+    }
+
+    // A drag skips this so its thumb never snaps under the pointer.
+    const syncKnobs = (): void => {
+        const { layers } = planet.metadata
+        const cover = planet.cover()
+        const solid = planet.solid !== undefined
+        moveSlider(scaleInput, 100 * Math.log2(knobs.scale))
+        moveSlider(detailInput, knobs.detail)
+        if (cover !== null) moveSlider(coverInput, cover)
+        moveSlider(ringRollInput, knobs.ringRoll)
+        moveSlider(ringPitchInput, knobs.ringPitch)
+        syncPose()
+        setAvailable(scaleInput, $('scale-hint'), solid || layers.some(({ size }) => size !== undefined))
+        setAvailable(detailInput, $('detail-hint'), solid || layers.some(({ octaves }) => octaves !== undefined))
+        setAvailable(coverInput, $('cover-hint'), cover !== null)
+        setAvailable(tiltInput, $('tilt-hint'), planet.metadata !== PLANETS.pulsar)
+        pulsarControls.sync(planet.metadata === PLANETS.pulsar)
+        coverTip.dataset['tip'] = `cover-${planetId(planet)}`
+        $('sec-ring').hidden = !planet.hasRing
+        $('sec-pose').hidden = !solid
+        syncKnobReadouts()
+    }
+
+    const setKnobs = (change: Partial<PlanetKnobs>, settled = true): void => {
+        knobs = { ...knobs, ...change }
+        planet.setKnobs(knobs, settled)
+        syncKnobReadouts()
+    }
+
+    // The caller has applied Pixels and Tilt to the planet.
     const syncPlanetControls = (): void => {
-        planet.pixels.value = Number(pixelsNumber.value)
-        planet.rotation.value = Number(tiltInput.value)
         syncDither()
-        syncLayers()
-        activeSwatch = 0
-        syncPalette()
+        syncLook()
+        syncLights()
+        syncKnobs()
+        layerList.rebuild()
         syncBody()
         background.resize(stage.clientWidth, stage.clientHeight, planet.pixels.value)
     }
 
     typeSelect.addEventListener('change', () => {
         const outgoing = planet
-        planet = createPlanet(typeSelect.value, seed)
+        // A pinned cover belongs to the type it was set on, like the palette; the other knobs carry over.
+        knobs = { ...knobs, cover: null }
+        gestures.cancel()
+        planet = createPlanet(typeSelect.value, seed, knobs)
         planet.pixels.value = Number(pixelsNumber.value)
-        planet.rotation.value = Number(tiltInput.value)
-        defaultLight = planet.lightOrigin
-            ? lightUvToBodyLocal([planet.lightOrigin.value.x, planet.lightOrigin.value.y])
-            : null
-        liveView.scene.add(planet.group)
-        disposePlanet(outgoing)
-        syncPlanetControls()
-    })
-
-    $('seed-reroll').addEventListener('click', () => {
-        seed = Math.floor(Math.random() * 1_000_000)
-        backgroundSeed = seed
-        planet.reseed(seed)
-        background.reseed(backgroundSeed)
-        followLiveBackdrop(false)
-        seedInput.value = String(seed)
-        syncPalette()
-    })
-
-    const applySeedInput = (): void => {
-        const next = Number(seedInput.value)
-        if (!Number.isSafeInteger(next) || next < 0) {
-            seedInput.value = String(seed)
-            return
+        planet.rotation.value = tiltRadians(Number(tiltInput.value))
+        standingLights = planet.lights?.get() ?? null
+        const spot = standingLights?.[0]?.position
+        if (spot) lights = lights.map((light, index) => index === 0 && !light.locked ? { ...light, position: spot } : light)
+        planet.lights?.set(lights)
+        liveView.show(planet)
+        outgoing.dispose()
+        sharedPhase = linkPhase()
+        if (loadedScene) {
+            // The frame fitted the old type.
+            const { zoomPicked: _zoomPicked, ...settings } = loadedScene.export
+            loadedScene = { ...loadedScene, canvas: autoCanvas(planetId(planet), planet.pixels.value, knobs), body: { ...loadedScene.body, center: [0.5, 0.5] }, export: settings }
         }
+        syncPlanetControls()
+        dropPlainScene()
+    })
+
+    const reseed = (next: number): void => {
+        picker.close()
         seed = next
         backgroundSeed = seed
-        seedInput.value = String(seed)
         planet.reseed(seed)
         background.reseed(backgroundSeed)
         followLiveBackdrop(false)
-        syncPalette()
+        showSeed()
+        layerList.showColors()
+        syncKnobs()
     }
-    seedInput.addEventListener('change', applySeedInput)
+    const showSeed = (): void => {
+        seedInput.value = String(seed)
+        $('seed-pill').textContent = `#${seed}`
+    }
+
+    $('seed-reroll').addEventListener('click', () => { reseed(Math.floor(Math.random() * 1_000_000)) })
+    seedInput.addEventListener('change', () => {
+        // Clearing the field is the first step of typing a new seed, not seed 0.
+        const next = seedInput.value.trim() === '' ? NaN : Number(seedInput.value)
+        if (Number.isSafeInteger(next) && next >= 0) reseed(next)
+        else seedInput.value = String(seed)
+    })
 
     const clampPixels = (value: number): number => Math.max(12, Math.min(2048, Math.round(value)))
-    const syncPixels = (source: HTMLInputElement): void => {
-        const pixels = clampPixels(Number(source.value))
-        pixelsInput.value = String(pixels)
+    const syncPixels = (value: number): void => {
+        const pixels = clampPixels(value)
+        moveSlider(pixelsInput, pixels)
         pixelsNumber.value = String(pixels)
+        pressSegment(pixelPresets, String(pixels))
         planet.pixels.value = pixels
-        // Live on every tick: only the body target reallocates, the canvas keeps its size.
         syncBody()
         background.resize(stage.clientWidth, stage.clientHeight, pixels)
     }
-    pixelsInput.addEventListener('input', () => { syncPixels(pixelsInput) })
-    pixelsNumber.addEventListener('change', () => { syncPixels(pixelsNumber) })
-    syncPixels(pixelsNumber)
-
-    $('pixel-presets').addEventListener('click', (e) => {
-        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-px]')
-        if (!btn?.dataset['px']) return
-        pixelsNumber.value = btn.dataset['px']
-        syncPixels(pixelsNumber)
-        composer?.refreshFromLive()
-        scheduleSceneUrl()
+    pixelsInput.addEventListener('input', () => { syncPixels(pixelsInput.valueAsNumber) })
+    setupNumberField(pixelsNumber, syncPixels)
+    setupSegments(pixelPresets, (value) => {
+        syncPixels(Number(value))
+        onEdit(true)
     })
-
-    // The signed speed slider fills from the center out; --frac drives that gradient
-    const setCenterFill = (input: HTMLInputElement): void => {
-        const lo = Number(input.min)
-        const hi = Number(input.max)
-        input.style.setProperty('--frac', String((Number(input.value) - lo) / (hi - lo)))
-    }
 
     const speedInput = $<HTMLInputElement>('rotation-speed')
     const syncSpeed = (): void => {
         speed = Number(speedInput.value)
-        $('rotation-speed-value').textContent = speedInput.value
-        setCenterFill(speedInput)
+        showReadout(speedInput, signed(speed, 2))
     }
-    speedInput.addEventListener('input', syncSpeed)
-    syncSpeed()
+    speedInput.addEventListener('input', () => {
+        syncSpeed()
+        if (speed === 0) sharedPhase = linkPhase()
+    })
 
     // Godot's "Rotation" slider is axial tilt, a static roll of the sampled UV, not a rate
     const syncTilt = (): void => {
-        planet.rotation.value = Number(tiltInput.value)
-        $('tilt-value').textContent = tiltInput.value
+        planet.rotation.value = tiltRadians(Number(tiltInput.value))
+        showReadout(tiltInput, `${tiltInput.value}°`)
     }
     tiltInput.addEventListener('input', syncTilt)
-    syncTilt()
 
-    ditherInput.addEventListener('change', syncDither)
-
-    caToggle.addEventListener('change', () => {
-        // Body-level class so one toggle covers the stage and the aberrated header
-        document.body.classList.toggle('ca-off', !caToggle.checked)
+    ditherInput.addEventListener('change', () => {
+        syncDither()
+        syncLights()
+        if (loadedScene) loadedScene = withDither(loadedScene, ditherInput.value as DitherMode)
+        dropPlainScene()
     })
-
-    palettePicker.addEventListener('input', () => {
-        const colors = planet.palette.colors()
-        colors[activeSwatch] = Color.fromHex(palettePicker.value)
-        planet.palette.setColors(colors)
-        syncPalette()
-    })
-
-    $('palette-random').addEventListener('click', () => {
-        planet.palette.randomize()
-        syncPalette()
-    })
-
-    $('palette-reset').addEventListener('click', () => {
-        planet.palette.reset()
-        syncPalette()
-    })
-
-    $('palette-transfer').addEventListener('click', () => {
-        paletteText.value = planet.palette.colors().map((color) => color.toHex()).join('\n')
-        paletteMessage.value = ''
-        paletteDialog.showModal()
-    })
-
-    $('palette-copy').addEventListener('click', async () => {
-        try {
-            await navigator.clipboard.writeText(paletteText.value)
-            paletteMessage.value = 'Copied palette.'
-        } catch (error: unknown) {
-            paletteMessage.value = 'Clipboard copy failed.'
-            console.error(error)
-        }
-    })
-
-    $('palette-paste').addEventListener('click', async () => {
-        try {
-            paletteText.value = await navigator.clipboard.readText()
-            paletteMessage.value = 'Pasted palette.'
-        } catch (error: unknown) {
-            paletteMessage.value = 'Clipboard paste failed.'
-            console.error(error)
-        }
-    })
-
-    $('palette-apply').addEventListener('click', () => {
-        const colors = paletteText.value.replaceAll(',', '').split(/\r?\n/).map((line) => {
-            try {
-                return Color.fromHex(line.trim())
-            } catch {
-                return Color.fromHex('#000000')
-            }
+    for (const key of ['drama', 'tintStrength', 'highlight'] as const) {
+        const input = lookInputs[key]
+        input.addEventListener('input', () => {
+            look = { ...look, [key]: hundredths(Number(input.value)) }
+            syncLook()
         })
-        planet.palette.setColors(colors)
-        paletteMessage.value = 'Applied palette.'
-        syncPalette()
+    }
+
+    scaleInput.addEventListener('input', () => { setKnobs({ scale: scaleFromSlider() }, false) })
+    detailInput.addEventListener('input', () => { setKnobs({ detail: Number(detailInput.value) }, false) })
+    // The slider is finer than a hundredth, so a native single key press changes nothing.
+    scaleInput.addEventListener('keydown', (event) => {
+        const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key]
+        if (!step) return
+        event.preventDefault()
+        const [minimum, maximum] = KNOB_LIMITS.scale
+        setKnobs({ scale: Math.min(maximum, Math.max(minimum, hundredths(knobs.scale + step / 100))) })
+        syncKnobs()
+        commitAddress()
+    })
+    for (const input of [scaleInput, detailInput]) {
+        // A drag that ends where it began fires no change event, so pointerup settles it too.
+        for (const type of ['change', 'pointerup']) input.addEventListener(type, () => { setKnobs({}) })
+    }
+    coverInput.addEventListener('input', () => { setKnobs({ cover: Number(coverInput.value) }) })
+    ringRollInput.addEventListener('input', () => { setKnobs({ ringRoll: Number(ringRollInput.value) }) })
+    ringPitchInput.addEventListener('input', () => { setKnobs({ ringPitch: Number(ringPitchInput.value) }) })
+    for (const key of ['roll', 'pitch', 'yaw'] as const) {
+        poseInputs[key].addEventListener('input', () => {
+            gestures.stopSpin()
+            setKnobs({ [key]: Number(poseInputs[key].value) })
+            syncPose()
+        })
+    }
+    coverReset.addEventListener('click', () => {
+        setKnobs({ cover: null })
+        syncKnobs()
+        coverInput.focus()
     })
 
-    syncPlanetControls()
+    const syncAberration = (): void => {
+        // Body-level so one toggle covers the stage and the header
+        document.body.classList.toggle('ca-off', !caToggle.checked)
+    }
+    caToggle.addEventListener('change', () => {
+        syncAberration()
+        if (loadedScene) loadedScene = { ...loadedScene, effects: withChromaticAberration(loadedScene.effects, caToggle.checked) }
+        dropPlainScene()
+    })
+
+    const recolor = (change: () => void) => (): void => {
+        picker.close()
+        change()
+        layerList.showColors()
+        onEdit(true)
+    }
+    const pulsarControls = setupPulsarControls({
+        knobs: () => knobs.pulsar ?? DEFAULT_PULSAR,
+        setKnobs: (pulsar, settled) => {
+            setKnobs({ pulsar }, settled)
+            onEdit(settled)
+        },
+        palette: () => planet.palette,
+        seed: () => seed,
+        applyLook: (lookSeed, pulsar, colors) => {
+            reseed(lookSeed)
+            setKnobs({ pulsar })
+            recolor(() => { planet.palette.setColors(colors) })()
+        },
+        recolor: (colors) => { recolor(() => { planet.palette.setColors(colors) })() },
+    })
+    $('palette-random').addEventListener('click', recolor(() => { planet.palette.randomize() }))
+    $('palette-reset').addEventListener('click', recolor(() => { planet.palette.reset() }))
+    const paletteDialog = setupPaletteDialog({
+        read: () => planet.palette.colors(),
+        apply: (colors) => { recolor(() => { planet.palette.setColors(colors) })() },
+    })
+
+    const syncWorld = (): void => {
+        const { recipe } = world
+        typeSelect.value = planet.metadata.name
+        showSeed()
+        syncPixels(recipe.pixels)
+        moveSlider(tiltInput, recipe.body.rotation)
+        syncTilt()
+        moveSlider(speedInput, world.speed)
+        syncSpeed()
+        phase = ((startPhase(world) % PHASE_WRAP) + PHASE_WRAP) % PHASE_WRAP
+        sharedPhase = world.framed ? recipe.body.phase : linkPhase()
+        ditherInput.value = liveDitherOf(world)
+        caToggle.checked = world.aberration
+        syncAberration()
+        backgroundSelect.value = background.mode
+        syncPlanetControls()
+    }
+    syncWorld()
 
     const liveExportCanvasSize = (): { width: number, height: number } => {
-        const aspect = stage.clientWidth / Math.max(1, stage.clientHeight)
+        // Export shrinks a phone's stage, and the size behind a link must not follow it.
+        const block = Math.round(parseFloat(getComputedStyle(stage).getPropertyValue('--live-block')))
+        const aspect = stage.clientWidth / Math.max(1, block > 0 ? block : stage.clientHeight)
         return aspect >= 1
             ? { width: 1920, height: Math.max(1, Math.round(1920 / aspect)) }
             : { width: Math.max(1, Math.round(1920 * aspect)), height: 1920 }
     }
+    const autoCanvas = (type: PlanetTypeId, pixels: number, frameKnobs?: PlanetKnobs): SceneRecipeV2['canvas'] =>
+        openingCanvas(type, pixels, liveExportCanvasSize(), frameKnobs)
+    const frameZoom = (canvasSize: SceneRecipeV2['canvas']): ExportScale => loadedScene?.export.zoomPicked
+        ? loadedScene.export.scale
+        : openingZoom(planetId(planet), planet.pixels.value, canvasSize, knobs)
     const makeCurrentRecipe = (): SceneRecipeV2 => {
-        const canvasSize = liveExportCanvasSize()
-        const source = composer?.recipe()
-        const composing = !$('export-workspace').hidden
-        return {
+        // Behind a closed workspace the composer still holds an older scene.
+        const source = isComposing() ? composer?.recipe() ?? null : null
+        const frame = source ?? loadedScene
+        const canvasSize = frame?.canvas ?? autoCanvas(planetId(planet), planet.pixels.value, knobs)
+        const recipe: SceneRecipeV2 = {
             schema: 'pixelplanetsplus-scene@2',
             celestialType: planetId(planet),
-            canvas: composing ? source?.canvas ?? canvasSize : loadedScene?.canvas ?? canvasSize,
-            body: {
-                center: composing ? source?.body.center ?? [0.5, 0.5] : loadedScene?.body.center ?? [0.5, 0.5],
-                phase: composing ? source?.body.phase ?? sharedPhase : sharedPhase,
-                rotation: planet.rotation.value,
-                light: composing ? source?.body.light ?? null : lightOf(planet),
-            },
+            canvas: canvasSize,
+            body: withLights({
+                center: frame?.body.center ?? [0.5, 0.5],
+                phase: source?.body.phase ?? sharedPhase,
+                rotation: Number(tiltInput.value),
+                light: null,
+            }, source ? lightsOf(source) : planet.lights ? lights.map(({ id: _id, locked: _locked, ...light }) => light) : null),
             seed,
             pixels: planet.pixels.value,
             palette: [planet.palette.colors().map((color) => color.toHex())],
             layers: planet.metadata.layers.map((layer, index) => ({ id: layer.node, visible: planet.group.children[index]?.visible ?? true })),
-            // The composer's Dither box defaults to the live toggle but may differ for the export alone.
-            dither: composing ? source?.dither ?? ditherInput.checked : ditherInput.checked,
-            backdrop: composing ? source?.backdrop ?? liveBackdropRecipe(background.mode, backgroundSeed, 0)
-                : loadedScene?.backdrop ?? liveBackdropRecipe(background.mode, backgroundSeed, 0),
-            export: composing ? source?.export ?? loadedScene?.export ?? {
-                scale: 1, frameCount: 60, columns: 8, margin: 0,
-                startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12,
-            } : loadedScene?.export ?? source?.export ?? {
-                scale: 1, frameCount: 60, columns: 8, margin: 0,
-                startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12,
-            },
-            effects: composing ? source?.effects ?? [] : loadedScene?.effects ?? [],
+            dither: true,
+            knobs: planet.metadata === PLANETS.pulsar ? knobs : withoutPulsar(knobs),
+            ...(planet.lights && !isDefaultLook(look) && { look }),
+            backdrop: frame?.backdrop ?? liveBackdropRecipe(background.mode, backgroundSeed, 0),
+            export: source?.export ?? { ...(loadedScene ?? START_WORLD.recipe).export, scale: frameZoom(canvasSize) },
+            effects: frame?.effects ?? [],
+        }
+        // The composer's Dither choice starts at the live one but may differ for the export alone.
+        return withDither(recipe, frame ? ditherModeOf(frame) : ditherInput.value as DitherMode)
+    }
+    const currentPayload = (): string => {
+        const recipe = makeCurrentRecipe()
+        const aberration = caToggle.checked
+        return encodeShare(loadedScene ? { framed: true, speed, aberration, livePhase: linkPhase(), liveDither: ditherInput.value as DitherMode, recipe }
+            : { framed: false, speed, aberration, recipe: { ...recipe, body: { ...recipe.body, phase: linkPhase() } } })
+    }
+    const packed = (): string | null => {
+        try {
+            return currentPayload()
+        } catch (error: unknown) {
+            console.error('This planet does not fit in a link.', error)
+            return null
         }
     }
-    let sceneWriteTimer = 0
-    let sceneWriteTicket = 0
-    // Links store 4 decimals, so a reloaded default light differs from the computed one in its last bits.
-    const samePair = (left: readonly [number, number] | null, right: readonly [number, number] | null): boolean =>
-        left === right || (left !== null && right !== null && Math.abs(left[0] - right[0]) <= 5e-5 && Math.abs(left[1] - right[1]) <= 5e-5)
-    const needsSceneUrl = (recipe: SceneRecipeV2): boolean => {
-        const canvasSize = liveExportCanvasSize()
-        const { base, stars } = recipe.backdrop
-        // World-param links rebuild the live backdrop, which has no solid base, so a matte needs the scene link.
-        const customBackdrop = base.kind === 'solid' || (base.kind === 'gradient' && base.phase !== 0)
+    const startPayload = encodeShare(START_WORLD)
+    // What the address shows, so a planet nobody has touched keeps the address it was opened with.
+    let addressPayload: string | null = null
+    let addressTimer = 0
+    let addressHeld = false
+    // Only the latest address counts, however long an earlier code takes to look up.
+    let openTicket = 0
+    // The last address the page wrote or followed, since one step through history can fire popstate and hashchange.
+    let seenAddress = openingAddress
+    let lookingUp = false
+    let lookupSettled: Promise<void> = Promise.resolve()
+    let settleLookup = (): void => {}
+    const startLookup = (): void => {
+        settleLookup()
+        lookupSettled = new Promise((resolve) => { settleLookup = resolve })
+    }
+    const settled = async (): Promise<void> => {
+        while (lookingUp) await lookupSettled
+    }
+    const endLookup = (): void => {
+        lookingUp = false
+        settleLookup()
+        openTicket += 1
+        showLinkNote(null)
+    }
+    // An edit made while a code is looked up keeps its planet; a spin that changes no link does not count.
+    const keepEdits = (): void => {
+        if (!lookingUp || addressHeld || packed() === addressPayload) return
+        endLookup()
+    }
+    // Typed text changes the link only on commit, so a draft (blank or a lone sign included) keeps its planet too.
+    const typedField = (target: EventTarget | null): boolean => target instanceof HTMLTextAreaElement
+        || (target instanceof HTMLInputElement && ['text', 'number', 'search'].includes(target.type))
+    document.addEventListener('input', (event) => { if (lookingUp && !addressHeld && typedField(event.target)) endLookup() }, true)
+    const writeAddress = (): void => {
+        window.clearTimeout(addressTimer)
+        if (addressHeld) return
+        const payload = packed()
+        if (payload === null || payload === addressPayload) return
+        const address = new URL(withPayload(location.href, payload === startPayload ? null : payload), location.href).href
+        try {
+            history.replaceState(null, '', address)
+        } catch (error: unknown) {
+            console.info('The address could not be updated yet.', error)
+        }
+        seenAddress = location.href
+        // Past a few writes a second Safari throws and Chromium ignores the call, so it tries again.
+        if (location.href === address) addressPayload = payload
+        else addressTimer = window.setTimeout(writeAddress, 1000)
+    }
+    const scheduleAddress = (): void => {
+        keepEdits()
+        window.clearTimeout(addressTimer)
+        addressTimer = window.setTimeout(writeAddress, 300)
+    }
+    // A reload right after a finished edit must not lose it
+    const commitAddress = (): void => {
+        keepEdits()
+        writeAddress()
+    }
+    let beforeComposing: { recipe: SceneRecipeV2, scene: SceneRecipeV2 | null, phase: number } = { recipe: START_WORLD.recipe, scene: loadedScene, phase: sharedPhase }
+    // A frame the live view would give anyway needs no longer link; livePhase is the phase the composer didn't choose.
+    const customFrame = (recipe: SceneRecipeV2, livePhase: number): boolean => {
+        const { canvas: size, body, backdrop: { base, stars }, export: settings, effects } = recipe
+        const live = autoCanvas(recipe.celestialType, recipe.pixels, recipe.knobs)
+        const aberration = chromaticAberrationSetting(effects)
+        return size.width !== live.width || size.height !== live.height
+            || body.center.some((value) => value !== 0.5)
+            || body.phase !== livePhase
+            || base.kind === 'solid' || (base.kind === 'gradient' && base.phase !== 0)
             || (stars !== null && (stars.density !== 1 || stars.brightness !== 1 || stars.starScale !== 1 || stars.specialStarMix !== 0.5))
-        // The composer derives its framing from the stage, so compare loosely: rounding alone is not a customization.
-        const near = (value: number, reference: number, tolerance = 1e-4): boolean => Math.abs(value - reference) <= tolerance
-        return !near(recipe.canvas.width, canvasSize.width, 1) || !near(recipe.canvas.height, canvasSize.height, 1)
-            || !near(recipe.body.center[0], 0.5) || !near(recipe.body.center[1], 0.5)
-            || !samePair(recipe.body.light, defaultLight) || customBackdrop
-            || recipe.export.scale !== 1 || recipe.export.frameCount !== 60 || recipe.export.columns !== 8
-            || recipe.export.margin !== 0 || recipe.export.startPhase !== 0 || recipe.export.endPhase !== 1
-            || recipe.export.direction !== 'forward' || recipe.export.framesPerSecond !== 12
-            // Chromatic aberration left on is the page default the composer restores, so only other effects count.
-            || recipe.effects.some((effect) => effect !== canonicalChromaticAberration(recipe.effects) || !effect.enabled)
+            || settings.zoomPicked === true || settings.scale !== openingZoom(recipe.celestialType, recipe.pixels, size, recipe.knobs)
+            || (Object.keys(settings) as (keyof typeof settings)[]).some((key) => key !== 'scale' && key !== 'zoomPicked' && settings[key] !== START_WORLD.recipe.export[key])
+            || (aberration !== null && aberration !== caToggle.checked) || ditherModeOf(recipe) !== ditherInput.value
     }
-    const scheduleSceneUrl = (): void => {
-        window.clearTimeout(sceneWriteTimer)
-        sceneWriteTimer = window.setTimeout(() => {
-            // The codec loads lazily, so a slow import must never land after a newer write.
-            const ticket = ++sceneWriteTicket
-            void (async () => {
-                try {
-                    const url = new URL(location.href)
-                    const recipe = makeCurrentRecipe()
-                    url.searchParams.delete('scene')
-                    url.searchParams.delete('seed')
-                    url.searchParams.delete('background')
-                    for (const key of WORLD_PARAM_KEYS) url.searchParams.delete(key)
-                    if (needsSceneUrl(recipe)) {
-                        const { encodeSceneRecipe } = await loadRecipeCodec()
-                        url.searchParams.set('scene', encodeSceneRecipe(recipe))
-                    } else {
-                        for (const [key, value] of encodeWorldParams(recipe)) url.searchParams.set(key, value)
-                    }
-                    if (ticket === sceneWriteTicket) history.replaceState(null, '', url)
-                } catch (error: unknown) {
-                    console.error('Scene URL update failed.', error)
-                }
-            })()
-        }, 300)
+    // Paused, any phase but the stage's is a choice; a spinning stage has none to compare, so the caller names one.
+    const plainPhase = (spinning: number): number => speed === 0 ? linkPhase() : spinning
+    const dropPlainScene = (): void => {
+        if (!loadedScene || isComposing()) return
+        const recipe = makeCurrentRecipe()
+        if (!customFrame(recipe, plainPhase(recipe.body.phase))) loadedScene = null
     }
-    // Composer edits write through to the live light, phase, and backdrop, so the latest edit on either side wins.
+    // Composer edits write through to the live lights, phase, and backdrop, so the latest edit on either side wins.
     const adoptComposerRecipe = (recipe: SceneRecipeV2): void => {
-        loadedScene = recipe
-        sharedPhase = recipe.body.phase
-        const { light } = recipe.body
-        if (light && planet.lightOrigin && !samePair(light, lightOf(planet))) planet.lightOrigin.value.set(...bodyLocalToLightUv(light))
+        // Opening and closing the composer, or undoing every edit in it, leaves the link as it was.
+        const untouched = JSON.stringify(recipe) === JSON.stringify(beforeComposing.recipe)
+        // The stage holds still while composing, so plainPhase reads it as it stood at opening.
+        loadedScene = untouched ? beforeComposing.scene : customFrame(recipe, beforeComposing.scene ? plainPhase(0) : beforeComposing.recipe.body.phase) ? recipe : null
+        sharedPhase = untouched ? beforeComposing.phase : recipe.body.phase
+        const moved = lightsOf(recipe)
+        if (moved && planet.lights && !sameLights(moved, lights)) {
+            lights = lights.map((light, index) => ({ ...light, position: moved[index]?.position ?? light.position }))
+            planet.lights.set(lights)
+        }
         const mode = backgroundModeForRecipe(recipe.backdrop)
         const starSeed = recipe.backdrop.stars?.seed ?? backgroundSeed
         if (mode === background.mode && starSeed === backgroundSeed) return
@@ -894,26 +1081,30 @@ async function init(): Promise<void> {
         background.resize(stage.clientWidth, stage.clientHeight, planet.pixels.value)
         backgroundSelect.value = background.mode
     }
-    // The export suite (encoders, zip, compositor) is a separate chunk, fetched the first time it is wanted.
     let composer: SceneComposer | null = null
     let composerLoading: Promise<SceneComposer> | null = null
     const loadComposer = (): Promise<SceneComposer> => {
         composerLoading ??= import('./export/composer').then(({ createSceneComposer }) => {
             composer = createSceneComposer({
-                stage,
+                viewSize: autoCanvas,
                 gpu,
                 currentRecipe: makeCurrentRecipe,
                 liveChromaticAberration: () => caToggle.checked,
+                isLightLocked: (index) => lights[index]?.locked ?? false,
+                pickColor: (trigger, request) => { picker.open(trigger, request) },
                 setPixels: (pixels) => {
-                    pixelsNumber.value = String(pixels)
-                    syncPixels(pixelsNumber)
-                    scheduleSceneUrl()
+                    syncPixels(pixels)
                     return planet.pixels.value
                 },
-                onRecipeChange: (recipe) => { adoptComposerRecipe(recipe); scheduleSceneUrl() },
+                onRecipeChange: (recipe, finished) => {
+                    adoptComposerRecipe(recipe)
+                    if (finished) commitAddress()
+                    else scheduleAddress()
+                },
                 onClose: (recipe, changed) => {
-                    if (changed) adoptComposerRecipe(recipe)
-                    scheduleSceneUrl()
+                    if (!changed) return
+                    adoptComposerRecipe(recipe)
+                    commitAddress()
                 },
             })
             return composer
@@ -923,37 +1114,142 @@ async function init(): Promise<void> {
         })
         return composerLoading
     }
-    for (const format of ['png', 'gif', 'spritesheet'] as const) {
-        const button = $(`export-${format}`)
-        // Warm the chunk on intent so the workspace opens without a visible wait.
-        const prefetch = (): void => { loadComposer().catch(() => {}) }
-        button.addEventListener('pointerenter', prefetch, { once: true })
-        button.addEventListener('focus', prefetch, { once: true })
-        button.addEventListener('click', () => {
-            loadComposer().then((loaded) => { loaded.open(format) }).catch((error: unknown) => {
-                console.error('Export tools failed to load.', error)
-                showRendererMessage('The export tools could not load. Check your connection, then try again.')
-                window.setTimeout(() => { if (!recovering) document.getElementById('renderer-status')?.remove() }, 5000)
-            })
+    const exportFormats = $('export-formats')
+    const exportOpening = $('export-opening')
+    let exportFormat: ComposerFormat = 'png'
+    const openComposer = (): void => {
+        exportOpening.hidden = false
+        exportOpening.textContent = 'Opening the export tools…'
+        loadComposer().then((loaded) => {
+            if (tabs.current !== 'export' || isComposing()) return
+            // The stage keeps its pointer capture behind the composer, so a held drag would keep moving the live planet.
+            gestures.cancel()
+            restSolid()
+            loaded.open(exportFormat)
+            exportOpening.hidden = true
+            beforeComposing = { recipe: loaded.recipe(), scene: loadedScene, phase: sharedPhase }
+        }).catch((error: unknown) => {
+            console.error('Export tools failed to load.', error)
+            exportOpening.textContent = 'The export tools could not load. Check your connection, then pick a format to try again.'
         })
     }
-    const liveControls = [typeSelect, pixelsInput, pixelsNumber, tiltInput, ditherInput, palettePicker]
+    exportFormats.addEventListener('click', (event) => {
+        const format = event.target instanceof Element ? event.target.closest<HTMLElement>('button')?.dataset['value'] : undefined
+        if (!format) return
+        if (isComposing()) {
+            if (format === exportFormat) return
+            // A new format opens a new session, so edits made in the last one reach the link first.
+            picker.close()
+            composer?.close()
+        }
+        pressSegment(exportFormats, format)
+        exportFormat = format as ComposerFormat
+        openComposer()
+    })
+
+    let tabBeforeExport = 'world'
+    onTabChange = (name, previous) => {
+        picker.close()
+        if (previous === 'export') {
+            if (isComposing()) composer?.close()
+        } else {
+            tabBeforeExport = previous
+        }
+        if (name === 'export') openComposer()
+    }
+    if (tabs.current === 'export') openComposer()
+    for (const type of ['pointerenter', 'focus', 'pointerdown']) {
+        $('tab-export').addEventListener(type, () => { loadComposer().catch(() => {}) }, { once: true })
+    }
+
+    const liveControls = [typeSelect, pixelsInput, pixelsNumber, speedInput, tiltInput, scaleInput, detailInput, coverInput, ringRollInput, ringPitchInput, ...Object.values(poseInputs), ditherInput, caToggle, ...Object.values(lookInputs), backgroundSelect, seedInput]
     for (const control of liveControls) {
-        control.addEventListener('input', () => { composer?.refreshFromLive(); scheduleSceneUrl() })
-        control.addEventListener('change', () => { composer?.refreshFromLive(); scheduleSceneUrl() })
+        control.addEventListener('input', () => { onEdit(false) })
+        control.addEventListener('change', () => { onEdit(true) })
     }
-    for (const control of [backgroundSelect, seedInput]) {
-        control.addEventListener('input', () => { composer?.refreshFromLive(); scheduleSceneUrl() })
-        control.addEventListener('change', () => { composer?.refreshFromLive(); scheduleSceneUrl() })
+    for (const button of [$('seed-reroll'), coverReset]) button.addEventListener('click', () => { onEdit(true) })
+    addressPayload = packed()
+
+    const openWorld = (next: SharedWorld): void => {
+        const hadFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        // Closing the composer commits its edits, which belong to the last address.
+        addressHeld = true
+        picker.close()
+        paletteDialog.close()
+        if (tabs.current === 'export') tabs.select(tabBeforeExport)
+        addressHeld = false
+        gestures.cancel()
+        const outgoing = { planet, background }
+        world = next
+        planet = createStartPlanet()
+        background = safeBackground(backgroundModeForRecipe(next.recipe.backdrop), backgroundSeed)
+        liveView.show(planet)
+        outgoing.planet.dispose()
+        outgoing.background.dispose()
+        syncWorld()
+        window.clearTimeout(addressTimer)
+        addressPayload = packed()
+        const focused = document.activeElement
+        const lost = !(focused instanceof HTMLElement) || focused === document.body || focused.getClientRects().length === 0 || focused.matches(':disabled')
+        if (hadFocus && lost) $(`tab-${tabs.current}`).focus()
     }
-    layerOptions.addEventListener('change', scheduleSceneUrl)
-    $('seed-reroll').addEventListener('click', scheduleSceneUrl)
-    $('palette-random').addEventListener('click', scheduleSceneUrl)
-    $('palette-reset').addEventListener('click', scheduleSceneUrl)
-    scheduleSceneUrl()
+    const follow = async (opened: Promise<Opened>): Promise<void> => {
+        const ticket = ++openTicket
+        // The last address's unwritten edits and flicks must not land on this one.
+        addressHeld = true
+        gestures.cancel()
+        restSolid()
+        addressHeld = false
+        window.clearTimeout(addressTimer)
+        addressPayload = packed()
+        lookingUp = true
+        startLookup()
+        try {
+            const { world: next, problem } = await opened
+            if (ticket !== openTicket) return
+            lookingUp = false
+            if (next) openWorld(next)
+            showLinkNote(problem)
+        } finally {
+            if (ticket === openTicket) {
+                lookingUp = false
+                settleLookup()
+            }
+        }
+    }
+    // The page only replaces its history entry, so a new address is a pasted link or a history step.
+    // popstate fires first and always counts, since two entries can share an address.
+    const followAddress = (event?: Event): void => {
+        if (event?.type === 'hashchange' && location.href === seenAddress) return
+        seenAddress = location.href
+        void follow(openAddress())
+    }
+    window.addEventListener('hashchange', followAddress)
+    window.addEventListener('popstate', followAddress)
+    // Nothing heard a link pasted while the renderer started.
+    if (location.href !== openingAddress) followAddress()
+    else if (!onTime) void follow(opening)
+    return { payload: currentPayload, settled }
 }
 
-init().catch((err: unknown) => {
+// Tabs switch while the planet is still starting, and init takes over what else they do.
+let onTabChange = (_name: string, _previous: string): void => {}
+const tabs = setupTabs($('tabs'), (name, previous) => {
+    $('panel-scroll').scrollTop = 0
+    $('control-panel').scrollTop = 0
+    onTabChange(name, previous)
+})
+// A link to the panel would put #control-panel in the address, where a shared planet goes.
+$('skip').addEventListener('click', () => { $(`tab-${tabs.current}`).focus() })
+setupThemes($<HTMLButtonElement>('theme'))
+setupTooltips()
+setupSections(document)
+setupSliders(document)
+setupSelects(document)
+
+const started = init()
+wireCopyLink(started)
+started.catch((err: unknown) => {
     // The placeholder is gone once the canvas mounts; never let this handler throw!
     const placeholder = document.getElementById('stage-placeholder')
     if (placeholder) placeholder.textContent = 'renderer failed to start, check the console'

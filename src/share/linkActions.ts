@@ -1,0 +1,51 @@
+import { decodeShare } from './codec'
+import { codeLink, readShareLink, worldLink } from './links'
+import { createShortCodes, type ShortCodeFailure, type ShortCodes } from './shortCode'
+
+// Forks set their Firebase project here, or null to ship full links only. The web API key is public by design.
+const SHORT_CODE_PROJECT = { projectId: 'pixelplanetsplus', apiKey: 'AIzaSyDB5g-cjsEb0H4xHuNrHsHcgfbRPLGw3mk' } as { projectId: string, apiKey: string } | null
+
+const opens = (payload: string): boolean => {
+    try {
+        decodeShare(payload)
+        return true
+    } catch {
+        return false
+    }
+}
+
+const shortCodes: ShortCodes | null = SHORT_CODE_PROJECT && createShortCodes({ ...SHORT_CODE_PROJECT, opens })
+
+export const shortCodesOn = shortCodes !== null
+
+export const lookupCode: ShortCodes['lookup'] = async (typed) => shortCodes ? shortCodes.lookup(typed) : { ok: false, reason: 'not-found' }
+
+const QUIET = "Short codes aren't answering right now."
+
+export const openingMessage = (reason: ShortCodeFailure, code: string): string =>
+    reason === 'not-found' || reason === 'mismatch' || reason === 'invalid-code'
+        ? `No planet is saved under ${code}.`
+        : `${QUIET} Reload in a little while to see the planet behind ${code}.`
+
+/* Knows nothing about the page; both actions fail with a user-facing message. */
+export const createLinkActions = (getPayload: () => string, base: () => string) => ({
+    getLink: (): string => {
+        let payload: string
+        try {
+            payload = getPayload()
+        } catch (error) {
+            console.error('This planet does not fit in a link.', error)
+            throw new Error("One of this planet's settings is out of range, so it can't be put in a link.", { cause: error })
+        }
+        return worldLink(payload, base())
+    },
+    getShortCode: async (link: string): Promise<{ code: string, link: string }> => {
+        if (!shortCodes) throw new Error('Short codes are off on this site. The full link works just as well.')
+        const shared = readShareLink(new URL(link))
+        const saved = await shortCodes.shorten(shared?.kind === 'world' ? shared.payload : '')
+        if (!saved.ok) throw new Error(`${QUIET} The full link works just as well.`)
+        return { code: saved.code, link: codeLink(saved.code, base()) }
+    },
+})
+
+export type LinkActions = ReturnType<typeof createLinkActions>

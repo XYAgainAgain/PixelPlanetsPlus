@@ -1,4 +1,6 @@
 import { createRng, deriveSeed, type Rng } from '../rng'
+import { decodeRgbaPng } from './pngDecode'
+import { abortable } from './serialQueue'
 import type { BackdropStarsV2, BackdropV2 } from './types'
 
 const STAR_SEED_SALT = 0x53544152
@@ -16,87 +18,54 @@ interface StarFrame {
     brightImage: BackdropSprite
 }
 
-type Canvas = OffscreenCanvas | HTMLCanvasElement
-type CanvasContext = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
-
-const createCanvas = (width: number, height: number): Canvas => {
-    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height)
-    if (typeof document !== 'undefined') {
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        return canvas
-    }
-    throw new Error('Canvas 2D is unavailable.')
-}
-
-const contextFor = (canvas: Canvas): CanvasContext => {
-    const context = canvas.getContext('2d') as CanvasContext | null
-    if (!context) throw new Error('Canvas 2D is unavailable.')
-    context.imageSmoothingEnabled = false
-    return context
-}
-
-const loadBitmap = async (url: URL): Promise<ImageBitmap> => {
+const loadSheet = async (url: URL): Promise<BackdropSprite> => {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`Failed to load ${url.pathname}.`)
-    return createImageBitmap(await response.blob())
+    return decodeRgbaPng(new Uint8Array(await response.arrayBuffer()))
 }
 
-const framePixels = (
-    source: CanvasImageSource,
-    sourceX: number,
-    sourceWidth: number,
-    sourceHeight: number,
-    color: string,
-): StarFrame => {
+const starFrame = (source: BackdropSprite, sourceX: number, sourceWidth: number, height: number, color: string): StarFrame => {
     const width = Math.ceil(sourceWidth)
-    const canvas = createCanvas(width, sourceHeight)
-    const context = contextFor(canvas)
-    context.drawImage(source, sourceX, 0, sourceWidth, sourceHeight, 0, 0, width, sourceHeight)
-    context.globalCompositeOperation = 'multiply'
-    context.fillStyle = color
-    context.fillRect(0, 0, width, sourceHeight)
-    context.globalCompositeOperation = 'destination-in'
-    context.drawImage(source, sourceX, 0, sourceWidth, sourceHeight, 0, 0, width, sourceHeight)
-    context.globalCompositeOperation = 'source-over'
-    const image = context.getImageData(0, 0, width, sourceHeight)
-    const bright = new Uint8ClampedArray(image.data)
+    const tint = [...parseColor(color), 255]
+    const data = new Uint8ClampedArray(width * height * 4)
+    for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+            const column = Math.floor(sourceX + (x + 0.5) * sourceWidth / width)
+            for (let channel = 0; channel < 4; channel += 1) {
+                data[(y * width + x) * 4 + channel] = Math.round(source.data[(y * source.width + column) * 4 + channel]! * tint[channel]! / 255)
+            }
+        }
+    }
+    const bright = data.slice()
     for (let offset = 0; offset < bright.length; offset += 4) {
         const luminance = bright[offset]! * 0.2126 + bright[offset + 1]! * 0.7152 + bright[offset + 2]! * 0.0722
         if (luminance < 128) bright[offset + 3] = 0
     }
     return {
-        image: { width, height: sourceHeight, data: new Uint8ClampedArray(image.data) },
-        brightImage: { width, height: sourceHeight, data: bright },
+        image: { width, height, data },
+        brightImage: { width, height, data: bright },
     }
 }
 
 const loadFrames = async (): Promise<Map<string, StarFrame>> => {
     const [normal, special] = await Promise.all([
-        loadBitmap(new URL('../stars/stars.png', import.meta.url)),
-        loadBitmap(new URL('../stars/stars-special.png', import.meta.url)),
+        loadSheet(new URL('../stars/stars.png', import.meta.url)),
+        loadSheet(new URL('../stars/stars-special.png', import.meta.url)),
     ])
-    try {
-        const frames = new Map<string, StarFrame>()
-        for (const isSpecial of [false, true]) {
-            const source = isSpecial ? special : normal
-            const frameCount = isSpecial ? 6 : 9
-            const sourceWidth = isSpecial ? 25 : 144 / 17
-            const sourceHeight = isSpecial ? 25 : normal.height
-            for (let frame = 0; frame < frameCount; frame += 1) {
-                for (const color of ['#ffef9e', '#ffffff']) {
-                    frames.set(`${Number(isSpecial)}:${frame}:${color}`, framePixels(
-                        source, frame * (isSpecial ? 25 : 9), sourceWidth, sourceHeight, color,
-                    ))
-                }
+    const frames = new Map<string, StarFrame>()
+    for (const isSpecial of [false, true]) {
+        const source = isSpecial ? special : normal
+        const frameCount = isSpecial ? 6 : 9
+        const sourceWidth = isSpecial ? 25 : 144 / 17
+        for (let frame = 0; frame < frameCount; frame += 1) {
+            for (const color of ['#ffef9e', '#ffffff']) {
+                frames.set(`${Number(isSpecial)}:${frame}:${color}`, starFrame(
+                    source, frame * (isSpecial ? 25 : 9), sourceWidth, source.height, color,
+                ))
             }
         }
-        return frames
-    } finally {
-        normal.close()
-        special.close()
     }
+    return frames
 }
 
 let starFrames: Promise<Map<string, StarFrame>> | null = null
@@ -231,9 +200,13 @@ export const createBackdropRasterizer = async (
     width: number,
     height: number,
     loadedFrames?: Map<string, StarFrame>,
+    signal?: AbortSignal,
 ): Promise<BackdropRasterizer> => {
-    const output = new Uint8ClampedArray(width * height * 4)
     const { base, stars } = backdrop
+    if (base.kind === 'transparent' && !stars) {
+        return { renderBand: (_startY, rowCount) => new Uint8ClampedArray(width * rowCount * 4) }
+    }
+    const output = new Uint8ClampedArray(width * height * 4)
     if (base.kind === 'solid') {
         const color = parseColor(base.color)
         for (let offset = 0; offset < output.length; offset += 4) {
@@ -245,7 +218,7 @@ export const createBackdropRasterizer = async (
     } else if (base.kind === 'gradient') {
         paintGradient(output, width, height, base.phase)
     }
-    if (stars) paintStars(output, width, height, stars, loadedFrames ?? await getStarFrames())
+    if (stars) paintStars(output, width, height, stars, loadedFrames ?? await abortable(getStarFrames(), signal))
     return {
         renderBand: (startY, rowCount) => output.slice(startY * width * 4, (startY + rowCount) * width * 4),
     }

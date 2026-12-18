@@ -15,7 +15,6 @@ describe('resize throttle', () => {
         vi.useFakeTimers()
         let applied = 0
         const throttle = createThrottle(() => { applied += 1 }, 150, () => Date.now())
-        // A continuous drag: one request per 16 ms frame for one second.
         for (let frame = 0; frame < 63; frame += 1) {
             throttle.request()
             vi.advanceTimersByTime(16)

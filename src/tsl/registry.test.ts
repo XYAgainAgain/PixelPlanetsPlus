@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest'
+import { Color } from '../palette'
+import { DEFAULT_KNOBS, KNOB_LIMITS, coverThreshold, createLayerTuning, shownCover } from './knobs'
+import { createPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
+import { PLANETS, type LayerValues, type PlanetTypeId } from './values'
+import { BONE_DRY, brineLevel } from './layers/playaField'
+import { CLEAR } from './planets/terranDry'
+import { createNoAtmosphereUniforms } from './planets/noAtmosphere'
+import { createLavaWorldUniforms } from './planets/lavaWorld'
+import { createIceWorldUniforms } from './planets/iceWorld'
+import { createStarUniforms, setStarCustomTime, updateStarTime } from './planets/star'
+import { createIslandsUniforms, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
+import { createBlackHoleUniforms, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
+import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
+import { createGasGiant2Uniforms, setGasGiant2CustomTime, updateGasGiant2Time } from './planets/gasGiant2'
+
+describe('planet runtime', () => {
+    it('keeps translucent palette slots translucent when a hex palette is applied', () => {
+        const planet = createPlanet('Islands', 1)
+        const alphas = planet.palette.colors().map((color) => color.a)
+        expect(alphas.some((alpha) => alpha < 1)).toBe(true)
+        planet.palette.setColors(planet.palette.colors().map((color) => Color.fromHex(color.toHex())))
+        expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+        planet.palette.randomize()
+        expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+    })
+
+    it('keeps a pinned cover across rerolls and hands it back to the seed when released', () => {
+        const planet = createPlanet('Islands', 1)
+        const seeded = planet.cover()
+        planet.setKnobs({ ...DEFAULT_KNOBS, cover: 0.9 })
+        planet.reseed(2)
+        expect(planet.cover()).toBe(0.9)
+        planet.setKnobs(DEFAULT_KNOBS)
+        expect(planet.cover()).toBe(createPlanet('Islands', 2).cover())
+        expect(planet.cover()).not.toBe(seeded)
+    })
+
+    it('recolors a world whose seed picks its colors on a reroll, unless the colors were edited', () => {
+        const planet = createPlanet('Evaporite World', 1)
+        const colors = () => planet.palette.colors().map((color) => color.toHex())
+        const first = colors()
+        planet.reseed(2)
+        const second = colors()
+        expect(second).not.toEqual(first)
+        planet.palette.setColors([Color.fromHex('#123456'), ...planet.palette.colors().slice(1)])
+        const edited = colors()
+        planet.reseed(1)
+        expect(colors()).toEqual(edited)
+        planet.palette.reset()
+        expect(colors()).toEqual(first)
+    })
+
+    it('renders the seeded threshold exactly when its shown cover is pinned', () => {
+        for (const threshold of [0.546, 0.47123456, 0.3549999]) {
+            expect(coverThreshold(shownCover(threshold), threshold)).toBe(threshold)
+            expect(coverThreshold(null, threshold)).toBe(threshold)
+        }
+        expect(coverThreshold(1, 0.5)).toBe(0)
+        expect(coverThreshold(0.25, 0.5)).toBe(0.75)
+    })
+
+    it('makes features bigger with scale and keeps every noise lattice at one cell or more', () => {
+        for (const planet of Object.values(PLANETS)) {
+            const layers: readonly LayerValues[] = planet.layers
+            const tuning = createLayerTuning(layers)
+            tuning.set({ ...DEFAULT_KNOBS, scale: 2 }, true)
+            tuning.layers.forEach(({ size }, index) => { if (size !== undefined) expect(size).toBeCloseTo(layers[index]!.size! / 2, 3) })
+            tuning.set({ ...DEFAULT_KNOBS, scale: KNOB_LIMITS.scale[1] }, true)
+            for (const { size } of tuning.layers) if (size !== undefined) expect(Math.round(size)).toBeGreaterThanOrEqual(1)
+        }
+    })
+
+    it.each([-2, -1, 1, 3])('keeps every fbm layer at its default mean at detail %i', detail => {
+        const mean = (octaves: number): number => (1 - 2 ** -octaves) / 2
+        for (const planet of Object.values(PLANETS)) {
+            const layers: readonly LayerValues[] = planet.layers
+            const tuning = createLayerTuning(layers)
+            tuning.set({ ...DEFAULT_KNOBS, detail }, true)
+            tuning.layers.forEach(({ octaves, noise }, index) => {
+                if (octaves !== undefined && noise) expect(mean(octaves) + noise.octaveBias!.value).toBeCloseTo(mean(layers[index]!.octaves!), 10)
+            })
+        }
+    })
+
+    it('clears the field at Cover 0 even at the most Detail', () => {
+        const detail = KNOB_LIMITS.detail[1]
+        const terranDry: readonly LayerValues[] = PLANETS.terranDry.layers
+        const dry = createLayerTuning(terranDry)
+        dry.set({ ...DEFAULT_KNOBS, detail }, true)
+        const dust = dry.layers[1]
+        expect(CLEAR).toBeGreaterThan(1 - 2 ** -dust.octaves! + dust.noise!.octaveBias!.value)
+        // evaporite.ts sets swing from the base octaves, but the shader divides by the tuned ones
+        const base = PLANETS.evaporite.layers[0].octaves
+        const spread = (roughness: number, octaves: number): number => {
+            const weights = Array.from({ length: octaves }, (_, octave) => roughness ** octave)
+            return weights.reduce((sum, weight) => sum + weight) / Math.hypot(...weights)
+        }
+        for (let roughness = 0.35; roughness <= 0.68; roughness += 0.01) {
+            expect(brineLevel(BONE_DRY)).toBeLessThan(-0.5 * spread(roughness, base + detail) / spread(roughness, base))
+        }
+    })
+
+    it('keeps layers on one surface locked together and flares looping across the whole Scale range', () => {
+        const pairs = [[createNoAtmosphereUniforms(1).tuning, 2], [createLavaWorldUniforms(1).tuning, 3], [createIceWorldUniforms(1).tuning, 2]] as const
+        const star = createStarUniforms(1)
+        const [low, high] = KNOB_LIMITS.scale
+        for (let hundredths = Math.round(low * 100); hundredths <= high * 100; hundredths++) {
+            const knobs = { ...DEFAULT_KNOBS, scale: hundredths / 100 }
+            for (const [tuning, count] of pairs) {
+                tuning.set(knobs, true)
+                const ratios = tuning.layers.slice(0, count).map(({ size }) => Math.round(size!) / size!)
+                for (const ratio of ratios) expect(ratio).toBeCloseTo(ratios[0]!, 12)
+            }
+            star.tuning.set(knobs, true)
+            setStarCustomTime(star, 1)
+            const flares = star.tuning.layers[2]
+            const period = Math.max(Math.round(flares.size), 2)
+            const periods = star.flares.time.value * flares.timeSpeed * 1.5 / period
+            expect(periods).toBeCloseTo(Math.round(periods), 9)
+        }
+    })
+
+    it('rebuilds shaders once per drag and returns to the constant ones when it settles at the defaults', () => {
+        const planet = createPlanet('Islands', 1)
+        const material = () => (planet.group.children[1] as unknown as { material: unknown }).material
+        const original = material()
+        planet.setKnobs({ ...DEFAULT_KNOBS, scale: 2 }, false)
+        const live = material()
+        expect(live).not.toBe(original)
+        planet.setKnobs(DEFAULT_KNOBS, false)
+        planet.setKnobs({ ...DEFAULT_KNOBS, detail: 3 }, false)
+        expect(material()).toBe(live)
+        planet.setKnobs(DEFAULT_KNOBS)
+        expect(material()).not.toBe(live)
+    })
+
+    it('rebuilds shaders only when a reroll crosses seed 1,000', () => {
+        const planet = createPlanet('Standard Star', 999)
+        const material = () => (planet.group.children[1] as unknown as { material: unknown }).material
+        const godot = material()
+        planet.reseed(1)
+        expect(material()).toBe(godot)
+        planet.reseed(1000)
+        const seeded = material()
+        expect(seeded).not.toBe(godot)
+        planet.reseed(999_999)
+        expect(material()).toBe(seeded)
+        const hexes = () => planet.palette.colors().map((color) => color.toHex())
+        planet.reseed(2)
+        planet.palette.setColors([Color.fromHex('#123456'), ...planet.palette.colors().slice(1)])
+        const edited = hexes()
+        planet.reseed(3)
+        expect(hexes()).toEqual(edited)
+        planet.palette.reset()
+        expect(hexes()).toEqual(createPlanet('Standard Star', 3).palette.colors().map((color) => color.toHex()))
+        expect(hexes()).not.toEqual(createPlanet('Standard Star', 2).palette.colors().map((color) => color.toHex()))
+    })
+
+    it('spans one export loop of the main motion with each still turn, a whole number of times in 1,000', () => {
+        const islands = createIslandsUniforms(1)
+        const star = createStarUniforms(1)
+        const blackHole = createBlackHoleUniforms(1)
+        const galaxy = createGalaxyUniforms(1)
+        const ringed = createGasGiant2Uniforms(1)
+        const cases = [
+            ['islands', (t: number) => updateIslandsTime(islands, t), (p: number) => setIslandsCustomTime(islands, p), () => islands.land.time.value],
+            ['star', (t: number) => updateStarTime(star, t), (p: number) => setStarCustomTime(star, p), () => star.surface.time.value],
+            ['blackHole', (t: number) => updateBlackHoleTime(blackHole, t), (p: number) => setBlackHoleCustomTime(blackHole, p), () => blackHole.disk.time.value],
+            ['galaxy', (t: number) => updateGalaxyTime(galaxy, t), (p: number) => setGalaxyCustomTime(galaxy, p), () => galaxy.galaxy.time.value],
+            ['gasGiant2', (t: number) => updateGasGiant2Time(ringed, t), (p: number) => setGasGiant2CustomTime(ringed, p), () => ringed.gasLayers.time.value],
+        ] as const
+        for (const [type, live, loop, time] of cases) {
+            live(stillSpan(type))
+            const atSpan = time()
+            loop(1)
+            expect(atSpan).toBeCloseTo(time(), 9)
+        }
+        for (const type of Object.keys(PLANETS) as PlanetTypeId[]) expect(1000 / stillSpan(type) % 1).toBeCloseTo(0, 9)
+    })
+
+    it('keeps a still phase in its turn through the slider and back, up to the top end', () => {
+        for (const span of [1, 50, 250, 1000 / 89]) {
+            for (const phase of [0, 7.3, 7.3333, 22.4719, 22.472, 999.9999, span, 3 * span]) {
+                const exact = Math.round(phase * 1e4) / 1e4
+                const { turn, position } = stillTurn(exact, span)
+                expect(position).toBeGreaterThanOrEqual(0)
+                expect(position).toBeLessThan(1)
+                expect(stillPhaseAt(turn, position, span)).toBe(exact)
+                const top = stillPhaseAt(turn, 1, span)
+                expect(top).toBeGreaterThanOrEqual(exact)
+                expect(stillTurn(top, span).turn).toBe(turn)
+            }
+            expect(stillTurn(1000, span)).toEqual({ turn: 0, position: 0 })
+        }
+    })
+})

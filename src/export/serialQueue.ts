@@ -16,11 +16,10 @@ export const abortable = <T>(work: Promise<T>, signal?: AbortSignal): Promise<T>
 }
 
 export interface SerialQueue {
-    // Resolves with a release function once every earlier holder has released.
     acquire: (signal?: AbortSignal) => Promise<() => void>
-    // Settles after everything queued so far has released, including holders whose callers gave up.
+    // Includes holders whose callers gave up
     idle: () => Promise<void>
-    // True while anyone holds or waits for a slot; the live loop checks this synchronously and skips its frame.
+    // Synchronous, for the live loop's frame skip
     busy: () => boolean
 }
 
@@ -44,7 +43,7 @@ export const createSerialQueue = (): SerialQueue => {
             try {
                 await abortable(previous, signal)
             } catch (error) {
-                // Giving up while queued still hands the slot on in order, never ahead of earlier work.
+                // A give-up still hands the slot on in order.
                 void previous.then(release)
                 throw error
             }
@@ -55,8 +54,7 @@ export const createSerialQueue = (): SerialQueue => {
     }
 }
 
-/* Calls submit on an interval until pending settles or lost aborts, and stops for good if submit throws.
-   The caller's own cancel is deliberately not an input: the readback still has to finish and release the queue. */
+/* Not tied to the caller's cancel: the readback must still finish and release the queue. */
 export const submitWhilePending = (
     submit: () => void,
     pending: Promise<unknown>,

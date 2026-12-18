@@ -1,3 +1,5 @@
+import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
+import type { PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import type { ExportScale, Vec2 } from './types'
 
@@ -17,9 +19,11 @@ export interface SpritesheetGrid {
     frames: readonly SpritesheetRect[]
 }
 
-export const EXPORT_SCALES: readonly ExportScale[] = [1, 2, 4, 8]
 
-/* Projects a body-local light inside `limit` and snaps it to the 4-decimal grid links carry, still inside `limit`. */
+// Past 1.1 from disc center the planet goes flat black; 0.85 keeps a lit crescent.
+export const LIGHT_REACH = 0.85
+
+/* Snaps to the 4-decimal link grid, still inside `limit`. */
 export const snapLight = (light: readonly [number, number], limit: number): [number, number] => {
     const scale = Math.min(1, limit / Math.hypot(light[0], light[1]))
     let x = Math.round(light[0] * scale * 1e4)
@@ -37,34 +41,44 @@ export const bodyLocalToLightUv = (local: readonly [number, number]): [number, n
 export const lightUvToBodyLocal = (uv: readonly [number, number]): [number, number] =>
     [uv[0] - 0.5, uv[1] - 0.5]
 
-/* The square frame, in art pixels, that holds everything the body draws: the largest layer's quad plus any
-   overhang, padded by whole cells (one extra for pixelize's floor) so the art grid stays aligned. */
-export const bodyFrameCells = (metadata: PlanetValues, pixels: number): number => {
+/* Clockwise on screen as degrees grow. */
+export const tiltRadians = (degrees: number): number => -degrees * Math.PI / 180
+
+// World units at the planet's distance, 75° camera
+const STAGE_HEIGHT = 2 * Math.tan((75 * Math.PI) / 360)
+
+const reach = (knobs: PlanetKnobs | undefined): number => pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
+
+/* World units. Only a reach-framed type reads the knobs. */
+export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number => {
+    const displayScale = metadata.guiZoom === 2.5 ? 1.5 : metadata.guiZoom === 2 ? 1.25 : 1
+    const requestedScale = displayScale / metadata.relativeScale
+    const largestLayer = metadata.reachFrame ? 2 * reach(knobs)
+        : Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0)
+    return Math.min(requestedScale, STAGE_HEIGHT / largestLayer) * Math.min(1, stageAspect)
+}
+
+export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number =>
+    framingScale(metadata, stageAspect, knobs) / STAGE_HEIGHT
+
+/* Square frame in art pixels: the largest layer's quad plus overhang, with one extra cell for pixelize's floor. */
+export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number => {
+    // Even count, so the star sits between the two middle cells
+    if (metadata.reachFrame) return 2 * Math.ceil(pixels * reach(knobs))
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
     const margin = metadata.frameOverhang ? Math.ceil(metadata.frameOverhang * pixels) + 1 : 0
     return Math.max(1, Math.round(pixels * largest) + 2 * margin)
 }
 
-// The same frame in base-quad units, which is what the render camera frames.
-export const bodyFrameExtent = (metadata: PlanetValues, pixels: number): number =>
-    bodyFrameCells(metadata, pixels) / Math.max(1, pixels)
+export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number =>
+    bodyFrameCells(metadata, pixels, knobs) / Math.max(1, pixels)
 
-/* The square frame the runtime renders before any zoom: one texel per art pixel, identical to the live view. */
-export const canonicalFrameSize = (celestialType: PlanetTypeId, pixels: number): number =>
-    bodyFrameCells(PLANETS[celestialType], pixels)
+/* Rendered before any zoom: one texel per art pixel, as in the live view. */
+export const canonicalFrameSize = (celestialType: PlanetTypeId, pixels: number, knobs?: PlanetKnobs): number =>
+    bodyFrameCells(PLANETS[celestialType], pixels, knobs)
 
-/* How many file pixels the body's frame covers: always an exact integer multiple, so it stays crisp. */
-export const bodyFrameSize = (celestialType: PlanetTypeId, pixels: number, scale: ExportScale): number =>
-    canonicalFrameSize(celestialType, pixels) * scale
-
-// Picks the whole-number zoom nearest (in doubling steps) to a requested on-canvas frame size.
-export function nearestExportScale(desiredFrame: number, canonicalFrame: number): ExportScale {
-    assertFinite('desiredFrame', desiredFrame)
-    assertPositiveInteger('canonicalFrame', canonicalFrame)
-    const target = Math.log2(Math.max(desiredFrame, Number.MIN_VALUE) / canonicalFrame)
-    return EXPORT_SCALES.reduce((best, scale) =>
-        Math.abs(Math.log2(scale) - target) < Math.abs(Math.log2(best) - target) ? scale : best)
-}
+export const bodyFrameSize = (celestialType: PlanetTypeId, pixels: number, scale: ExportScale, knobs?: PlanetKnobs): number =>
+    canonicalFrameSize(celestialType, pixels, knobs) * scale
 
 export function createSpritesheetGrid(
     frameCount: number,
@@ -80,7 +94,7 @@ export function createSpritesheetGrid(
     assertNonNegativeInteger('margin', margin)
 
     const rows = Math.ceil(frameCount / columns)
-    // A margin is a uniform outer gutter and the gap between neighboring cells.
+    // Margin is both the outer gutter and the gap between cells
     const width = columns * cellWidth + (columns + 1) * margin
     const height = rows * cellHeight + (rows + 1) * margin
     const frames = Array.from({ length: frameCount }, (_, index): SpritesheetRect => {
@@ -98,7 +112,7 @@ export function createSpritesheetGrid(
     return { columns, rows, width, height, frames }
 }
 
-// A rectangle in the body's canonical frame texels.
+// Canonical frame texels
 export interface ArtBox {
     x: number
     y: number
@@ -106,7 +120,7 @@ export interface ArtBox {
     height: number
 }
 
-// Where the zoomed canonical frame lands on the canvas, in whole canvas pixels.
+// Whole canvas pixels
 export interface BodyPlacement {
     left: number
     top: number
@@ -114,8 +128,7 @@ export interface BodyPlacement {
     art: ArtBox
 }
 
-/* The tight box around every texel with any alpha. Deep-Fold's quantize samples each texel at its corner,
-   so a disc fills texels 1…N−1 of its frame: the art sits half a texel right and down of the frame's center. */
+/* Deep-Fold's quantize samples texel corners, so a disc fills texels 1…N−1: the art sits half a texel right and down of center. */
 export function alphaBounds(pixels: ArrayLike<number>, width: number, height: number): ArtBox | null {
     let minX = width
     let minY = height
@@ -133,11 +146,10 @@ export function alphaBounds(pixels: ArrayLike<number>, width: number, height: nu
     return maxX < 0 ? null : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 }
 }
 
-// Rounds half-integers down, so an odd leftover always puts its spare pixel on the right or bottom margin.
+// Half-integers round down, so a spare pixel lands on the right or bottom margin.
 const roundHalfDown = (value: number): number => Math.ceil(value - 0.5 - 1e-9)
 
-/* The normalized center places the visible art's center, not the frame's, so 0.5 splits leftover evenly
-   (spare pixel right/bottom) and a canvas sized to the art box fits it with no margin at all. */
+/* The center places the visible art's center, not the frame's, so a canvas sized to the art box has no margin. */
 export function placeBody(
     center: Vec2,
     canvasWidth: number,
@@ -155,14 +167,12 @@ export function placeBody(
     return { left: artLeft - box.x * scale, top: artTop - box.y * scale, size: frameCells * scale, art: box }
 }
 
-// The canvas that holds the art exactly, for "Fit canvas to planet".
 export function fitCanvasToArt(frameCells: number, scale: number, art: ArtBox | null): { width: number, height: number } {
     const box = art ?? { x: 0, y: 0, width: frameCells, height: frameCells }
     return { width: box.width * scale, height: box.height * scale }
 }
 
-/* Moves the art by whole canvas pixels, centered in its rounding window, so a 4-decimal center
-   (fields, links) lands on the same pixel below 10,000 px (exports cap at 8192). A zero-delta axis is untouched. */
+/* Moves the art by whole canvas pixels, centered in its rounding window, so a 4-decimal center lands on the same pixel below 10,000 px (exports cap at 8192). */
 export function nudgeNormalizedCenter(
     center: Vec2, canvasWidth: number, canvasHeight: number, deltaX: number, deltaY: number, artSpan: Vec2,
 ): Vec2 {

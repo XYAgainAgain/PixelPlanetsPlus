@@ -6,7 +6,7 @@ declare const it: typeof itFunction
 
 import { bodyFrameCells, bodyFrameExtent, canonicalFrameSize } from './export/layout'
 import { liveTargetSide } from './liveView'
-import { PLANETS, type PlanetTypeId } from './tsl/values'
+import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
 
 describe('live body target', () => {
     it('uses the export frame exactly for every type, so live and exported pixels line up', () => {
@@ -18,7 +18,9 @@ describe('live body target', () => {
     })
 
     it('frames at least every layer quad, one texel per art pixel', () => {
-        for (const metadata of Object.values(PLANETS)) {
+        for (const metadata of Object.values<PlanetValues>(PLANETS)) {
+            // Reach-framed bodies size by what they draw; the quad is only an upper bound.
+            if (metadata.reachFrame) continue
             const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
             expect(bodyFrameExtent(metadata, 100)).toBeGreaterThanOrEqual(largest)
         }

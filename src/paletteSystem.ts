@@ -1,5 +1,7 @@
 import { Color, generateColorscheme } from './palette'
 import { createRng } from './rng'
+import { randomEvaporitePalette } from './tsl/planets/evaporitePalette'
+import { randomScheme } from './tsl/pulsar/spec'
 
 export interface PaletteTarget {
     read: () => Color
@@ -11,6 +13,7 @@ export interface PaletteController {
     setColors: (colors: readonly Color[]) => void
     randomize: () => void
     reset: () => void
+    defaults: () => Color[]
     setSeed: (seed: number) => void
 }
 
@@ -52,7 +55,9 @@ const generateForType = (type: string, rng: () => number): Color[] => {
         }
         case 'Terran Dry': {
             const generated = generateColorscheme(count(rng, 5, 3), range(rng, 0.3, 0.65), 1, rng)
-            return generated.slice(0, 5).map((color, i) => color.darkened(i / 5).lightened((1 - i / 5) * 0.2))
+            const land = generated.slice(0, 5).map((color, i) => color.darkened(i / 5).lightened((1 - i / 5) * 0.2))
+            const dust = [land[0]!.lightened(0.55), land[0]!.lightened(0.25), land[2]!.lightened(0.1), land[3]!]
+            return [...land, ...dust]
         }
         case 'Islands': {
             const generated = generateColorscheme(count(rng, 3, 2), range(rng, 0.7, 1), range(rng, 0.45, 0.55), rng)
@@ -88,7 +93,12 @@ const generateForType = (type: string, rng: () => number): Color[] => {
             const lava = Array.from({ length: 3 }, (_, i) => shifted(generated[1]!.darkened(i / 3), 0.2 * (i / 3)))
             return [...land, land[1]!, land[2]!, ...lava]
         }
+        case 'Evaporite World':
+            return randomEvaporitePalette(rng)
+        case 'Pulsar':
+            return randomScheme(rng).map((hex) => Color.fromHex(hex))
         case 'Asteroid':
+        case 'Legacy Asteroid':
             return groundColors(generateColorscheme(count(rng, 3, 2), range(rng, 0.3, 0.6), 0.7, rng))
         case 'Black Hole': {
             const generated = generateColorscheme(count(rng, 5, 2), range(rng, 0.3, 0.5), 2, rng)
@@ -111,14 +121,17 @@ const generateForType = (type: string, rng: () => number): Color[] => {
     }
 }
 
-export const createPaletteController = (type: string, initialSeed: number, groups: TargetGroups): PaletteController => {
+/* `forSeed` is for types whose seed picks the colors. A reseed then recolors the planet unless its colors were edited. */
+export const createPaletteController = (
+    type: string, initialSeed: number, groups: TargetGroups, forSeed?: (seed: number) => Color[],
+): PaletteController => {
     const targets = groups.flat()
-    const originals = targets.map((target) => target.read())
+    let originals = forSeed?.(initialSeed) ?? targets.map((target) => target.read())
     let seed = initialSeed
     let rng = createRng(seed).next
 
     const colors = (): Color[] => targets.map((target) => target.read())
-    // Links and exports carry 8-bit hex without alpha, so every write snaps to that and keeps the slot's built-in alpha.
+    // Links and exports carry 8-bit hex without alpha: writes snap to that and keep the slot's alpha.
     const setColors = (next: readonly Color[]): void => {
         targets.forEach((target, index) => {
             const { r, g, b } = Color.fromHex((next[index] ?? Color.fromHex('#000000')).toHex())
@@ -136,7 +149,13 @@ export const createPaletteController = (type: string, initialSeed: number, group
             setColors(type === 'Galaxy' ? [...randomized, colors()[6]!] : randomized)
         },
         reset: () => { setColors(originals) },
+        defaults: () => originals.map((color) => Color.fromHex(color.toHex())),
         setSeed: (nextSeed) => {
+            if (forSeed) {
+                const untouched = colors().every((color, index) => color.toHex() === originals[index]!.toHex())
+                originals = forSeed(nextSeed)
+                if (untouched) setColors(originals)
+            }
             seed = nextSeed
             rng = createRng(seed).next
         },

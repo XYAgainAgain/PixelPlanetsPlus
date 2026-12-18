@@ -1,41 +1,37 @@
-import { Group, Vector2 } from 'three/webgpu'
-import { uniform } from 'three/tsl'
-import { convertSeed } from '../../rng'
-import {
-    createAsteroidLayer,
-    createAsteroidUniforms as createAsteroidLayerUniforms,
-} from '../layers/asteroid'
+import type { LayerTuning } from '../knobs'
+import { createRockBody } from '../rock/body'
+import { createRockUniforms, writeCrowding, type AfterBuilds } from '../rock/surface'
 import { PLANETS } from '../values'
+import { SEEDED_COVERS, anchored, anchoredCover } from '../covers'
+
+// Times the seed's craters at Cover 1
+const MOST_CRATERS = 4
 
 export const asteroidMetadata = PLANETS.asteroid
-const [ASTEROID] = asteroidMetadata.layers
 
-export const createAsteroidUniforms = (rootSeed: number) => {
-    const shared = {
-        pixels: uniform(100.0),
-        rotation: uniform(0.0),
-        lightOrigin: uniform(new Vector2(...ASTEROID.lightOrigin)),
-        seed: uniform(convertSeed(rootSeed)),
+// Scale and Detail shape the mesh, so no setting rebuilds the shader.
+const TUNING: LayerTuning = { layers: asteroidMetadata.layers, setSeed: () => false, set: () => false }
+
+export const createAsteroid = (rootSeed: number, afterBuilds?: AfterBuilds) => {
+    const uniforms = { ...createRockUniforms(asteroidMetadata.layers[0]), rotation: { value: 0 }, tuning: TUNING }
+    const body = createRockBody(uniforms, rootSeed, uniforms.rotation, afterBuilds)
+    // Whole hundredths keep rebuilds to real changes.
+    const knob = anchoredCover(SEEDED_COVERS.asteroid, (step) => { body.setCraters(Math.round(anchored(step, 0, 1, MOST_CRATERS) * 100) / 100) })
+    return {
+        uniforms,
+        buildLayers: () => [body.mesh],
+        solid: body.solid,
+        ...knob,
+        // One tumble takes as long as Islands takes to wrap.
+        phaseRate: 1 / 25,
+        onKnobs: body.setKnobs,
+        onLights: (lights: Parameters<typeof writeCrowding>[1]) => { writeCrowding(uniforms, lights) },
+        dispose: body.dispose,
+        reseed: (_: unknown, seed: number) => { body.reseed(seed) },
+        updateTime: (_: unknown, time: number) => {
+            body.setPhase(time)
+            body.ask()
+        },
+        setCustomTime: (_: unknown, phase: number) => { body.setPhase(phase) },
     }
-    const asteroid = createAsteroidLayerUniforms(ASTEROID, shared)
-    return { ...shared, asteroid }
-}
-export type AsteroidUniforms = ReturnType<typeof createAsteroidUniforms>
-
-export const reseedAsteroid = (u: AsteroidUniforms, rootSeed: number): void => {
-    u.seed.value = convertSeed(rootSeed)
-}
-
-export const updateAsteroidTime = (_u: AsteroidUniforms, _t: number): void => {}
-
-export const setAsteroidCustomTime = (u: AsteroidUniforms, t: number): void => {
-    u.rotation.value = t * Math.PI * 2.0
-}
-
-export const createAsteroid = (rootSeed: number) => {
-    const uniforms = createAsteroidUniforms(rootSeed)
-    const asteroid = new Group()
-    asteroid.add(createAsteroidLayer(ASTEROID, uniforms.asteroid))
-
-    return { group: asteroid, uniforms }
 }

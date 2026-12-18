@@ -4,6 +4,7 @@ declare const describe: typeof describeFunction
 declare const expect: typeof expectFunction
 declare const it: typeof itFunction
 
+import { placeOnSheet, upscaleFrame } from './animated'
 import { blendOver, composeBand } from './raster'
 import type { BackdropRasterizer } from './backdrop'
 import type { SceneRecipeV2 } from './types'
@@ -23,7 +24,6 @@ const recipe: SceneRecipeV2 = {
     effects: [],
 }
 
-// A deterministic pseudo-random backdrop with mixed opacity, so recombination is tested off the easy cases.
 const backdrop: BackdropRasterizer = {
     renderBand: (startY, rowCount) => {
         const band = new Uint8ClampedArray(recipe.canvas.width * rowCount * 4)
@@ -35,7 +35,6 @@ const backdrop: BackdropRasterizer = {
     },
 }
 
-// Straight-alpha body texels spanning halos (low alpha), edges, and opaque surface.
 const body = {
     width: 8,
     height: 8,
@@ -52,8 +51,21 @@ const straightOver = (top: ArrayLike<number>, bottom: ArrayLike<number>, offset:
 }
 
 describe('export compositing', () => {
+    it('builds animated frames that match the still composite and places them on a sheet', () => {
+        const still = composeBand(recipe, body, 0, 16, 'composite', backdrop, { left: 0, top: 0, size: 16, art: { x: 0, y: 0, width: 8, height: 8 } })
+        const cell = upscaleFrame(body, 2, backdrop.renderBand(0, 16))
+        expect(cell).toEqual(still)
+
+        const sheet = new Uint8ClampedArray(36 * 18 * 4)
+        for (const x of [1, 19]) placeOnSheet(sheet, 36, cell, { x, y: 1, width: 16, height: 16 })
+        const region = (left: number): number[] => Array.from({ length: 16 }, (_, y) => Array.from(sheet.subarray(((y + 1) * 36 + left) * 4, ((y + 1) * 36 + left + 16) * 4))).flat()
+        expect(region(1)).toEqual(Array.from(still))
+        expect(region(19)).toEqual(Array.from(still))
+        expect(sheet[3]).toBe(0)
+    })
+
     it('blends in display-encoded space the way the browser stacks the live canvases', () => {
-        // Half-transparent white over opaque black: the screen shows 128, linear light would give 188.
+        // Half-transparent white over opaque black: 128 on screen, 188 in linear light.
         const target = new Uint8ClampedArray([0, 0, 0, 255])
         blendOver(target, 0, [255, 255, 255, 128], 0)
         expect(Array.from(target)).toEqual([128, 128, 128, 255])

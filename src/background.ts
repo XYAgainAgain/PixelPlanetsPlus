@@ -86,6 +86,10 @@ export const createBackground = (
     seed: number,
     backdropCanvas: HTMLCanvasElement,
 ): BackgroundRuntime => {
+    if (mode === 'None') {
+        backdropCanvas.hidden = true
+        return { mode, reseed: () => {}, resize: () => {}, update: () => {}, dispose: () => {} }
+    }
     const hasStars = mode === 'Stars' || mode === 'Stars on Gradient'
     const hasGradient = mode === 'Gradient' || mode === 'Stars on Gradient'
     const gradientCanvas = document.createElement('canvas')
@@ -103,8 +107,7 @@ export const createBackground = (
     let frames: Map<string, StarFrame> | null = null
     let lastGradientTime = Number.NEGATIVE_INFINITY
 
-    backdropCanvas.hidden = mode === 'None'
-    if (mode === 'None') backdropContext.clearRect(0, 0, backdropCanvas.width, backdropCanvas.height)
+    backdropCanvas.hidden = false
 
     const drawGradient = (time: number): void => {
         const image = gradientContext.createImageData(GRADIENT_RESOLUTION, GRADIENT_RESOLUTION)
@@ -149,8 +152,8 @@ export const createBackground = (
         if (hasStars && frames) backdropContext.drawImage(starRaster, 0, 0)
     }
 
-    const rasterizeStars = (): void => {
-        if (!hasStars || disposed || !frames) return
+    const rasterizeStars = (): boolean => {
+        if (!hasStars || disposed || !frames) return false
         starRaster.width = starResolution
         starRaster.height = starResolution
         starContext.clearRect(0, 0, starResolution, starResolution)
@@ -176,18 +179,21 @@ export const createBackground = (
             const size = Math.max(1, Math.round(focal * (special ? 0.05 : 0.03) / distance))
             const centerX = starResolution / 2 + focal * x / distance
             const centerY = starResolution / 2 - focal * y / distance
-            // Below 6 px, outline shades overwhelm the star's light core.
+            // Outline shades swamp the core below 6 px.
             const image = size < 6 ? variant.brightImage : variant.image
             starContext.drawImage(image, Math.round(centerX - size / 2), Math.round(centerY - size / 2), size, size)
         }
-        compose(Math.max(0, lastGradientTime))
+        return true
+    }
+    const restar = (): void => {
+        if (rasterizeStars()) compose(Math.max(0, lastGradientTime))
     }
 
     if (hasStars) {
         void starImages.then(([normal, special]) => {
             if (disposed) return
             frames = createFrames(normal, special)
-            rasterizeStars()
+            restar()
         }).catch((error: unknown) => { console.error('Star textures failed to load.', error) })
     }
 
@@ -195,7 +201,7 @@ export const createBackground = (
         mode,
         reseed: (nextSeed) => {
             starSeed = nextSeed
-            rasterizeStars()
+            restar()
         },
         resize: (width, height, pixels) => {
             const displaySize = Math.max(width, height)

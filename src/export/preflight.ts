@@ -1,11 +1,15 @@
 import { TEXTURE_CEILING } from '../gpu'
-import { PLANETS } from '../tsl/values'
+import type { PlanetKnobs } from '../tsl/settings'
+import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
-import { canonicalFrameSize } from './layout'
+import { canonicalFrameSize, fitCanvasToArt, type ArtBox } from './layout'
+import { BAND_ROWS } from './raster'
+import { SVG_MAX_BYTES, SVG_RECT_STORE_BYTES } from './svgPaths'
+import { animatedFrameCounts } from './timing'
 import type { RenderRequest } from './types'
 
 export interface PreflightLimits {
-    // The device's own limit; preflight caps it at TEXTURE_CEILING itself.
+    // Device limit; capped at TEXTURE_CEILING
     maxTextureDimension2D: number
     maxWorkingBytes?: number
     maxBlobBytes?: number
@@ -35,21 +39,43 @@ const bytes = (value: number): string => {
     return mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(2)} MiB`
 }
 
+const GIF_KEPT_FRAMES_LIMIT = 96 * 1024 * 1024
+// LZW: at most one 12-bit code per 8-bit index, a clear code per 4093 codes, a length byte per 255 bytes
+const GIF_BYTES_PER_INDEX = 1.51
+const pngBound = (bytes: number): number => Math.ceil(bytes * 1.01) + 1024
+
+/* A depth buffer comes with a solid body or depth-sorted layers. The beam bake counts twice, as the live view keeps one too, while the frame is small enough for it. */
+const frameTargetBytes = (celestialType: PlanetTypeId, side: number): number => {
+    const { solid, depthBuffer, beamBake }: PlanetValues = PLANETS[celestialType]
+    const bake = beamBake && side <= beamBake.largestSide ? 2 * side * side * beamBake.texelBytes : 0
+    return side * side * 4 * (solid || depthBuffer ? 3 : 2) + bake
+}
+
+const stillFrameBytes = (celestialType: PlanetTypeId, side: number): number => frameTargetBytes(celestialType, side) + side * side * 4
+
+/* Bytes of frames kept between passes, or 0 over the limit, where the GIF renders them twice. */
+export const gifKeptFrameBytes = (frameSide: number, frameCount: number): number => {
+    const size = frameSide * frameSide * 4 * frameCount
+    return size <= GIF_KEPT_FRAMES_LIMIT ? size : 0
+}
+
 const dimensions = (request: RenderRequest): PreflightEstimate => {
-    const canonical = canonicalFrameSize(request.recipe.celestialType, request.recipe.pixels)
+    const canonical = canonicalFrameSize(request.recipe.celestialType, request.recipe.pixels, request.recipe.knobs)
     const scale = request.recipe.export.scale
     const frameWidth = canonical * scale
     const frameHeight = frameWidth
     const { format } = request
+    const { frames, cells } = animatedFrameCounts(request.recipe.export.frameCount, request.recipe.export.direction)
+    const sequence = format === 'spritesheet' && request.includeSequence === true
     let outputWidth = frameWidth
     let outputHeight = frameHeight
 
-    if (format === 'png' || format === 'scene-package') {
+    if (format === 'png' || format === 'svg' || format === 'scene-package') {
         outputWidth = request.recipe.canvas.width
         outputHeight = request.recipe.canvas.height
     } else if (format === 'spritesheet') {
         const columns = request.recipe.export.columns
-        const rows = Math.ceil(request.recipe.export.frameCount / columns)
+        const rows = Math.ceil(cells / columns)
         const margin = request.recipe.export.margin
         outputWidth = columns * frameWidth + (columns + 1) * margin
         outputHeight = rows * frameHeight + (rows + 1) * margin
@@ -58,39 +84,48 @@ const dimensions = (request: RenderRequest): PreflightEstimate => {
     const outputPixels = outputWidth * outputHeight
     const frameBytes = frameWidth * frameHeight * 4
     const outputBytes = outputPixels * 4
-    // Counting every layer, hidden ones too, keeps the estimate at or above what the exporter can retain.
+    // Hidden layers count too, so the estimate is an upper bound
     const layerPasses = request.includeLayers ? PLANETS[request.recipe.celestialType].layers.length : 0
     const packageImages = format === 'scene-package' ? SCENE_PACKAGE_BASE_PASSES.length + layerPasses : 1
     const passBufferBytes = format === 'scene-package' ? outputBytes * packageImages : 0
     const renderTargetBytes = canonical * canonical * 4
-    const gpuTextureBytes = renderTargetBytes * 2
-    // Animated frames hold, at once: the frozen backdrop, the readback plus its straightened copy and 2D
-    // source canvas, and the zoomed output canvas; GIF adds the transferred RGBA and its indexed frame.
+    const gpuTextureBytes = frameTargetBytes(request.recipe.celestialType, canonical)
+    // Animated frames at once: backdrop, readback, straightened copy, one readback of margin, zoomed frame
     const { backdrop } = request.recipe
-    const frozenBackdropBytes = backdrop.base.kind !== 'transparent' || backdrop.stars ? frameBytes : 0
+    const blankBackdrop = backdrop.base.kind === 'transparent' && !backdrop.stars
+    const frozenBackdropBytes = blankBackdrop ? 0 : frameBytes
     const frameWorkBytes = frozenBackdropBytes + renderTargetBytes * 3 + frameBytes
-    const encoderBytes = format === 'gif'
-        ? frameWorkBytes + frameBytes + frameWidth * frameHeight + 4096 * 4 + 256 * 4 + 32_768 * 4
+    // A blank backdrop rasterizes band by band, with no full-canvas buffer
+    const canvasBackdropBytes = blankBackdrop ? 0 : outputBytes
+    // SVG's 8 bytes per band pixel are a band copy each side; a scene package's layer pass holds a second straightened frame.
+    const encoderBytes = format === 'svg' ? renderTargetBytes + canvasBackdropBytes + outputWidth * BAND_ROWS * 8 + SVG_RECT_STORE_BYTES : format === 'gif'
+        ? frameWorkBytes + gifKeptFrameBytes(canonical, request.recipe.export.frameCount) + frameBytes + frameWidth * frameHeight + 4096 * 4 + 256 * 4 + 32_768 * 4
         : format === 'spritesheet'
-            ? frameWorkBytes + outputBytes
+            ? frameWorkBytes + outputBytes + (sequence ? frameBytes : 0)
             : format === 'png-sequence'
                 ? frameWorkBytes + frameBytes
-                : outputBytes
-    const uncompressedOutputBytes = format === 'gif'
-        ? frameWidth * frameHeight * request.recipe.export.frameCount
-        : format === 'png-sequence'
-            ? frameBytes * request.recipe.export.frameCount
-            : outputBytes * packageImages
-    const compressedOutputBytes = Math.ceil(uncompressedOutputBytes * 1.01) + 65_536
-    const blobBytes = compressedOutputBytes
-    const peakWorkingBytes = gpuTextureBytes + encoderBytes + passBufferBytes + compressedOutputBytes + blobBytes
+                : renderTargetBytes * (format === 'scene-package' && request.includeLayers ? 2 : 1) + canvasBackdropBytes
+    const gifFileBytes = frames * (Math.ceil(frameWidth * frameHeight * GIF_BYTES_PER_INDEX) + 64) + 65_536
+    // Both in One: cells encode once, but the archive holds a PNG per played frame
+    const sheetCellPngs = sequence ? cells * pngBound(frameBytes) : 0
+    const sheetFramePngs = sequence ? frames * pngBound(frameBytes) : 0
+    // A stored ZIP's parts are those same arrays, so it adds nothing
+    const compressedOutputBytes = format === 'svg' ? SVG_MAX_BYTES
+        : format === 'gif' ? gifFileBytes
+            : format === 'png-sequence' ? frames * pngBound(frameBytes) + 65_536
+                : format === 'spritesheet' ? pngBound(outputBytes) + sheetCellPngs + 65_536
+                    : Math.ceil(outputBytes * packageImages * 1.01) + 65_536
+    const blobBytes = format === 'spritesheet' ? pngBound(outputBytes) + sheetFramePngs + 65_536 : compressedOutputBytes
+    /* gifenc grows its buffer 2× below 1 MiB and 1.125× above. A resize's old plus new buffers total less than the capacity, its trimmed copy, and the end Blob. */
+    const gifEncoderBytes = format === 'gif' ? Math.ceil(gifFileBytes * 1.125) + 2 * 1024 ** 2 : 0
+    const peakWorkingBytes = gpuTextureBytes + encoderBytes + gifEncoderBytes + passBufferBytes + compressedOutputBytes + blobBytes
 
     return {
         renderTarget: { width: canonical, height: canonical },
         frame: { width: frameWidth, height: frameHeight },
         output: { width: outputWidth, height: outputHeight, pixels: outputPixels },
         gpuTextureBytes,
-        encoderBytes,
+        encoderBytes: encoderBytes + gifEncoderBytes,
         passBufferBytes,
         compressedOutputBytes,
         blobBytes,
@@ -113,7 +148,6 @@ export const preflightRenderRequest = (request: RenderRequest, limits: Preflight
     if (!Number.isInteger(textureLimit) || textureLimit < 1) {
         reject(deviceReason, `Device texture/render-target limit must be a positive integer; received ${textureLimit}.`)
     } else {
-        // One ceiling for every edge, so the answer never depends on which backend or output format is in play.
         const edges: readonly [string, number][] = [
             ['Canonical render-target width', estimate.renderTarget.width],
             ['Canonical render-target height', estimate.renderTarget.height],
@@ -133,4 +167,30 @@ export const preflightRenderRequest = (request: RenderRequest, limits: Preflight
     }
 
     return { admitted: reasons.length === 0, reasons, details, estimate }
+}
+
+/* '' when the composer can preview this planet. Previews render only the canonical frame. */
+export const previewRefusal = (celestialType: PlanetTypeId, pixels: number, limits: PreflightLimits, knobs?: PlanetKnobs): string => {
+    const side = canonicalFrameSize(celestialType, pixels, knobs)
+    if (side > Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)) {
+        return `At ${pixels} pixels this planet is too big to preview on this device. Try fewer pixels.`
+    }
+    // Counted as a still export is, so a planet PNG admits always previews
+    const bytes = stillFrameBytes(celestialType, side)
+    return limits.maxWorkingBytes !== undefined && bytes > limits.maxWorkingBytes
+        ? `At ${pixels} pixels this planet needs more memory to preview than this device has. Try fewer pixels.`
+        : ''
+}
+
+export const proposeFit = (
+    request: RenderRequest,
+    art: ArtBox | null,
+    limits: PreflightLimits,
+): { canvas: { width: number, height: number } } | { refusal: string } => {
+    const { recipe } = request
+    const canvas = fitCanvasToArt(canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs), recipe.export.scale, art)
+    const fitted = { ...request, recipe: { ...recipe, canvas, body: { ...recipe.body, center: [0.5, 0.5] as const } } }
+    return preflightRenderRequest(fitted, limits).admitted
+        ? { canvas }
+        : { refusal: `A fitted canvas would be ${canvas.width} × ${canvas.height} px, too big to export on this device. Try a lower zoom or fewer pixels.` }
 }

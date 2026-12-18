@@ -1,23 +1,29 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
-import { Fn, If, distance, float, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
-import type { UF, UV2 } from '../common'
+import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
+import { Fn, If, cos, float, mix, sin, step, uniform, vec2, vec4 } from 'three/tsl'
+import { circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
+import { createDiscMesh } from '../discMesh'
+import { createLighting } from '../lighting'
+import type { LightRig } from '../lightRig'
+import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* LavaWorld/Rivers.gdshader: the glowing lava channels over the Lava World ground.
-   Statement order follows the Godot fragment so reviews can diff line-by-line. */
+/* LavaWorld/Rivers.gdshader; statement order follows Godot's fragment */
+
+// River noise cells per bend-noise cell; at 0.5 one loop (2 × size) is exactly one wrap
+export const RIVER_SCALE = 0.5
+// River noise cells
+export const RIVER_BEND = 1.5
 
 export interface LavaRiversSharedUniforms {
     pixels: UF
     rotation: UF
-    lightOrigin: UV2
-    seed: UF
+    rig: LightRig
+    seed: UV3
 }
 
 export const createLavaRiversUniforms = (v: LayerValues, shared: LavaRiversSharedUniforms) => ({
     ...shared,
     time: uniform(0.0),
-    // Near-zero borders are correct once the d_light contrast step below is in place (W4)
     lightBorder1: uniform(v.lightBorder1 ?? 0.019),
     lightBorder2: uniform(v.lightBorder2 ?? 0.036),
     riverCutoff: uniform(v.riverCutoff ?? 0.579),
@@ -26,27 +32,29 @@ export const createLavaRiversUniforms = (v: LayerValues, shared: LavaRiversShare
 export type LavaRiversUniforms = ReturnType<typeof createLavaRiversUniforms>
 
 export const createLavaRiversLayer = (v: LayerValues, u: LavaRiversUniforms): Mesh => {
-    const fbm = makeFbm(v.octaves ?? 4, v.noise ?? { hash: 15.5453, tiling: 'planet' })
-    const size = float(v.size ?? 10.0)
+    const spec = v.noise ?? { hash: 15.5453, tiling: 'planet' as const }
+    const fbm = makeFbm(layerOctaves(v, 4), spec)
+    const rivers = makeFbm(layerOctaves(v, 4), { ...spec, tiling: 'doubling' })
+    const size = layerSize(v, 10.0)
     const timeSpeed = float(v.timeSpeed ?? 0.2)
     const rotationOffset = v.rotationOffset ?? 0.0
 
     const fragment = Fn(() => {
-        // Pre-mutation reads frozen with .toVar(); see planetUnder.ts for the TSL gotcha
         const raw = planetUv().toVar()
         const uv = pixelize(raw, u.pixels).toVar()
-        const dLight = distance(uv, u.lightOrigin).toVar()
+        const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
         uv.assign(spherify(uv))
 
-        const fbm1 = fbm(uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0)), u.seed, size).toVar()
-        // Godot warps the raw uv here, not uv*size; the missing size multiply is intended
-        const riverFbm = fbm(uv.add(fbm1.mul(2.5)), u.seed, size).toVar()
+        const base = uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0)).toVar()
+        const bend = fbm(base, u.seed, size).mul(2 * Math.PI).toVar()
+        // Godot reads fbm(uv + fbm1 * 2.5), fixed to the screen; this scrolls and bends around an arc
+        const riverFbm = rivers(base.mul(RIVER_SCALE).add(vec2(cos(bend), sin(bend)).mul(RIVER_BEND)), u.seed, size).toVar()
 
-        // W4: the contrast step the JS port dropped, using the pre-step river fbm
-        dLight.assign(dLight.pow(2.0).mul(0.4))
+        // Godot's d_light contrast step, using the pre-step river fbm
+        const dLight = light.distance.pow(2.0).mul(0.4).toVar()
         dLight.subAssign(dLight.mul(riverFbm))
 
         riverFbm.assign(step(u.riverCutoff, riverFbm))
@@ -55,12 +63,13 @@ export const createLavaRiversLayer = (v: LayerValues, u: LavaRiversUniforms): Me
         If(dLight.greaterThan(u.lightBorder1), () => { col.assign(u.colors[1]) })
         If(dLight.greaterThan(u.lightBorder2), () => { col.assign(u.colors[2]) })
 
-        // Godot double-steps the already-stepped value; kept verbatim (a no-op for cutoff in (0,1])
+        // Godot's double step, kept verbatim; a no-op for a cutoff in (0, 1]
         alpha.mulAssign(step(u.riverCutoff, riverFbm))
-        return vec4(col.xyz, alpha.mul(col.w))
+        // Half the light color, so blue light can't turn lava to mud
+        return vec4(mix(col.xyz, light.shade(col.xyz), 0.5), alpha.mul(col.w))
     })
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    return new Mesh(new PlaneGeometry(1, 1), material)
+    return createDiscMesh(material)
 }

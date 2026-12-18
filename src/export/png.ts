@@ -40,7 +40,7 @@ export const exportCompositePng = async (
             onProgress: options.onProgress,
         })
         throwIfAborted(options.signal)
-        const backdrop = await createBackdropRasterizer(request.recipe.backdrop, request.recipe.canvas.width, request.recipe.canvas.height)
+        const backdrop = await createBackdropRasterizer(request.recipe.backdrop, request.recipe.canvas.width, request.recipe.canvas.height, undefined, options.signal)
         const placement = placeRenderedBody(request.recipe, body)
         const data = await encodePngBands({
             requestId: request.id,

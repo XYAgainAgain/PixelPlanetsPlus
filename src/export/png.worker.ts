@@ -1,24 +1,10 @@
-// Keeps this file a module so its Request and Response types stay local.
-export {}
-
-type Request =
-    | { type: 'start', width: number, height: number }
-    | { type: 'band', rows: Uint8Array, rowCount: number }
-    | { type: 'finish' }
-    | { type: 'cancel' }
-
-type Response =
-    | { type: 'ready' }
-    | { type: 'progress', rows: number }
-    | { type: 'chunk', chunk: Uint8Array }
-    | { type: 'done' }
-    | { type: 'error', message: string }
+import type { PngRequest, PngResponse } from './workerProtocol'
 
 const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
 let width = 0
 let remainingRows = 0
 let deflater: WritableStreamDefaultWriter<BufferSource> | null = null
-let previous: Uint8Array | null = null
+let previous: Uint32Array | null = null
 let canceled = false
 
 const table = new Uint32Array(256)
@@ -34,7 +20,7 @@ const crc32 = (type: Uint8Array, data: Uint8Array): number => {
     return (crc ^ 0xFFFFFFFF) >>> 0
 }
 
-const chunk = (name: string, data: Uint8Array): Uint8Array => {
+const chunk = (name: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
     const type = new TextEncoder().encode(name)
     const output = new Uint8Array(data.length + 12)
     const view = new DataView(output.buffer)
@@ -45,38 +31,28 @@ const chunk = (name: string, data: Uint8Array): Uint8Array => {
     return output
 }
 
-const reply = (message: Response, transfer: Transferable[] = []): void => {
+const reply = (message: PngResponse, transfer: Transferable[] = []): void => {
     self.postMessage(message, { transfer })
 }
 
-const paeth = (a: number, b: number, c: number): number => {
-    const p = a + b - c
-    const pa = Math.abs(p - a)
-    const pb = Math.abs(p - b)
-    const pc = Math.abs(p - c)
-    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
-}
+/* None keeps repeated colors matchable and Up suits near-repeat rows; the smallest-residual pick of all five is slower and makes larger sprites. */
+const UP_MAX_CHANGED = 0.02
 
-const filteredRow = (row: Uint8Array): Uint8Array => {
-    const candidates = Array.from({ length: 5 }, () => new Uint8Array(row.length + 1))
-    const scores = new Float64Array(5)
-    for (let filter = 0; filter < 5; filter += 1) candidates[filter]![0] = filter
-    for (let x = 0; x < row.length; x += 1) {
-        const value = row[x]!
-        const left = x >= 4 ? row[x - 4]! : 0
-        const above = previous?.[x] ?? 0
-        const upperLeft = x >= 4 ? previous?.[x - 4] ?? 0 : 0
-        const predictors = [0, left, above, Math.floor((left + above) / 2), paeth(left, above, upperLeft)]
-        for (let filter = 0; filter < 5; filter += 1) {
-            const encoded = (value - predictors[filter]! + 256) & 255
-            candidates[filter]![x + 1] = encoded
-            scores[filter] += Math.min(encoded, 256 - encoded)
-        }
+const filterRow = (row: Uint32Array, target: Uint8Array): void => {
+    const above = previous
+    previous = row
+    const limit = width * UP_MAX_CHANGED
+    let changed = above ? 0 : Infinity
+    for (let x = 0; x < width && changed <= limit; x += 1) if (row[x] !== above![x]) changed += 1
+    const bytes = new Uint8Array(row.buffer, row.byteOffset, row.byteLength)
+    if (changed > limit) {
+        target.set(bytes, 1)
+        return
     }
-    let best = 0
-    for (let filter = 1; filter < 5; filter += 1) if (scores[filter]! < scores[best]!) best = filter
-    previous = row.slice()
-    return candidates[best]!
+    target[0] = 2
+    if (changed === 0) return
+    const aboveBytes = new Uint8Array(above!.buffer, above!.byteOffset, above!.byteLength)
+    for (let x = 0; x < bytes.length; x += 1) target[x + 1] = bytes[x]! - aboveBytes[x]!
 }
 
 const send = (name: string, data: Uint8Array): void => {
@@ -84,7 +60,6 @@ const send = (name: string, data: Uint8Array): void => {
     reply({ type: 'chunk', chunk: bytes }, [bytes.buffer])
 }
 
-// Emits every compressed piece as its own IDAT, then IEND once the zlib stream closes.
 const drain = async (reader: ReadableStreamDefaultReader<Uint8Array>, writer: WritableStreamDefaultWriter<BufferSource>): Promise<void> => {
     try {
         while (true) {
@@ -100,7 +75,7 @@ const drain = async (reader: ReadableStreamDefaultReader<Uint8Array>, writer: Wr
     }
 }
 
-self.addEventListener('message', async (event: MessageEvent<Request>) => {
+self.addEventListener('message', async (event: MessageEvent<PngRequest>) => {
     try {
         const request = event.data
         if (request.type === 'cancel') {
@@ -124,7 +99,7 @@ self.addEventListener('message', async (event: MessageEvent<Request>) => {
             start.set(signature)
             start.set(chunk('IHDR', header), signature.length)
             reply({ type: 'chunk', chunk: start }, [start.buffer])
-            // The platform's zlib stream: fflate 0.8.3's streaming Zlib emitted invalid distances on long flat runs.
+            // CompressionStream, not fflate 0.8.3's streaming Zlib, which emits invalid distances on long flat runs.
             const compressor = new CompressionStream('deflate')
             const writer = compressor.writable.getWriter()
             deflater = writer
@@ -139,9 +114,9 @@ self.addEventListener('message', async (event: MessageEvent<Request>) => {
             }
             const stride = width * 4
             const filtered = new Uint8Array(request.rowCount * (stride + 1))
+            const pixels = new Uint32Array(request.rows.buffer, request.rows.byteOffset, request.rowCount * width)
             for (let rowIndex = 0; rowIndex < request.rowCount; rowIndex += 1) {
-                const row = request.rows.subarray(rowIndex * stride, (rowIndex + 1) * stride)
-                filtered.set(filteredRow(row), rowIndex * (stride + 1))
+                filterRow(pixels.subarray(rowIndex * width, (rowIndex + 1) * width), filtered.subarray(rowIndex * (stride + 1), (rowIndex + 1) * (stride + 1)))
             }
             remainingRows -= request.rowCount
             await deflater.write(filtered)

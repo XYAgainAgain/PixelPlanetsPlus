@@ -1,4 +1,5 @@
-import { strToU8, Zip, ZipPassThrough } from 'fflate'
+import { strToU8 } from 'fflate'
+import { storeZip, type ArchiveEntry } from './archive'
 import { SCENE_PACKAGE_BASE_PASSES, type ExportRunner } from './contract'
 import { exportFilename } from './filenames'
 import { assertPngAdmission } from './png'
@@ -9,64 +10,6 @@ import { createExportSession, type ExportFrame } from './runtime'
 import { createBackdropRasterizer, type BackdropRasterizer } from './backdrop'
 
 const safeName = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-const FIXED_ZIP_DATE = new Date('2000-01-01T12:00:00.000Z')
-
-interface PackageEntry {
-    name: string
-    data: Blob | Uint8Array
-}
-
-const createZipBlob = async (
-    entries: readonly PackageEntry[],
-    requestId: string,
-    signal?: AbortSignal,
-    onProgress?: Parameters<ExportRunner>[1]['onProgress'],
-): Promise<Blob> => {
-    const chunks: BlobPart[] = []
-    let resolveZip: (() => void) | null = null
-    let rejectZip: ((reason: unknown) => void) | null = null
-    const completed = new Promise<void>((resolve, reject) => {
-        resolveZip = resolve
-        rejectZip = reject
-    })
-    const zip = new Zip((error, data, final) => {
-        if (error) rejectZip?.(error)
-        else {
-            chunks.push(data)
-            if (final) resolveZip?.()
-        }
-    })
-    try {
-        for (let index = 0; index < entries.length; index += 1) {
-            throwIfAborted(signal)
-            const entry = entries[index]!
-            const file = new ZipPassThrough(entry.name)
-            file.mtime = FIXED_ZIP_DATE
-            zip.add(file)
-            if (entry.data instanceof Blob) {
-                const reader = entry.data.stream().getReader()
-                while (true) {
-                    throwIfAborted(signal)
-                    const { done, value } = await reader.read()
-                    if (done) break
-                    file.push(value)
-                }
-                file.push(new Uint8Array(), true)
-            } else {
-                file.push(entry.data, true)
-            }
-            onProgress?.({ requestId, stage: 'package', completed: index + 1, total: entries.length })
-        }
-        throwIfAborted(signal)
-        zip.end()
-        await completed
-        throwIfAborted(signal)
-        return new Blob(chunks, { type: 'application/zip' })
-    } catch (error) {
-        zip.terminate()
-        throw error
-    }
-}
 
 const encodePass = async (
     request: Parameters<ExportRunner>[0],
@@ -75,16 +18,14 @@ const encodePass = async (
     options: Parameters<ExportRunner>[1],
     backdrop: BackdropRasterizer | null,
     placement: BodyPlacement | null,
-): Promise<Blob> => {
-    return encodePngBands({
-        requestId: request.id,
-        width: request.recipe.canvas.width,
-        height: request.recipe.canvas.height,
-        signal: options.signal,
-        onProgress: options.onProgress,
-        band: (startY, rowCount) => composeBand(request.recipe, frame, startY, rowCount, mode, backdrop, placement),
-    })
-}
+): Promise<Uint8Array> => new Uint8Array(await (await encodePngBands({
+    requestId: request.id,
+    width: request.recipe.canvas.width,
+    height: request.recipe.canvas.height,
+    signal: options.signal,
+    onProgress: options.onProgress,
+    band: (startY, rowCount) => composeBand(request.recipe, frame, startY, rowCount, mode, backdrop, placement),
+})).arrayBuffer())
 
 export const exportScenePackage: ExportRunner = async (request, options) => {
     if (request.format !== 'scene-package') throw new Error(`exportScenePackage cannot run ${request.format} requests.`)
@@ -101,9 +42,11 @@ export const exportScenePackage: ExportRunner = async (request, options) => {
             request.recipe.backdrop,
             request.recipe.canvas.width,
             request.recipe.canvas.height,
+            undefined,
+            options.signal,
         )
         const placement = placeRenderedBody(request.recipe, body)
-        const entries: PackageEntry[] = []
+        const entries: ArchiveEntry[] = []
         for (const pass of SCENE_PACKAGE_BASE_PASSES) {
             const usesBackdrop = pass.mode === 'composite' || pass.mode === 'background'
             entries.push({
@@ -127,7 +70,9 @@ export const exportScenePackage: ExportRunner = async (request, options) => {
             session.setIsolatedLayer(null)
         }
         throwIfAborted(options.signal)
-        const data = await createZipBlob(entries, request.id, options.signal, options.onProgress)
+        const data = storeZip(entries, options.signal, (completed, total) => {
+            options.onProgress?.({ requestId: request.id, stage: 'package', completed, total })
+        })
         return {
             files: [{ filename: exportFilename(request.recipe, 'scene-package'), mediaType: 'application/zip', data }],
             warnings: [],

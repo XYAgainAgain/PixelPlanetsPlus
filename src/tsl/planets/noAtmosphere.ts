@@ -1,51 +1,63 @@
-import { Group, Vector2 } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
-import { getMultiplier } from '../common'
+import { createLightRig } from '../lightRig'
+import { createLayerTuning } from '../knobs'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
 import { PLANETS } from '../values'
 import { createGroundLayer, createGroundUniforms } from '../layers/ground'
-import { createCratersLayer, createCratersUniforms } from '../layers/craters'
+import { craterFields, createCratersLayer, createCratersUniforms } from '../layers/craters'
+import { SEEDED_COVERS, anchoredCover } from '../covers'
 
 const [GROUND, CRATERS] = PLANETS.noAtmosphere.layers
-
-const GROUND_TIME = getMultiplier(GROUND.size, GROUND.timeSpeed) * GROUND.timeK
-const CRATERS_TIME = getMultiplier(CRATERS.size, CRATERS.timeSpeed) * CRATERS.timeK
 
 export const createNoAtmosphereUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(GROUND.pixels),
         rotation: uniform(0.0),
-        lightOrigin: uniform(new Vector2(...GROUND.lightOrigin)),
-        seed: uniform(convertSeed(rootSeed)),
+        rig: createLightRig(),
+        seed: seedUniform(rootSeed),
     }
     const ground = createGroundUniforms(GROUND, shared)
     const craters = createCratersUniforms(CRATERS, shared)
-    return { ...shared, ground, craters }
+    return { ...shared, tuning: createLayerTuning(PLANETS.noAtmosphere.layers, [0, 1]), ground, craters }
 }
 export type NoAtmosphereUniforms = ReturnType<typeof createNoAtmosphereUniforms>
 
 export const reseedNoAtmosphere = (u: NoAtmosphereUniforms, rootSeed: number): void => {
-    u.seed.value = convertSeed(rootSeed)
+    u.seed.value.set(...convertSeed(rootSeed))
 }
 
 export const updateNoAtmosphereTime = (u: NoAtmosphereUniforms, t: number): void => {
-    u.ground.time.value = t * GROUND_TIME
-    u.craters.time.value = t * CRATERS_TIME
+    const [ground, craters] = u.tuning.layers
+    u.ground.time.value = t * layerRate(ground)
+    u.craters.time.value = t * layerRate(craters)
 }
 
 export const setNoAtmosphereCustomTime = (u: NoAtmosphereUniforms, t: number): void => {
-    u.ground.time.value = t * getMultiplier(GROUND.size, GROUND.timeSpeed)
-    u.craters.time.value = t * getMultiplier(CRATERS.size, CRATERS.timeSpeed)
+    const [ground, craters] = u.tuning.layers
+    u.ground.time.value = t * getMultiplier(ground.size, ground.timeSpeed)
+    u.craters.time.value = t * getMultiplier(craters.size, craters.timeSpeed)
+}
+
+const buildNoAtmosphereLayers = (u: NoAtmosphereUniforms) => {
+    const [ground, craters] = u.tuning.layers
+    return [
+        createGroundLayer(ground, u.ground),
+        createCratersLayer(craters, u.craters, true),
+    ]
 }
 
 export const createNoAtmosphere = (rootSeed: number) => {
     const uniforms = createNoAtmosphereUniforms(rootSeed)
-    const planet = new Group()
-    const layers = [
-        createGroundLayer(GROUND, uniforms.ground),
-        createCratersLayer(CRATERS, uniforms.craters),
-    ]
-    layers.forEach((mesh, i) => { mesh.renderOrder = i })
-    planet.add(...layers)
-    return { group: planet, uniforms }
+    const knob = anchoredCover(SEEDED_COVERS.noAtmosphere, (step) => {
+        const { keep, extra } = craterFields(step)
+        uniforms.craters.keep.value = keep
+        uniforms.craters.extra.value = extra
+    })
+    return {
+        uniforms,
+        ...knob,
+        buildLayers: () => buildNoAtmosphereLayers(uniforms),
+        phasePerQuad: () => layerPhasePerQuad(uniforms.tuning.layers[1]),
+    }
 }

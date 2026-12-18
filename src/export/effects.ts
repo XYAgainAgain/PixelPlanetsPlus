@@ -2,17 +2,15 @@ import type { ExportEffectV1, SceneRecipeV2 } from './types'
 
 export const CHROMATIC_ABERRATION_ID = 'chromaticAberration'
 export const CHROMATIC_ABERRATION_VERSION = 1
-// The live filter shifts red and blue by 0.001 of the stage width (index.html, GUI.tscn's post shader).
+// Share of the stage width, as the live filter shifts (index.html, GUI.tscn's post shader)
 export const CHROMATIC_ABERRATION_FRACTION = 0.001
-/* Below this width the shift rounds to 0 whole pixels, and a sub-pixel split would smear the pixel art,
-   so the effect is unavailable (never silently dropped: the composer shows it as off, with the reason). */
+/* Below this width the split rounds to 0 px, and a sub-pixel split would smear the pixel art. */
 export const CHROMATIC_ABERRATION_MIN_WIDTH = 500
 
 export const isChromaticAberration = (effect: ExportEffectV1): boolean =>
     effect.id === CHROMATIC_ABERRATION_ID && effect.version === CHROMATIC_ABERRATION_VERSION
 
-/* The one entry the checkbox, the exporter, and the codec's flag bits all mean: a single parameterless v1.
-   Duplicates or parameters are some other writer's data, left untouched and never applied. */
+/* The single parameterless v1 entry; duplicates or parameters are another writer's data, never applied. */
 export const canonicalChromaticAberration = (effects: readonly ExportEffectV1[]): ExportEffectV1 | null => {
     const entries = effects.filter(isChromaticAberration)
     return entries.length === 1 && Object.keys(entries[0]!.parameters).length === 0 ? entries[0]! : null
@@ -33,16 +31,13 @@ export const withChromaticAberration = (effects: readonly ExportEffectV1[], enab
     ]
 }
 
-// Whole output pixels of shift for an image this wide; 0 means the effect cannot apply.
 export const chromaticAberrationOffset = (width: number): number =>
     Math.round(width * CHROMATIC_ABERRATION_FRACTION)
 
-// The shift an export of this width actually applies: 0 when the recipe leaves CA off or the image is too narrow.
 export const effectiveChromaticAberration = (recipe: SceneRecipeV2, width: number): number =>
     chromaticAberrationSetting(recipe.effects) === true ? chromaticAberrationOffset(width) : 0
 
-/* Red shifts right and blue left, like the live SVG filter. Alpha never changes so sprite silhouettes survive;
-   borrowed channels fade by the alpha ratio, and edge samples clamp so no colored border appears. */
+/* Red left, blue right, like the live SVG filter; alpha is untouched, borrowed channels fade by the alpha ratio, and edge samples clamp. */
 export const applyChromaticAberration = (
     pixels: Uint8ClampedArray,
     width: number,

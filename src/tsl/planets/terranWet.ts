@@ -1,16 +1,14 @@
-import { Group, Vector2 } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { convertSeed, createRng, deriveSeed } from '../../rng'
-import { getMultiplier } from '../common'
+import { createLightRig } from '../lightRig'
+import { createLayerTuning } from '../knobs'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
 import { createCloudLayer, createCloudUniforms } from '../layers/cloudLayer'
 import { createLandRiversLayer, createLandRiversUniforms } from '../layers/landRivers'
 import { PLANETS } from '../values'
 
 export const terranWetMetadata = PLANETS.terranWet
 const [LAND, CLOUD] = terranWetMetadata.layers
-
-const LAND_TIME = getMultiplier(LAND.size, LAND.timeSpeed) * LAND.timeK
-const CLOUD_TIME = getMultiplier(CLOUD.size, CLOUD.timeSpeed) * CLOUD.timeK
 
 const cloudCoverForSeed = (rootSeed: number): number => {
     const [lo, hi] = CLOUD.cloudCoverRange
@@ -21,40 +19,46 @@ export const createTerranWetUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(100.0),
         rotation: uniform(0.0),
-        lightOrigin: uniform(new Vector2(...LAND.lightOrigin)),
-        seed: uniform(convertSeed(rootSeed)),
+        rig: createLightRig(),
+        seed: seedUniform(rootSeed),
     }
     const land = createLandRiversUniforms(LAND, shared)
     const clouds = createCloudUniforms(CLOUD, shared)
     clouds.cloudCover.value = cloudCoverForSeed(rootSeed)
-    return { ...shared, land, clouds }
+    return { ...shared, tuning: createLayerTuning(terranWetMetadata.layers), land, clouds }
 }
 export type TerranWetUniforms = ReturnType<typeof createTerranWetUniforms>
 
 export const reseedTerranWet = (u: TerranWetUniforms, rootSeed: number): void => {
-    u.seed.value = convertSeed(rootSeed)
-    u.clouds.cloudCover.value = cloudCoverForSeed(rootSeed)
+    u.seed.value.set(...convertSeed(rootSeed))
 }
 
 export const updateTerranWetTime = (u: TerranWetUniforms, t: number): void => {
-    u.land.time.value = t * LAND_TIME
-    u.clouds.time.value = t * CLOUD_TIME
+    const [land, cloud] = u.tuning.layers
+    u.land.time.value = t * layerRate(land)
+    u.clouds.time.value = t * layerRate(cloud)
 }
 
 export const setTerranWetCustomTime = (u: TerranWetUniforms, t: number): void => {
-    u.clouds.time.value = t * getMultiplier(CLOUD.size, CLOUD.timeSpeed) * 0.5
-    u.land.time.value = t * getMultiplier(LAND.size, LAND.timeSpeed)
+    const [land, cloud] = u.tuning.layers
+    u.clouds.time.value = t * getMultiplier(cloud.size, cloud.timeSpeed) * 0.5
+    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
+}
+
+const buildTerranWetLayers = (u: TerranWetUniforms) => {
+    const [land, cloud] = u.tuning.layers
+    return [
+        createLandRiversLayer(land, u.land),
+        createCloudLayer(cloud, u.clouds),
+    ]
 }
 
 export const createTerranWet = (rootSeed: number) => {
     const uniforms = createTerranWetUniforms(rootSeed)
-    const terranWet = new Group()
-    const layers = [
-        createLandRiversLayer(LAND, uniforms.land),
-        createCloudLayer(CLOUD, uniforms.clouds),
-    ]
-    layers.forEach((mesh, i) => { mesh.renderOrder = i })
-    terranWet.add(...layers)
-
-    return { group: terranWet, uniforms }
+    return {
+        uniforms,
+        buildLayers: () => buildTerranWetLayers(uniforms),
+        phasePerQuad: () => layerPhasePerQuad(uniforms.tuning.layers[0]),
+        cover: { uniform: uniforms.clouds.cloudCover, forSeed: cloudCoverForSeed },
+    }
 }

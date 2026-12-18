@@ -1,14 +1,19 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
-import { Fn, If, Loop, distance, float, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, makeCircleNoise, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
-import type { UF, UV2 } from '../common'
+import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
+import { Fn, If, Loop, float, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
+import {
+    circleCutout, layerOctaves, layerSize, makeCircleNoise, makeFbm, pixelize, planetUv, rotateUv, spherify,
+} from '../common'
+import { createDiscMesh } from '../discMesh'
+import { createLighting } from '../lighting'
+import type { LightRig } from '../lightRig'
+import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
 export interface GasPlanetSharedUniforms {
     pixels: UF
     rotation: UF
-    lightOrigin: UV2
-    seed: UF
+    rig: LightRig
+    seed: UV3
 }
 
 export const createGasPlanetUniforms = (v: LayerValues, shared: GasPlanetSharedUniforms) => ({
@@ -25,16 +30,16 @@ export type GasPlanetUniforms = ReturnType<typeof createGasPlanetUniforms>
 
 export const createGasPlanetLayer = (v: LayerValues, u: GasPlanetUniforms): Mesh => {
     const spec = v.noise ?? { hash: 15.5453, tiling: 'simple' as const }
-    const fbm = makeFbm(v.octaves ?? 5, spec)
+    const fbm = makeFbm(layerOctaves(v, 5), spec)
     const circleNoise = makeCircleNoise(spec)
-    const size = float(v.size ?? 9.0)
+    const size = layerSize(v, 9.0)
     const timeSpeed = float(v.timeSpeed ?? 0.2)
     const rotationOffset = v.rotationOffset ?? 0.0
 
     const fragment = Fn(() => {
         const raw = planetUv().toVar()
         const uv = pixelize(raw, u.pixels).toVar()
-        const dLight = distance(uv, u.lightOrigin).toVar()
+        const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
@@ -49,15 +54,16 @@ export const createGasPlanetLayer = (v: LayerValues, u: GasPlanetUniforms): Mesh
         })
         const c = fbm(cuv.mul(size).add(cNoise).add(scroll), u.seed, size).toVar()
 
+        const d = light.distance.add(c.mul(0.2)).toVar()
         const col = vec4(u.colors[0]).toVar()
         If(c.lessThan(u.cloudCover.add(0.03)), () => { col.assign(u.colors[1]) })
-        If(dLight.add(c.mul(0.2)).greaterThan(u.lightBorder1), () => { col.assign(u.colors[2]) })
-        If(dLight.add(c.mul(0.2)).greaterThan(u.lightBorder2), () => { col.assign(u.colors[3]) })
+        If(d.greaterThan(u.lightBorder1), () => { col.assign(u.colors[2]) })
+        If(d.greaterThan(u.lightBorder2), () => { col.assign(u.colors[3]) })
 
-        return vec4(col.xyz, step(u.cloudCover, c).mul(alpha).mul(col.w))
+        return vec4(light.shade(col.xyz), step(u.cloudCover, c).mul(alpha).mul(col.w))
     })
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    return new Mesh(new PlaneGeometry(1, 1), material)
+    return createDiscMesh(material)
 }

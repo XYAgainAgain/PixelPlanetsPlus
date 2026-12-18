@@ -2,43 +2,58 @@ import type { ExportRunOutput, ExportRunner } from './contract'
 import {
     animatedFrameSize,
     createAnimatedSession,
+    encodePngBytes,
     metadataBytes,
     playbackPhases,
-    pngBlob,
     sequenceMetadata,
     throwIfAborted,
     upscaleFrame,
-    zip,
 } from './animated'
+import { storeZip, type ArchiveEntry } from './archive'
 import { effectiveChromaticAberration } from './effects'
 import { exportFilename, exportStem, sequenceFrameFilename } from './filenames'
+import { createPngWorker } from './raster'
 
 export const exportPngSequence: ExportRunner = async (request, options): Promise<ExportRunOutput> => {
     if (request.format !== 'png-sequence') throw new Error(`PNG sequence export received ${request.format}.`)
-    // Phases and metadata can reject the request, so they run before the session exists.
     const phases = playbackPhases(request)
     const scale = request.recipe.export.scale
     const size = animatedFrameSize(request)
     const chromaticOffset = effectiveChromaticAberration(request.recipe, size)
     const metadata = sequenceMetadata(request, size, size, phases)
     const { session, backdrop } = await createAnimatedSession(request, options)
-    const entries: Record<string, Uint8Array> = {}
+    const entries: ArchiveEntry[] = []
     const stem = exportStem(request.recipe, 'png-sequence')
+    let worker = null as Worker | null
+    // A terminated worker never replies, so teardown has to abort the encode still waiting on it.
+    const teardown = new AbortController()
+    const encodeSignal = options.signal ? AbortSignal.any([options.signal, teardown.signal]) : teardown.signal
+    const encodeFrame = async (index: number, pixels: Uint8ClampedArray): Promise<void> => {
+        // Made in the same turn as the encoder's listeners, so a worker load failure reaches them.
+        worker ??= createPngWorker()
+        entries[index] = { name: sequenceFrameFilename(request.recipe, index), data: await encodePngBytes(pixels, size, size, encodeSignal, worker) }
+        options.onProgress?.({ requestId: request.id, stage: 'encode', completed: index + 1, total: phases.length })
+    }
     try {
+        let encoding = Promise.resolve()
         for (let index = 0; index < phases.length; index += 1) {
             throwIfAborted(options.signal)
             const frame = await session.renderFrame(phases[index]!, { requestId: request.id, signal: options.signal })
-            const png = await pngBlob(upscaleFrame(frame, scale, backdrop, chromaticOffset))
-            entries[sequenceFrameFilename(request.recipe, index)] = new Uint8Array(await png.arrayBuffer())
-            options.onProgress?.({ requestId: request.id, stage: 'encode', completed: index + 1, total: phases.length })
+            await encoding
+            encoding = encodeFrame(index, upscaleFrame(frame, scale, backdrop, chromaticOffset))
+            // Awaited above or below; this only stops an unhandled rejection when a render fails first.
+            encoding.catch(() => {})
         }
+        await encoding
         throwIfAborted(options.signal)
-        entries[`${stem}.json`] = metadataBytes(metadata)
+        entries.push({ name: `${stem}.json`, data: metadataBytes(metadata) })
         return {
-            files: [{ filename: exportFilename(request.recipe, 'png-sequence'), mediaType: 'application/zip', data: await zip(entries, options.signal) }],
+            files: [{ filename: exportFilename(request.recipe, 'png-sequence'), mediaType: 'application/zip', data: storeZip(entries, options.signal) }],
             warnings: [],
         }
     } finally {
+        teardown.abort()
+        worker?.terminate()
         session.dispose()
     }
 }

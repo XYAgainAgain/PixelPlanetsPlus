@@ -1,16 +1,18 @@
 import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
-import { Fn, If, distance, float, floor, fract, length, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, makeRand, pixelize, planetUv, rotateUv, spherify } from '../common'
-import type { NF, NV2, UF, UV2 } from '../common'
+import { Fn, If, Loop, ceil, float, floor, fract, int, length, mix, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
+import { circleCutout, layerSize, makeRand, pixelize, planetUv, rotateUv, spherify, whereVisible } from '../common'
+import { createDiscMesh } from '../discMesh'
+import { createLighting } from '../lighting'
+import type { LightRig } from '../lightRig'
+import type { NF, NV2, NV3, UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* NoAtmosphere/Craters.gdshader: pockmarks over the ground on No atmosphere and Lava World.
-   Statement order follows the Godot fragment so reviews can diff line-by-line. */
+/* NoAtmosphere/Craters.gdshader; statement order follows Godot's fragment */
 
 export interface CratersSharedUniforms {
     rotation: UF
-    lightOrigin: UV2
-    seed: UF
+    rig: LightRig
+    seed: UV3
     pixels: UF
 }
 
@@ -18,44 +20,66 @@ export const createCratersUniforms = (v: LayerValues, shared: CratersSharedUnifo
     ...shared,
     time: uniform(0.0),
     lightBorder: uniform(v.lightBorder ?? 0.465),
+    keep: uniform(1.0),
+    extra: uniform(0.0),
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
 })
 export type CratersUniforms = ReturnType<typeof createCratersUniforms>
 
-export const createCratersLayer = (v: LayerValues, u: CratersUniforms): Mesh => {
+// Fields added on top of Godot's two at Cover 1
+const MOST_FIELDS = 6
+
+/* From coverStep: below the seed's cover Godot's two fields thin out; above it more join */
+export const craterFields = (step: number): { keep: number, extra: number } =>
+    ({ keep: Math.min(1, 1 + step), extra: Math.max(0, step) * MOST_FIELDS })
+
+/* Without `crowds` the shader is exactly Godot's */
+export const createCratersLayer = (v: LayerValues, u: CratersUniforms, crowds = false): Mesh => {
     const rand = makeRand(v.noise ?? { hash: 15.5453, tiling: 'simple' })
-    const size = float(v.size ?? 5.0)
+    const size = layerSize(v, 5.0)
     const timeSpeed = float(v.timeSpeed ?? 0.001)
     const rotationOffset = v.rotationOffset ?? 0.0
-    // Preserve each recipe's crater coarseness relative to the planet's base density.
     const pixelScale = v.pixels / 100
 
-    // Craters' own circleNoise variant: smoothstep(0.9r, r, m), not the clouds form in common.ts
-    const circleNoise = Fn(([uvIn, seed, sz]: [NV2, NF, NF]) => {
+    // smoothstep(0.9r, r, m), not common.ts's 0–r ramp
+    const circleNoise = Fn(([uvIn, seed, sz, share]: [NV2, NV3, NF, NF]) => {
         const uv = vec2(uvIn).toVar()
         const uvY = floor(uv.y).toVar()
         uv.assign(vec2(uv.x.add(uvY.mul(0.31)), uv.y))
         const f = fract(uv)
         const h = rand(vec2(floor(uv.x), uvY), seed, sz)
         const m = length(f.sub(0.25).sub(h.mul(0.5)))
-        // h hits exactly 0 in some cells; epsilon dodges WGSL's undefined smoothstep(0,0,x)
         const r = h.mul(0.25).max(0.000001)
-        return smoothstep(r.sub(r.mul(0.10)), r, m)
+        const ring = smoothstep(r.sub(r.mul(0.10)), r, m)
+        if (!crowds) return ring
+        const kept = ring.toVar()
+        If(share.lessThan(1.0), () => {
+            // Half a cell down the lattice, so cell size doesn't decide whether it stays
+            kept.assign(mix(1.0, kept, step(rand(vec2(floor(uv.x), uvY.add(0.5)), seed, sz), share)))
+        })
+        return kept
     })
 
-    // Godot's crater(): fixed 2-iteration product, offsets +11 and +12, unrolled here
-    const crater = Fn(([uvIn, seed, sz, t]: [NV2, NF, NF, NF]) => {
+    const crater = Fn(([uvIn, seed, sz, t]: [NV2, NV3, NF, NF]) => {
         const c = float(1.0).toVar()
-        c.mulAssign(circleNoise(uvIn.mul(sz).add(11.0).add(vec2(t, 0.0)), seed, sz))
-        c.mulAssign(circleNoise(uvIn.mul(sz).add(12.0).add(vec2(t, 0.0)), seed, sz))
+        // Offset before time, as in Godot; the other order moves a pixel
+        const field = (offset: NF | NV2, share: NF) => circleNoise(uvIn.mul(sz).add(offset).add(vec2(t, 0.0)), seed, sz, share)
+        c.mulAssign(field(float(11.0), u.keep))
+        c.mulAssign(field(float(12.0), u.keep))
+        if (crowds) {
+            Loop(int(ceil(u.extra)), ({ i }) => {
+                // Fractional offsets keep fields off the same lattice rows
+            c.mulAssign(field(vec2(float(i).mul(1.37), float(i).mul(0.61)).add(13.0), u.extra.sub(float(i))))
+            })
+        }
         return float(1.0).sub(c)
     })
 
     const fragment = Fn(() => {
-        // Pre-mutation reads frozen with .toVar(); see planetUnder.ts for the TSL gotcha
         const raw = planetUv().toVar()
-        const uv = pixelize(raw, u.pixels.mul(pixelScale)).toVar()
-        const dLight = distance(uv, u.lightOrigin).toVar()
+        const pixels = u.pixels.mul(pixelScale).toVar()
+        const uv = pixelize(raw, pixels).toVar()
+        const light = createLighting(uv, raw, pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
@@ -63,18 +87,21 @@ export const createCratersLayer = (v: LayerValues, u: CratersUniforms): Mesh => 
 
         const t = u.time.mul(timeSpeed).toVar()
         const c1 = crater(uv, u.seed, size, t).toVar()
-        // Shadow copy offset by (light_origin - 0.5) * 0.03 (the JS port drifted to 0.04)
-        const c2 = crater(uv.add(u.lightOrigin.sub(0.5).mul(0.03)), u.seed, size, t).toVar()
-
-        const col = vec4(u.colors[0]).toVar()
         alpha.mulAssign(step(0.5, c1))
-        If(c2.lessThan(c1.sub(float(0.5).sub(dLight).mul(2.0))), () => { col.assign(u.colors[1]) })
-        If(dLight.greaterThan(u.lightBorder), () => { col.assign(u.colors[1]) })
 
-        return vec4(col.xyz, alpha.mul(col.w))
+        return whereVisible(alpha, () => {
+            const c2 = crater(uv.add(u.rig.relief.xy.sub(0.5).mul(0.03)), u.seed, size, t).toVar()
+
+            const col = vec4(u.colors[0]).toVar()
+            If(c2.lessThan(c1.sub(float(0.5).sub(light.distance).mul(2.0))), () => { col.assign(u.colors[1]) })
+            If(light.distance.greaterThan(u.lightBorder), () => { col.assign(u.colors[1]) })
+
+            return vec4(light.shade(col.xyz), alpha.mul(col.w))
+        })
     })
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    return new Mesh(new PlaneGeometry(1, 1), material)
+    // Off the art grid, texels fall on fragment edges, which a trimmed mesh would move
+    return pixelScale === 1 ? createDiscMesh(material) : new Mesh(new PlaneGeometry(1, 1), material)
 }

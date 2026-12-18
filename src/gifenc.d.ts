@@ -7,6 +7,7 @@ declare module 'gifenc' {
         transparentIndex?: number
         delay?: number
         repeat?: number
+        dispose?: number
     }
 
     export interface GifEncoderInstance {
