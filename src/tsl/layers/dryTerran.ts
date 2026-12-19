@@ -3,7 +3,7 @@ import {
     Fn, float, int, mix, pow, smoothstep, uniform, uniformArray, vec2, vec4,
 } from 'three/tsl'
 import {
-    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, posterizeClamp, rotateUv, spherify,
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, posterizeClamp, rotateUv, spherify, tipGuard, tipSphere, wrapScroll,
 } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
@@ -41,12 +41,15 @@ export const createDryTerranLayer = (v: LayerValues, u: DryTerranUniforms): Mesh
         const uv = pixelize(raw, u.pixels).toVar()
         const alpha = circleCutout(uv).toVar()
 
-        uv.assign(spherify(uv))
+        // Unturned again after the tip, since the light reads the projected uv before the tilt
+        if (v.tip) uv.assign(rotateUv(tipSphere(uv, u.rotation, v.tip), u.rotation.negate()))
+        else uv.assign(spherify(uv))
         // Unlike PlanetUnder, light distance reads the spherified, pre-rotation uv
         const light = createLighting(uv, raw, u.pixels, u.rig, 'soft')
         uv.assign(rotateUv(uv, u.rotation))
 
-        const f = fbm(uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0)), u.seed, size).toVar()
+        const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
+        const f = fbm(v.tip ? scrolled.add(tipGuard(size)) : scrolled, u.seed, size).toVar()
 
         const dLight = smoothstep(-0.3, 1.2, light.distance).toVar()
         // Feathered so posterization can't expose the circular seams

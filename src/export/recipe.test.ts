@@ -133,9 +133,9 @@ describe('scene recipe validation', () => {
         })
 
         it('rounds every knob to the precision links carry', () => {
-            const knobs = { scale: 1.21214, detail: 0, cover: 0.4567, ringRoll: 12.6, ringPitch: -0.4, roll: 12.6, pitch: 0.4, yaw: 359.5 }
+            const knobs = { scale: 1.21214, detail: 0, cover: 0.4567, ringRoll: 12.6, ringPitch: -0.4, tip: -0.4, pivot: 359.5 }
             expect(validateSceneRecipe({ ...validRecipe(), knobs }).knobs)
-                .toEqual({ scale: 1.21, detail: 0, cover: 0.46, ringRoll: 13, ringPitch: 0, roll: 13, pitch: 0, yaw: 360 })
+                .toEqual({ scale: 1.21, detail: 0, cover: 0.46, ringRoll: 13, ringPitch: 0, tip: 0, pivot: 360 })
         })
 
         it.each([
@@ -146,9 +146,9 @@ describe('scene recipe validation', () => {
             { ...DEFAULT_KNOBS, cover: 1.01 },
             { ...DEFAULT_KNOBS, ringRoll: 361 },
             { ...DEFAULT_KNOBS, ringPitch: -91 },
-            { ...DEFAULT_KNOBS, roll: -1 },
-            { ...DEFAULT_KNOBS, pitch: 361 },
-            { ...DEFAULT_KNOBS, yaw: NaN },
+            { ...DEFAULT_KNOBS, tip: 61 },
+            { ...DEFAULT_KNOBS, pivot: 361 },
+            { ...DEFAULT_KNOBS, pivot: NaN },
             { scale: 1, detail: 0, cover: null },
         ])('rejects out-of-range knobs %o', knobs => {
             expectSceneRecipeError(() => validateSceneRecipe({ ...validRecipe(), knobs }))
@@ -156,7 +156,7 @@ describe('scene recipe validation', () => {
     })
 
     describe('lights and look', () => {
-        const light = { position: [0.38, 0.16], color: '#ff9a3c', intensity: 1.25, focus: 45, on: true } as const
+        const light = { position: [0.38, 0.16], color: '#ff9a3c', intensity: 1.25, focus: 45, falloff: 1.25, on: true } as const
         const lit = (lights: readonly LightSource[]): SceneRecipeV2 => {
             const recipe = validRecipe()
             return { ...recipe, body: withLights(recipe.body, lights) }
@@ -188,6 +188,7 @@ describe('scene recipe validation', () => {
             ['a fourth light', { lights: [light, light, light, light] }],
             ['an intensity past the slider', { lights: [{ ...light, intensity: 3.01 }] }],
             ['a focus below 0', { lights: [{ ...light, focus: -1 }] }],
+            ['a falloff past the slider', { lights: [{ ...light, falloff: 2.001 }] }],
             ['a color that is not hex', { lights: [{ ...light, color: 'red' }] }],
         ])('rejects %s', (_name, body) => {
             expectSceneRecipeError(() => validateSceneRecipe({ ...validRecipe(), body: { ...validRecipe().body, ...body } }))

@@ -185,8 +185,8 @@ describe('export preflight', () => {
     })
 
     it('refuses a preview whose canonical frame the device cannot render', () => {
-        expect(previewRefusal('gasGiant2', 2048, { maxTextureDimension2D: 4096 })).toMatch(/too big to preview/)
-        expect(previewRefusal('gasGiant2', 1024, { maxTextureDimension2D: 4096 })).toBe('')
+        expect(previewRefusal('legacyRingedGasGiant', 2048, { maxTextureDimension2D: 4096 })).toMatch(/too big to preview/)
+        expect(previewRefusal('legacyRingedGasGiant', 1024, { maxTextureDimension2D: 4096 })).toBe('')
         expect(previewRefusal('terranWet', 4096, { maxTextureDimension2D: 16384, maxWorkingBytes: 64 * 1024 ** 2 })).toMatch(/more memory/)
         // Firefox and Safari report no deviceMemory: 512 MiB budget
         const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
@@ -197,7 +197,7 @@ describe('export preflight', () => {
                 expect(previewRefusal(type, pixels, limits) === '').toBe(still.admitted)
             }
         }
-        expect(previewRefusal('gasGiant2', 2048, limits)).toBe('')
+        expect(previewRefusal('legacyRingedGasGiant', 2048, limits)).toBe('')
     })
 
     it('proposes a fit only when the fitted canvas could export', () => {

@@ -2,7 +2,7 @@ import { uniform } from 'three/tsl'
 import { convertSeed, createRng, deriveSeed } from '../../rng'
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { seedUniform } from '../common'
+import { seedUniform, turned } from '../common'
 import {
     ROCK_CUTOFF,
     createAsteroidLayer,
@@ -99,12 +99,13 @@ export const reseedLegacyAsteroid = (u: AsteroidUniforms, rootSeed: number): voi
     u.asteroid.size.value = size
 }
 
-export const updateLegacyAsteroidTime = (u: AsteroidUniforms, t: number): void => {
-    setLegacyAsteroidCustomTime(u, t - Math.floor(t))
+export const updateLegacyAsteroidTime = (u: AsteroidUniforms, t: number, pivot = 0): void => {
+    setLegacyAsteroidCustomTime(u, t - Math.floor(t), pivot)
 }
 
-export const setLegacyAsteroidCustomTime = (u: AsteroidUniforms, t: number): void => {
-    u.asteroid.spin.value = t * Math.PI * 2.0
+export const setLegacyAsteroidCustomTime = (u: AsteroidUniforms, t: number, pivot = 0): void => {
+    // Negated: the rock turns clockwise on screen as the phase rises, matching every type's Rotation arrow
+    u.asteroid.spin.value = -(pivot === 0 ? t : turned(t, pivot)) * Math.PI * 2.0
 }
 
 const buildAsteroidLayers = (u: AsteroidUniforms) => {

@@ -1,4 +1,5 @@
 import type { PlanetRuntime } from '../tsl/registry'
+import { trackball } from '../tsl/rock/pose'
 
 type Uv = { x: number, y: number }
 
@@ -6,11 +7,15 @@ export interface StageGestureHost {
     readonly stack: Pick<HTMLElement, 'addEventListener' | 'setPointerCapture' | 'releasePointerCapture' | 'hasPointerCapture'>
     readonly planet: () => PlanetRuntime
     readonly uvAt: (event: PointerEvent) => Uv | null
-    readonly tip: () => number
+    /* Degrees */
+    readonly pose: () => { tilt: number, tip: number }
+    /* While true, a drag only spins the planet */
+    readonly poseHeld: () => boolean
+    readonly tipLimits: () => readonly [number, number]
     readonly turnPhase: (delta: number) => void
     readonly turnSolid: (dx: number, dy: number) => void
-    /* Whole degrees, from a vertical drag */
-    readonly setTip: (tip: number) => void
+    /* Whole degrees, from the drag's turn across the spin */
+    readonly setPose: (pose: { tilt: number, tip: number }) => void
     readonly spun: () => void
     readonly rest: () => void
     readonly pickLight: (uv: Uv) => number | null
@@ -52,7 +57,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     // Solid body drag and flick speeds, quad widths/s: across, down
     let dragSpin: readonly [number, number] = [0, 0]
     // Unrounded so slow moves add up
-    let tipDrag = 0
+    let poseDrag: { tilt: number, tip: number } | null = null
     let momentum = 0
     let spin: readonly [number, number] = [0, 0]
 
@@ -90,7 +95,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             dragVelocity = 0
             stopCoast()
             dragSpin = [0, 0]
-            tipDrag = host.tip()
+            poseDrag = null
             spin = [0, 0]
             return
         }
@@ -126,14 +131,25 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             host.turnSolid(dx, dy)
             if (dt > 0) dragSpin = [blendFlick(dragSpin[0], dx / dt, MAX_FLICK_QUADS), blendFlick(dragSpin[1], dy / dt, MAX_FLICK_QUADS)]
         } else {
-            const dPhase = planet.dragPhase(lastDrag, uv)
+            const perTurn = planet.phasePerTurn?.()
+            let dPhase = planet.dragPhase(lastDrag, uv)
+            if (perTurn !== undefined && planet.spinPhase) {
+                // Read every move, so a lock that lands mid-drag stops the pose there
+                const held = host.poseHeld()
+                if (held) poseDrag = null
+                const shown = host.pose()
+                // The grabbed surface's distance from the turning point, so it keeps pace with the pointer
+                const radius = Math.abs(perTurn / (2 * Math.PI * planet.phasePerQuad()))
+                const turned = trackball(poseDrag ?? shown, uv.x - lastDrag.x, uv.y - lastDrag.y, host.tipLimits(), radius)
+                const next = held ? shown : { tilt: Math.round(turned.tilt) % 360, tip: Math.round(turned.tip) + 0 }
+                dPhase = planet.spinPhase(lastDrag, uv, shown, next, turned.spin)
+                if (!held) {
+                    poseDrag = turned
+                    host.setPose(next)
+                }
+            }
             host.turnPhase(dPhase)
             if (dt > 0) dragVelocity = blendFlick(dragVelocity, dPhase / dt, MAX_FLICK_QUADS * Math.abs(planet.phasePerQuad()))
-            const tip = planet.dragTip?.(lastDrag, uv) ?? 0
-            if (tip !== 0) {
-                tipDrag = Math.max(-90, Math.min(90, tipDrag + tip))
-                host.setTip(Math.round(tipDrag) + 0)
-            }
         }
         host.spun()
         lastDrag = uv

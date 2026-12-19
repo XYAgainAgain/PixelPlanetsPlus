@@ -81,6 +81,11 @@ describe('export packaging', () => {
             expect(phase).toBeCloseTo([1, 0.8, 0.6, 0.4, 0.2][index]!, 12)
         })
         expect(animationPlan(request({ direction: 'ping-pong', frameCount: 6 }), 8, 6).phases).toEqual([0, 1 / 3, 2 / 3, 1])
+        expect(playbackPhases(request({ direction: 'forward', counterclockwise: true }))).toEqual(playbackPhases(request({ direction: 'reverse' })))
+        expect(playbackPhases(request({ direction: 'reverse', counterclockwise: true }))).toEqual(playbackPhases(request({ direction: 'forward' })))
+        animationPlan(request({ direction: 'ping-pong', frameCount: 6, counterclockwise: true }), 8, 6).phases.forEach((phase, index) => {
+            expect(phase).toBeCloseTo([1, 2 / 3, 1 / 3, 0][index]!, 12)
+        })
     })
 
     it('samples each ping-pong turnaround endpoint exactly once', () => {

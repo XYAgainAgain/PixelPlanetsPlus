@@ -12,11 +12,12 @@ import { createStarUniforms, setStarCustomTime, updateStarTime } from './planets
 import { createIslandsUniforms, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
 import { createBlackHoleUniforms, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
-import { createGasGiant2Uniforms, setGasGiant2CustomTime, updateGasGiant2Time } from './planets/gasGiant2'
+import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime } from './planets/legacyRingedGasGiant'
+import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
 
 describe('planet runtime', () => {
     it('keeps translucent palette slots translucent when a hex palette is applied', () => {
-        const planet = createPlanet('Islands', 1)
+        const planet = createPlanet('Archipelago World', 1)
         const alphas = planet.palette.colors().map((color) => color.a)
         expect(alphas.some((alpha) => alpha < 1)).toBe(true)
         planet.palette.setColors(planet.palette.colors().map((color) => Color.fromHex(color.toHex())))
@@ -26,13 +27,13 @@ describe('planet runtime', () => {
     })
 
     it('keeps a pinned cover across rerolls and hands it back to the seed when released', () => {
-        const planet = createPlanet('Islands', 1)
+        const planet = createPlanet('Archipelago World', 1)
         const seeded = planet.cover()
         planet.setKnobs({ ...DEFAULT_KNOBS, cover: 0.9 })
         planet.reseed(2)
         expect(planet.cover()).toBe(0.9)
         planet.setKnobs(DEFAULT_KNOBS)
-        expect(planet.cover()).toBe(createPlanet('Islands', 2).cover())
+        expect(planet.cover()).toBe(createPlanet('Archipelago World', 2).cover())
         expect(planet.cover()).not.toBe(seeded)
     })
 
@@ -122,7 +123,7 @@ describe('planet runtime', () => {
     })
 
     it('rebuilds shaders once per drag and returns to the constant ones when it settles at the defaults', () => {
-        const planet = createPlanet('Islands', 1)
+        const planet = createPlanet('Archipelago World', 1)
         const material = () => (planet.group.children[1] as unknown as { material: unknown }).material
         const original = material()
         planet.setKnobs({ ...DEFAULT_KNOBS, scale: 2 }, false)
@@ -136,7 +137,7 @@ describe('planet runtime', () => {
     })
 
     it('rebuilds shaders only when a reroll crosses seed 1,000', () => {
-        const planet = createPlanet('Standard Star', 999)
+        const planet = createPlanet('Star', 999)
         const material = () => (planet.group.children[1] as unknown as { material: unknown }).material
         const godot = material()
         planet.reseed(1)
@@ -153,8 +154,8 @@ describe('planet runtime', () => {
         planet.reseed(3)
         expect(hexes()).toEqual(edited)
         planet.palette.reset()
-        expect(hexes()).toEqual(createPlanet('Standard Star', 3).palette.colors().map((color) => color.toHex()))
-        expect(hexes()).not.toEqual(createPlanet('Standard Star', 2).palette.colors().map((color) => color.toHex()))
+        expect(hexes()).toEqual(createPlanet('Star', 3).palette.colors().map((color) => color.toHex()))
+        expect(hexes()).not.toEqual(createPlanet('Star', 2).palette.colors().map((color) => color.toHex()))
     })
 
     it('spans one export loop of the main motion with each still turn, a whole number of times in 1,000', () => {
@@ -162,13 +163,15 @@ describe('planet runtime', () => {
         const star = createStarUniforms(1)
         const blackHole = createBlackHoleUniforms(1)
         const galaxy = createGalaxyUniforms(1)
-        const ringed = createGasGiant2Uniforms(1)
+        const ringed = createLegacyRingedGasGiantUniforms(1)
+        const gas = createGasGiantUniforms()
         const cases = [
             ['islands', (t: number) => updateIslandsTime(islands, t), (p: number) => setIslandsCustomTime(islands, p), () => islands.land.time.value],
             ['star', (t: number) => updateStarTime(star, t), (p: number) => setStarCustomTime(star, p), () => star.surface.time.value],
             ['blackHole', (t: number) => updateBlackHoleTime(blackHole, t), (p: number) => setBlackHoleCustomTime(blackHole, p), () => blackHole.disk.time.value],
             ['galaxy', (t: number) => updateGalaxyTime(galaxy, t), (p: number) => setGalaxyCustomTime(galaxy, p), () => galaxy.galaxy.time.value],
-            ['gasGiant2', (t: number) => updateGasGiant2Time(ringed, t), (p: number) => setGasGiant2CustomTime(ringed, p), () => ringed.gasLayers.time.value],
+            ['legacyRingedGasGiant', (t: number) => updateLegacyRingedGasGiantTime(ringed, t), (p: number) => setLegacyRingedGasGiantCustomTime(ringed, p), () => ringed.gasLayers.time.value],
+            ['gasGiant1', (t: number) => updateGasGiantTime(gas, t), (p: number) => setGasGiantCustomTime(gas, p), () => gas.turn.value],
         ] as const
         for (const [type, live, loop, time] of cases) {
             live(stillSpan(type))

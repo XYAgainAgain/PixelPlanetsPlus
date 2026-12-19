@@ -5,8 +5,8 @@ import { setupStageGestures, type StageGestureHost } from './stageGestures'
 const stage = () => {
     const handlers = new Map<string, (event: PointerEvent) => void>()
     const captured = new Set<number>()
-    const calls = { turns: 0, lights: 0, commits: 0, spins: 0, dragged: [] as (number | null)[] }
-    const planet = { lights: {}, phaseRate: 0.01, phasePerQuad: () => 1, dragPhase: (from: { x: number }, to: { x: number }) => to.x - from.x } as unknown as PlanetRuntime
+    const calls = { turns: 0, lights: 0, commits: 0, spins: 0, dragged: [] as (number | null)[], poses: [] as { tilt: number, tip: number }[] }
+    const planet = { lights: {}, phaseRate: 0.01, phasePerQuad: () => 1, phasePerTurn: () => 2, spinPhase: (...[, , , , spin]: number[]) => -spin / 180, dragPhase: (from: { x: number }, to: { x: number }) => to.x - from.x } as unknown as PlanetRuntime
     const host: StageGestureHost = {
         stack: {
             addEventListener: (type: string, handler: (event: PointerEvent) => void) => { handlers.set(type, handler) },
@@ -16,10 +16,12 @@ const stage = () => {
         } as unknown as StageGestureHost['stack'],
         planet: () => planet,
         uvAt: ({ clientX, clientY }) => ({ x: clientX, y: clientY }),
-        tip: () => 0,
+        pose: () => ({ tilt: 0, tip: 0 }),
+        poseHeld: () => false,
+        tipLimits: () => [-60, 60],
         turnPhase: () => { calls.turns += 1 },
         turnSolid: () => {},
-        setTip: () => {},
+        setPose: (pose) => { calls.poses.push(pose) },
         spun: () => { calls.spins += 1 },
         rest: () => {},
         pickLight: () => 7,
@@ -84,5 +86,14 @@ describe('stage gestures', () => {
         fire('pointermove', 1.3, 0.5, 16)
         expect(calls.lights).toBe(1)
         expect(calls.dragged).toEqual([7, null])
+    })
+
+    it('tips with a downward drag and stops at the type\'s limit', () => {
+        const { fire, calls } = stage()
+        fire('pointerdown', 0.5, 0.3, 0)
+        fire('pointermove', 0.5, 0.35, 16)
+        expect(calls.poses.at(-1)!.tip).toBeGreaterThan(0)
+        fire('pointermove', 0.5, 0.9, 32)
+        expect(calls.poses.at(-1)).toEqual({ tilt: 0, tip: 60 })
     })
 })

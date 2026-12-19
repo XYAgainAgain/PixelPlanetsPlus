@@ -1,5 +1,5 @@
 import {
-    Fn, If, cameraProjectionMatrix, clamp, distance, exp2, float, floor, fract, log2, max, min, mix, mod, modelViewMatrix,
+    Fn, If, cameraProjectionMatrix, clamp, distance, exp2, float, floor, fract, int, ivec2, log2, max, min, mix, mod, modelViewMatrix,
     pow, screenCoordinate, screenSize, select, vec2, vec3, vec4, vertexStage,
 } from 'three/tsl'
 import type { NF, NV2, NV3 } from './common'
@@ -11,6 +11,8 @@ const SEAM_TEXELS = 2
 const SOFTEST_WIDTH = 0.24
 // Quad units; every layer is at its darkest well before this
 const DARKEST = 4
+// Quad units added to a light's distance where a ring shades it
+const RING_SHADOW_DEPTH = 0.5
 const TINT_STEPS = 16
 // Share of each color step that dithers; 1 would pattern the whole planet
 const STEP_DITHER = 0.4
@@ -26,7 +28,7 @@ const quadFragments = (): NF => {
     return vertexStage(edge.mul(screenSize.x).mul(0.5))
 }
 
-const bayer2 = (p: NV2): NF => {
+export const bayer2 = (p: NV2): NF => {
     const c = floor(p)
     return fract(c.x.mul(0.5).add(c.y.mul(c.y).mul(0.75)))
 }
@@ -61,16 +63,16 @@ export interface Lighting {
     shade: (paletteColor: NV3) => NV3
 }
 
-/* For a body with a real surface: away replaces distance on the quad, and the dither widths use the same units. */
+/* For a body with a real surface: away replaces distance on the quad, and the dither widths use the same units. `slot` is the rig's 0–2. */
 export interface SurfaceLight {
-    away: (place: NV2) => NF
+    away: (place: NV2, slot: number) => NF
     seam: number
     softest: number
 }
 
-/* Call inside the layer's Fn at the point where it samples its light, with every uv frozen. */
+/* Call inside the layer's Fn at the point where it samples its light, with every uv frozen. `raw` must span the planet's quad 0–1 for a ring shadow. */
 export const createLighting = (
-    uv: NV2, raw: NV2, pixels: NF, rig: LightRig, edge: EdgeKind, withMean = false, surface: SurfaceLight | null = null,
+    uv: NV2, raw: NV2, pixels: NF, rig: LightRig, edge: EdgeKind, withMean = false, surface: SurfaceLight | null = null, ringShadowed = true,
 ): Lighting => {
     const threshold = ditherThreshold(raw, pixels, rig.ditherMode).toVar()
     const seam = (surface ? float(surface.seam) : float(SEAM_TEXELS).div(pixels)).toVar()
@@ -82,8 +84,22 @@ export const createLighting = (
     const tint = vec3(1.0).toVar()
     const sum = float(0.0).toVar()
 
-    const lightDistance = ({ place, color }: typeof a): NF => {
-        const toLight = surface ? surface.away(place.xy) : distance(uv, place.xy)
+    const map = ringShadowed ? rig.ringShadow : null
+    const shading = rig.ringShadowSide.greaterThan(0.0)
+    const shade = map ? vec4(0.0).toVar() : null
+    if (map && shade) {
+        const at = floor(raw.mul(rig.ringShadowSide).add(rig.ringShadowFrom)).toVar()
+        const onPlanet = raw.x.greaterThanEqual(0.0).and(raw.y.greaterThanEqual(0.0)).and(raw.x.lessThan(1.0)).and(raw.y.lessThan(1.0))
+        If(shading.and(onPlanet), () => { shade.assign(map.load(ivec2(int(at.x), int(at.y)))) })
+    }
+    const shadedBy = new Map(shade ? [[a, shade.x], [b, shade.y], [c, shade.z]] as const : [])
+
+    const lightDistance = (slot: typeof a): NF => {
+        const { place, color } = slot
+        const reach = surface ? surface.away(place.xy, rig.slots.indexOf(slot)) : distance(uv, place.xy)
+        const shaded = shadedBy.get(slot)
+        // The select keeps an unshaded distance bit for bit, whatever the compiler fuses.
+        const toLight = shaded ? select(shading, reach.add(shaded.mul(RING_SHADOW_DEPTH)), reach) : reach
         if (edge === 'none') return toLight.toVar()
         const width = place.w.mul(seam).add(color.w.mul(softest))
         const halfExtra = color.w.mul(softest.sub(seam)).mul(0.5)

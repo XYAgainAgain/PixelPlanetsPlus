@@ -30,5 +30,5 @@ export const sameLights = (left: readonly LightSource[] | null, right: readonly 
     left === right || (left !== null && right !== null && left.length === right.length && left.every((light, index) => {
         const other = right[index]!
         return near(light.position, other.position) && light.color === other.color && light.intensity === other.intensity
-            && light.focus === other.focus && light.on === other.on
+            && light.focus === other.focus && light.falloff === other.falloff && light.on === other.on
     }))

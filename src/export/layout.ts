@@ -1,5 +1,6 @@
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
-import type { PlanetKnobs } from '../tsl/settings'
+import { FRAME_MARGIN, HOST_RADIUS, outerEdge, ringFrameCells, type RingSpec } from '../tsl/ring/spec'
+import { SCENE_RANGES, type PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import type { ExportScale, Vec2 } from './types'
 
@@ -19,15 +20,13 @@ export interface SpritesheetGrid {
     frames: readonly SpritesheetRect[]
 }
 
-
-// Past 1.1 from disc center the planet goes flat black; 0.85 keeps a lit crescent.
-export const LIGHT_REACH = 0.85
-
-/* Snaps to the 4-decimal link grid, still inside `limit`. */
-export const snapLight = (light: readonly [number, number], limit: number): [number, number] => {
+/* Snaps to the 4-decimal link grid, still inside `limit` and the range links carry. */
+export const snapLight = (light: readonly [number, number], limit = Infinity): [number, number] => {
+    const [low, high] = SCENE_RANGES.lightPosition
     const scale = Math.min(1, limit / Math.hypot(light[0], light[1]))
-    let x = Math.round(light[0] * scale * 1e4)
-    let y = Math.round(light[1] * scale * 1e4)
+    const axis = (value: number): number => Math.round(Math.min(high, Math.max(low, value * scale)) * 1e4)
+    let x = axis(light[0])
+    let y = axis(light[1])
     while (Math.hypot(x, y) > limit * 1e4) {
         if (Math.abs(x) >= Math.abs(y)) x -= Math.sign(x)
         else y -= Math.sign(y)
@@ -49,12 +48,21 @@ const STAGE_HEIGHT = 2 * Math.tan((75 * Math.PI) / 360)
 
 const reach = (knobs: PlanetKnobs | undefined): number => pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
 
+/* A host's ring, shown or hidden; the frame holds it either way, so showing it never moves the planet. */
+export const ringOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): RingSpec | null =>
+    metadata.ringHost === true ? knobs?.ring ?? null : null
+
+// Planet widths across the ring's frame, before whole-cell rounding
+const ringSpan = (ring: RingSpec): number =>
+    2 * FRAME_MARGIN * Math.hypot(outerEdge(ring, { radius: HOST_RADIUS }), ring.thickness * ring.width / 2)
+
 /* World units. Only a reach-framed type reads the knobs. */
 export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number => {
     const displayScale = metadata.guiZoom === 2.5 ? 1.5 : metadata.guiZoom === 2 ? 1.25 : 1
     const requestedScale = displayScale / metadata.relativeScale
+    const ring = ringOf(metadata, knobs)
     const largestLayer = metadata.reachFrame ? 2 * reach(knobs)
-        : Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0)
+        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), ring ? ringSpan(ring) : 0)
     return Math.min(requestedScale, STAGE_HEIGHT / largestLayer) * Math.min(1, stageAspect)
 }
 
@@ -67,7 +75,8 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: P
     if (metadata.reachFrame) return 2 * Math.ceil(pixels * reach(knobs))
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
     const margin = metadata.frameOverhang ? Math.ceil(metadata.frameOverhang * pixels) + 1 : 0
-    return Math.max(1, Math.round(pixels * largest) + 2 * margin)
+    const ring = ringOf(metadata, knobs)
+    return Math.max(1, Math.round(pixels * largest) + 2 * margin, ring ? ringFrameCells(ring, pixels) : 0)
 }
 
 export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number =>

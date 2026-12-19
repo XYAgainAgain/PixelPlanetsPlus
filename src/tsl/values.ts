@@ -1,5 +1,6 @@
 import { evaporitePalette } from './planets/evaporitePalette'
 import { COLOR_SETS } from './pulsar/spec'
+import { GAS_PALETTES } from './planets/gasGiantSpec'
 import type { NoiseSpec, UF, UI } from './common'
 
 /* Deep-Fold's Godot values, from the .tscn and .gd files; a deviation carries its reason. Scene 'none' is not Godot's. */
@@ -65,6 +66,8 @@ export interface LayerValues {
     scale?: number
     // Set only by knobs.ts: live uniforms replacing the shader's size and octaves constants
     nodes?: { scale: UF, size: UF, octaves: UI, bias: UF }
+    // Set only by knobs.ts while Tip is nonzero: radians, and its presence compiles the tipped shaders
+    tip?: UF
 }
 
 export interface PlanetValues {
@@ -84,6 +87,8 @@ export interface PlanetValues {
     reachFrame?: boolean
     // Float targets a whole-turn exposure bakes the beams into; texelBytes sums all of them
     beamBake?: { largestSide: number, texelBytes: number }
+    // Takes the ring card; the body fills its quad
+    ringHost?: boolean
     legacy?: boolean
     layers: readonly LayerValues[]
 }
@@ -97,6 +102,10 @@ const PULSAR_COLORS = COLOR_SETS.lighthouse.colors.map((hex): Vec4Tuple => {
 })
 
 const EVAPORITE_COLORS = evaporitePalette(1).map(({ r, g, b, a }): Vec4Tuple => [r, g, b, a])
+const GAS_COLORS = GAS_PALETTES.sand.map((hex): Vec4Tuple => {
+    const value = Number.parseInt(hex.slice(1), 16)
+    return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255, 1]
+})
 // The four layers read one elevation field, so they share what shapes and moves it
 const PLAYA = {
     shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.34, 0.32],
@@ -105,7 +114,8 @@ const PLAYA = {
 
 export const PLANETS = {
     terranWet: {
-        name: 'Terran Wet',
+        name: 'Temperate World',
+        ringHost: true,
         scene: 'Rivers/Rivers.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -137,7 +147,8 @@ export const PLANETS = {
         ],
     },
     terranDry: {
-        name: 'Terran Dry',
+        name: 'Desert World',
+        ringHost: true,
         scene: 'DryTerran/DryTerran.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -170,7 +181,8 @@ export const PLANETS = {
         ],
     },
     islands: {
-        name: 'Islands',
+        name: 'Archipelago World',
+        ringHost: true,
         scene: 'LandMasses/LandMasses.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -214,6 +226,7 @@ export const PLANETS = {
     },
     noAtmosphere: {
         name: 'Barren',
+        ringHost: true,
         scene: 'NoAtmosphere/NoAtmosphere.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -243,6 +256,25 @@ export const PLANETS = {
     },
     gasGiant1: {
         name: 'Gas Giant',
+        ringHost: true,
+        scene: 'none',
+        relativeScale: 1.0,
+        guiZoom: 1.0,
+        layerMenu: [],
+        layers: [
+            {
+                // Size and octaves only mark Scale and Detail as live; the layer reads both knobs as uniforms.
+                node: 'Clouds', shader: 'none', quadScale: 1,
+                pixels: 100.0, lightOrigin: [0.16, 0.18], size: 2.7, octaves: 3,
+                // The Standing Giant's sand; gasGiantSpec.ts recolors each seed
+                colors: GAS_COLORS,
+            },
+        ],
+    },
+    legacyGasGiant: {
+        name: 'Legacy Gas Giant',
+        legacy: true,
+        ringHost: true,
         scene: 'GasPlanet/GasPlanet.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -274,8 +306,10 @@ export const PLANETS = {
             },
         ],
     },
-    gasGiant2: {
-        name: 'Ringed Gas Giant',
+    legacyRingedGasGiant: {
+        name: 'Legacy Ringed Gas Giant',
+        legacy: true,
+        ringHost: true,
         scene: 'GasPlanetLayers/GasPlanetLayers.tscn',
         relativeScale: 3.0,
         guiZoom: 2.5,
@@ -317,6 +351,7 @@ export const PLANETS = {
     },
     iceWorld: {
         name: 'Ice World',
+        ringHost: true,
         scene: 'IceWorld/IceWorld.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -360,6 +395,7 @@ export const PLANETS = {
     },
     lavaWorld: {
         name: 'Lava World',
+        ringHost: true,
         scene: 'LavaWorld/LavaWorld.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
@@ -468,7 +504,7 @@ export const PLANETS = {
         ],
     },
     star: {
-        name: 'Standard Star',
+        name: 'Star',
         scene: 'Star/Star.tscn',
         relativeScale: 2.0,
         guiZoom: 2.0,
@@ -526,6 +562,7 @@ export const PLANETS = {
     },
     evaporite: {
         name: 'Evaporite World',
+        ringHost: true,
         scene: 'none',
         relativeScale: 1.0,
         guiZoom: 1.0,

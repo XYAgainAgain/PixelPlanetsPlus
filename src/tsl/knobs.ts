@@ -12,6 +12,13 @@ export const ringPerspective = (pitch: number, standing: number): number => {
     return pitch < 0 ? -squash : squash
 }
 
+/* A squash that bakes in a viewing angle, taken as 1 / sin(elevation) and leaned by Tip degrees; Tip 0 keeps it exactly */
+export const tippedSquash = (standing: number, tip: number): number => {
+    if (tip === 0) return standing
+    const seen = Math.asin(1 / standing) * 180 / Math.PI + tip
+    return 1 / Math.sin(Math.min(90, Math.max(1, seen)) * Math.PI / 180)
+}
+
 export const shownCover = (seededThreshold: number): number => hundredths(1 - seededThreshold)
 
 /* A pin equal to the seed's shown cover keeps the exact threshold, so rounding never moves a cloud */
@@ -50,10 +57,15 @@ export const createLayerTuning = <const T extends readonly LayerValues[]>(base: 
         }
     })
     const seededBase = base.map((layer) => ({ ...layer, ...(layer.noise && { noise: { ...layer.noise, seeded: true } }) }))
+    const tip = uniform(0.0)
     let active = false
     let seeded = false
+    let tipped = false
     return {
-        get layers() { return (active ? live : seeded ? seededBase : base) as TunedLayers<T> },
+        get layers() {
+            const chosen = active ? live : seeded ? seededBase : base
+            return (tipped ? chosen.map((layer) => ({ ...layer, tip })) : chosen) as TunedLayers<T>
+        },
         setSeed: (rootSeed) => {
             if (!seedsNoise || seeded === !isGodotSeed(rootSeed)) return false
             seeded = !seeded
@@ -62,6 +74,7 @@ export const createLayerTuning = <const T extends readonly LayerValues[]>(base: 
         },
         set: (knobs, settled) => {
             scale.value = knobs.scale
+            tip.value = knobs.tip * Math.PI / 180
             const sizeRef = reference < 0 ? 0 : scaledSize(base[reference]!.size!, knobs.scale)
             const cellsRef = Math.max(1, Math.round(sizeRef))
             live.forEach((layer, index) => {
@@ -78,8 +91,10 @@ export const createLayerTuning = <const T extends readonly LayerValues[]>(base: 
                 layer.nodes.bias.value = octaveBias(octaves, layer.octaves)
             })
             const wanted = knobs.scale !== 1 || knobs.detail !== 0 || (active && !settled)
-            if (wanted === active) return false
+            const wantedTip = knobs.tip !== 0 || (tipped && !settled)
+            if (wanted === active && wantedTip === tipped) return false
             active = wanted
+            tipped = wantedTip
             return true
         },
     }

@@ -4,12 +4,14 @@ import { ditherModeOf, withLights } from '../export/sceneLook'
 import { openingZoom } from '../export/openingZoom'
 import type { SceneRecipeV2 } from '../export/types'
 import {
-    DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, type DitherMode, type LightSource,
+    DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, type DitherMode, type LightSource, tipLimits,
 } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
-import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
+import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
+import { CURVED_KEYS, CURVES, PALETTES, SEEDED_FIT, ringsFit, seededRing, standingRing } from '../tsl/ring/spec'
 import { createRng } from '../rng'
-import { ShareLinkError, decodeShare, encodeShare, typeField, type SharedWorld } from './codec'
+import { DEFAULT_GAS, GAS_PRESETS, keepLocked, seededGiant, seededGiantRing } from '../tsl/planets/gasGiantSpec'
+import { ShareLinkError, decodeShare, defaultWorld, encodeShare, typeField, type SharedWorld } from './codec'
 import { codeLink, readShareLink, worldLink } from './links'
 import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
 import { MAX_PAYLOAD, createReader, createWriter } from './stream'
@@ -42,14 +44,14 @@ const draft = (type: PlanetTypeId, seed: number, edits: Partial<SceneRecipeV2> =
         ? { speed, aberration: liveFringes, framed, livePhase, liveDither: liveDither ?? ditherModeOf(recipe), recipe }
         : { speed, aberration: fringes, framed, recipe }
 }
-// Automatic zoom unless the fixture gives export settings; a differing zoom counts as picked.
+// Automatic zoom unless the fixture gives export settings; a differing zoom counts as picked. A link's frame turns with its speed.
 const world = (...args: Parameters<typeof draft>): SharedWorld => {
     const made = draft(...args)
     const { recipe } = made
     const automatic = openingZoom(recipe.celestialType, recipe.pixels, recipe.canvas, recipe.knobs)
     const settings = args[2]?.export ? recipe.export : { ...recipe.export, scale: automatic }
     const picked = settings.zoomPicked || settings.scale !== automatic
-    return { ...made, recipe: { ...recipe, export: { ...settings, ...(picked && { zoomPicked: true }) } } }
+    return { ...made, recipe: { ...recipe, export: { ...settings, ...(picked && { zoomPicked: true }), ...(made.speed > 0 && { counterclockwise: true }) } } }
 }
 
 // Mirrors DIGITS in stream.ts
@@ -64,7 +66,7 @@ const roundTrip = (source: SharedWorld): string => {
 }
 
 const light = (position: readonly [number, number], edits: Partial<LightSource> = {}): LightSource =>
-    ({ position, color: '#ffffff', intensity: 1, focus: 20, on: true, ...edits })
+    ({ position, color: '#ffffff', intensity: 1, focus: 20, falloff: 0.5, on: true, ...edits })
 const THREE_LIGHTS = [
     light([-0.2134, -0.1987], { color: '#ffe2b0', intensity: 1.35, focus: 45 }),
     light([0.3821, 0.1604], { color: '#ff9a3c', intensity: 0.8, focus: 60 }),
@@ -89,17 +91,80 @@ const BUSY_EXPORT: Partial<SceneRecipeV2> = {
 describe('share payloads', () => {
     // A changed payload here breaks every link and code already shared.
     it.each([
-        ['1 default planet', world('islands', 149804), 'JSmau'],
-        ['2 typical', world('lavaWorld', 149804, { pixels: 256, knobs: { ...DEFAULT_KNOBS, scale: 1.5 } }, { rotation: 23 }), '5oDcBGRT8Ei'],
-        ['2b typical, odd pixels', world('lavaWorld', 149804, { pixels: 180, knobs: { ...DEFAULT_KNOBS, scale: 1.5 } }, { rotation: 23 }), 'NzMCjSsasrfc'],
-        ['3 custom palette', world('islands', 149804, { palette: [custom(14)] }), '1pbTnShzGMWrPCoJcfiMdBYmtOf2ScIvOfH9an7NYkrooZDVwAbgRutZcNVMQqBM'],
-        ['3b random palette', world('islands', 149804, { palette: [randomPalettes('islands', 149804, 5)[4]!.map(hex)] }), 'Ke5qHTd2'],
-        ['3c two colors edited', world('islands', 149804, { palette: [defaultColors('islands', 149804).map((color, index) => hex(index === 3 ? 0x123456 : index === 9 ? 0xabcdef : color))] }), '1Qs6Eqb6KAdiCf76Iq'],
-        ['4 three lights', world('islands', 149804, {}, { light: null, lights: THREE_LIGHTS }), '123tG3UBN3wbuccCjokEjnVWP8KZ1dTN1meQ8vKuH8SkS'],
-        ['5a everything, live', world('islands', 149804, ISLAND_EDITS, { rotation: 23, phase: 0.1234, light: null, lights: THREE_LIGHTS }, { speed: 0, fringes: false }), 'wPlE1ZibkAJgftfb4mqrybktQdot9yE3yzZxiGFuABBrzFk2Xfu3sg8ETH8fAw3IK8dAZFDSKlasxa0F6ecAlXjduhnFL2xFBwvqYyAZtejWcsHStDdK5xpJ5ZnbGPwVM1dyGGt7o'],
-        ['5b everything, composer', world('islands', 149804, { ...ISLAND_EDITS, ...BUSY_EXPORT }, { center: [0.4321, 0.6], rotation: 23, phase: 0.1234, light: null, lights: THREE_LIGHTS }, { speed: 0.35, framed: true, fringes: false }), '5eX4nNuyhxootAGY44fFd2YPOevotW0l0zNEuRrB6YU0xgcpJjQyTatfwyKdPJCCWIIOkfIAYLjuhHx7X3WkrOVyoYUq1Q1EpscaEc6otjcSWBtjtXVbHoEG9d1nsfUVSWg9w50uCtzWOJhouxSpxiM4ueKc0AXfWfIG'],
+        ['1 default planet', defaultWorld('islands', 149804), 'JSmav'],
+        ['2 typical', world('lavaWorld', 149804, { pixels: 256, knobs: { ...DEFAULT_KNOBS, scale: 1.5 } }, { rotation: 23 }), '3KJawCfeUcvkAAqlt'],
+        ['2b typical, odd pixels', world('lavaWorld', 149804, { pixels: 180, knobs: { ...DEFAULT_KNOBS, scale: 1.5 } }, { rotation: 23 }), 'DjsuWKJzCDq1DjnLKb'],
+        ['3 custom palette', world('islands', 149804, { palette: [custom(14)] }), '4vDoiSBFORf5TLR3JbuhikRJEAgvyjLS4iNHqoYcmPuSl5X3y1l8Wo3Fgvrn6lV7ziwpMWS0H'],
+        ['3b random palette', world('islands', 149804, { palette: [randomPalettes('islands', 149804, 5)[4]!.map(hex)] }), '1iU73tUcTqUPMHbLLl'],
+        ['3c two colors edited', world('islands', 149804, { palette: [defaultColors('islands', 149804).map((color, index) => hex(index === 3 ? 0x123456 : index === 9 ? 0xabcdef : color))] }), '4ZPRzAuh9Qx2LSJlktEK4IoqZwf'],
+        ['4 three lights', world('islands', 149804, {}, { light: null, lights: THREE_LIGHTS }), '5NwKfrmu8c4qaFEN61LTezN0UqSVbtulcbvELWdYSGcnkpfhxnQbon'],
+        ['5a everything, live', world('islands', 149804, ISLAND_EDITS, { rotation: 23, phase: 0.1234, light: null, lights: THREE_LIGHTS }, { speed: 0, fringes: false }), 'FyMV9QZnAFVdVJlMpwptzvzK06QLISU2oj5IvpembsSlmDpcLM53DAn9vd81WH1OmcLsvKbi9QAqVdPzjCnSvcyjgszpVqucqBF1TBILq0EG3Cs6g3F2Dwbr9VqbTucOChK1UKa9JZJ7B'],
+        ['5b everything, composer', world('islands', 149804, { ...ISLAND_EDITS, ...BUSY_EXPORT }, { center: [0.4321, 0.6], rotation: 23, phase: 0.1234, light: null, lights: THREE_LIGHTS }, { speed: 0.35, framed: true, fringes: false }), '1bUzeHmZvB9Dpua46FAoleg0LWR5j0mmvTfdwiRCAnoKb9bsiszP32vx4O8tdOLpGtqhgAS21xCrcECHNpvvAcSGqZK5N1te0QdwSL9mYVzCGTYu556sRQYCJkMePg1YfceR0w0SvAAOZFBvaRiDus3GYWQpUX2FklRoGh5V'],
     ])('keeps %s', (_name, source, payload) => {
         expect(roundTrip(source)).toBe(payload)
+    })
+
+    it('keeps a ring to its exact values, and drops one from a type without a ring', () => {
+        const ring = { ...standingRing(), roll: 33, pitch: -12, speed: -0.4, colors: PALETTES.ice }
+        const ringed = world('legacyRingedGasGiant', 149804, { knobs: { ...DEFAULT_KNOBS, ring } })
+        roundTrip(ringed)
+        const read = decodeShare(encodeShare(ringed)).recipe.knobs!.ring!
+        expect([read.distance, read.width, read.scale]).toEqual([0.238, 0.843, 0.0714])
+        expect(decodeShare(encodeShare(world('star', 5, { knobs: { ...DEFAULT_KNOBS, ring } }))).recipe.knobs).toBeUndefined()
+        expect(() => encodeShare(world('islands', 1, { knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 8.01 } } }))).toThrow(RangeError)
+    })
+
+    it('opens a Gas Giant and a Pulsar as their seed\'s, and keeps knobs, a removed ring, and the legacy giants', () => {
+        const hexes = (seed: number) => defaultColors('gasGiant1', seed).map(hex)
+        for (let seed = 0; seed < 300; seed += 1) {
+            const opened = defaultWorld('gasGiant1', seed)
+            roundTrip(opened)
+            const giant = seededGiant(seed)
+            expect(opened.recipe.knobs).toMatchObject({ gas: giant.gas, scale: giant.scale, detail: giant.detail, tip: giant.tip, cover: null })
+            expect([opened.recipe.body.rotation, opened.recipe.knobs?.ring ?? null]).toEqual([giant.tilt, seededGiantRing(seed, hexes(seed))])
+            roundTrip(defaultWorld('pulsar', seed))
+            expect(defaultWorld('pulsar', seed).recipe.knobs?.pulsar).toEqual(seededPulsar(seed))
+            // A seeded ring on any host stays inside its sliders, and its frame inside the texture ceiling.
+            const ring = seededRing(seed, hexes(seed), { equatorial: seed % 2 === 0, pitch: 12, on: true, shadow: true })
+            roundTrip(world('islands', seed, { knobs: { ...DEFAULT_KNOBS, ring } }))
+            expect(ringsFit([ring], SEEDED_FIT.pixels, SEEDED_FIT.cells)).toBe(true)
+        }
+        // A locked section keeps its knobs through a roll or a preset.
+        const kept = { ...DEFAULT_GAS, bands: 3, storm: 0.9 }
+        const next = seededGiant(9).gas
+        const bandKeys = ['bands', 'banding', 'curl', 'swirls', 'swirlSize', 'streaks', 'contrast', 'haze'] as const
+        const bandsOf = (gas: typeof next) => Object.fromEntries(bandKeys.map((key) => [key, gas[key]]))
+        expect(keepLocked(next, kept, (section) => section === 'bands')).toEqual({ ...next, ...bandsOf(kept) })
+        expect(keepLocked(next, kept, (section) => section !== 'bands')).toEqual({ ...kept, ...bandsOf(next) })
+        expect(keepLocked(next, undefined, () => true)).toBe(next)
+        const standing = GAS_PRESETS['Standing Giant']
+        const gas = { ...DEFAULT_GAS, bands: 24, swirlSize: 0.35, stormLon: -180, poleSides: 6 }
+        roundTrip(world('gasGiant1', 5, { knobs: { ...DEFAULT_KNOBS, gas, tip: -90 } }))
+        roundTrip(world('gasGiant1', 5, { knobs: { ...DEFAULT_KNOBS, gas } }))
+        for (const ring of [{ ...standing.ring!, equatorial: false, roll: 15, pitch: 20 }, { ...standing.ring!, on: false }]) {
+            roundTrip(world('gasGiant1', 5, { knobs: { ...DEFAULT_KNOBS, ring } }, { rotation: 320 }))
+        }
+        // Absent knobs are the fixed defaults, not the seed's.
+        expect(decodeShare(roundTrip(world('gasGiant1', 5))).recipe.knobs).toBeUndefined()
+        expect(() => encodeShare(world('gasGiant1', 5, { knobs: { ...DEFAULT_KNOBS, gas: { ...gas, poleSides: 2 } } }))).toThrow(RangeError)
+        expect(decodeShare(encodeShare(world('islands', 5, { knobs: { ...DEFAULT_KNOBS, gas } }))).recipe.knobs).toBeUndefined()
+        for (const type of ['legacyGasGiant', 'legacyRingedGasGiant'] as const) roundTrip(world(type, 5))
+    })
+
+    it('keeps every ring slider position exactly, the smallest nonzero ones included', () => {
+        for (const key of CURVED_KEYS) {
+            for (let position = key === 'speed' ? -1000 : 0; position <= 1000; position += 1) {
+                const ring = { ...standingRing(), [key]: CURVES[key].read(position) }
+                const source = draft('legacyRingedGasGiant', 1, { knobs: { ...DEFAULT_KNOBS, ring } })
+                expect(decodeShare(encodeShare(source)).recipe.knobs?.ring?.[key]).toBe(ring[key])
+                expect(validateSceneRecipe(source.recipe).knobs?.ring?.[key]).toBe(ring[key])
+            }
+        }
+    })
+
+    it('still reads a version 0 link', () => {
+        // Version 0 has no seeded pose, Scale, Detail, or Rotation.
+        expect(decodeShare('JSmau')).toEqual(world('islands', 149804))
     })
 
     it('reopens a framed pulsar at the zoom it was shared with, after its knobs round', () => {
@@ -145,29 +210,33 @@ describe('share payloads', () => {
             const names = layerNames(type)
             for (let hidden = 1; hidden < 2 ** names.length; hidden += 1) check({ layers: names.map((id, index) => ({ id, visible: !(hidden & 1 << index) })) })
 
-            const { solid, ring, scale, detail } = abilitiesOf(type)
+            const { ring, scale, detail } = abilitiesOf(type)
             const usable: (keyof typeof KNOB_LIMITS)[] = [
                 ...(scale ? ['scale' as const] : []), ...(detail ? ['detail' as const] : []), ...(seededCover(type, 42) === null ? [] : ['cover' as const]),
-                ...(ring ? ['ringRoll', 'ringPitch'] as const : []), ...(solid ? ['roll', 'pitch', 'yaw'] as const : []),
+                ...(ring ? ['ringRoll', 'ringPitch'] as const : []), 'pivot',
             ]
             for (const key of usable) for (const value of KNOB_LIMITS[key]) if (value !== DEFAULT_KNOBS[key]) check({ knobs: { ...DEFAULT_KNOBS, [key]: value } })
+            const [lowTip, highTip] = tipLimits(type)
+            for (const tip of [lowTip, highTip, 7]) if (tip !== 0 && tip >= lowTip && tip <= highTip) check({ knobs: { ...DEFAULT_KNOBS, tip } })
             if (type === 'pulsar') {
                 const pulsar = (edits: Partial<PulsarKnobs>) => check({ knobs: { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, ...edits } } })
                 for (const style of STYLE_IDS) if (style !== DEFAULT_PULSAR.style) pulsar({ style })
                 for (const key of NUMBER_KNOBS) for (const value of RANGES[key].slice(0, 2)) if (value !== DEFAULT_PULSAR[key]) pulsar({ [key]: value })
-                for (const name of LOOK_NAMES) if (!samePulsar(lookOf(name, 0).knobs, DEFAULT_PULSAR)) pulsar(lookOf(name, 0).knobs)
+                for (const name of LOOK_NAMES) if (!samePulsar(lookOf(name).knobs, DEFAULT_PULSAR)) pulsar(lookOf(name).knobs)
                 pulsar({ spin: 716, star: 0.095, beamWidth: 17 })
             }
 
             if (standingLight(type)) {
                 for (const value of [0, 1]) check({ look: { drama: value, tintStrength: value, highlight: value } })
-                for (const reach of [-0.85, 0.85]) check({}, { light: [reach, 0] })
+                for (const reach of [-0.85, 0.85, 1.6384, -1000]) check({}, { light: [reach, 0] })
                 const [dim, bright] = LIGHT_LIMITS.intensity
+                const [none, steep] = LIGHT_LIMITS.falloff
                 for (const lights of [
                     [],
                     [light([0, 0.85], { on: false })],
                     [light([0, 0], { intensity: dim, focus: LIGHT_LIMITS.focus[0] }), light([0, 0], { intensity: bright, focus: LIGHT_LIMITS.focus[1] })],
                     Array.from({ length: MAX_LIGHTS }, () => light([0.0001, -0.0001], { color: '#000000' })),
+                    [light([0.2, 0], { falloff: none }), light([12.3456, -999.9999], { falloff: steep }), light([1000, 1.6383])],
                 ]) check({}, { light: null, lights })
             }
         }
@@ -228,7 +297,7 @@ describe('share payloads', () => {
         const same = (edits: Partial<SceneRecipeV2>, body: Partial<SceneRecipeV2['body']> = {}) => { expect(encodeShare(world('terranWet', 42, edits, body))).toBe(plain) }
         const standing = standingLight('terranWet')!
         same({ knobs: DEFAULT_KNOBS, look: DEFAULT_LOOK, ditherMode: DEFAULT_DITHER })
-        same({ knobs: { ...DEFAULT_KNOBS, ringRoll: 90, yaw: 12 } })
+        same({ knobs: { ...DEFAULT_KNOBS, ringRoll: 90 } })
         same({ palette: [defaultColors('terranWet', 42).map((color) => hex(color).toUpperCase())] })
         same({}, { light: null, lights: [light([standing[0] / 1e4, standing[1] / 1e4], { color: '#FFFFFF' })] })
         same({}, { rotation: 0.4, center: [0.2, 0.2] })
@@ -281,7 +350,7 @@ describe('share payloads', () => {
             while (types.length < 15) types.push(`unused${types.length}`)
             types.push('madeUp')
             const made = 'madeUp' as PlanetTypeId
-            expect(roundTrip(world(made, 149804))).toHaveLength(7)
+            expect(roundTrip(defaultWorld(made, 149804))).toHaveLength(7)
             roundTrip(world(made, 149804, { pixels: 256, knobs: { ...DEFAULT_KNOBS, scale: 1.5 } }, { rotation: 23 }))
         } finally {
             types.length = shipped
@@ -317,15 +386,16 @@ describe('share payloads', () => {
     it('refuses to write what no control can produce', () => {
         for (const source of [
             world('islands', -1), world('islands', 1.5), world('islands', 1, { pixels: 4096 }), world('islands', 1, {}, { rotation: NaN }),
-            world('islands', 1, {}, { light: [2, 0] }), world('islands', 1, { palette: [['#fff']] }), world('islands', 1, { dither: true, ditherMode: 'noise' as never }),
+            world('islands', 1, {}, { light: [1000.0001, 0] }), world('islands', 1, { palette: [['#fff']] }), world('islands', 1, { dither: true, ditherMode: 'noise' as never }),
             world('islands', 1, { effects: [{ id: 'bloom', version: 1, enabled: true, parameters: {} }] }),
             world('islands', 1, { canvas: { width: 32_768, height: 32_768 } }, {}, { framed: true }),
             world('islands', 1, { export: { ...world('islands', 1).recipe.export, scale: 5 as never, zoomPicked: true } }, {}, { framed: true }),
             // Each of these would round back into range, so the range check must come first.
             world('islands', 1, {}, { rotation: -0.4 }), world('islands', 1, {}, { rotation: 360.4 }), world('islands', 1, {}, {}, { speed: 2.01 }),
             world('islands', 1, { knobs: { ...DEFAULT_KNOBS, cover: -0.01 } }), world('islands', 1, { knobs: { ...DEFAULT_KNOBS, cover: -0.001 } }),
-            world('islands', 1, { knobs: { ...DEFAULT_KNOBS, scale: 3.004 } }), world('asteroid', 1, { knobs: { ...DEFAULT_KNOBS, yaw: 360.4 } }),
-            world('islands', 1, {}, { light: null, lights: [light([0, 0], { intensity: 3.001 })] }), world('islands', 1, { look: { ...DEFAULT_LOOK, drama: -0.001 } }),
+            world('islands', 1, { knobs: { ...DEFAULT_KNOBS, scale: 3.004 } }), world('asteroid', 1, { knobs: { ...DEFAULT_KNOBS, pivot: 360.4 } }), world('islands', 1, { knobs: { ...DEFAULT_KNOBS, tip: 61 } }),
+            world('islands', 1, {}, { light: null, lights: [light([0, 0], { intensity: 3.001 })] }),
+            world('islands', 1, {}, { light: null, lights: [light([0, 0], { falloff: 2.001 })] }), world('islands', 1, { look: { ...DEFAULT_LOOK, drama: -0.001 } }),
             world('islands', 1, { backdrop: { base: { kind: 'gradient', phase: 1.00001 }, stars: null } }),
             world('islands', 1, { backdrop: { base: { kind: 'transparent' }, stars: { ...starsFor(1), starScale: 0.24999 } } }),
         ]) expect(() => encodeShare(source)).toThrow(RangeError)
@@ -348,7 +418,7 @@ describe('damaged payloads', () => {
     it.each([
         ['nothing', ''], ['a space', 'abc de'], ['a hyphen', 'abc-de'], ['an emoji', 'abc😀'], ['percent codes', '%00%00'], ['one digit', '0'], ['zeros', '00000'],
         ['a leading zero', `0${typical}`], ['a repeated end', typical + typical],
-        ['another version', built((writer) => { header(writer, 1); writer.flag(false) })],
+        ['another version', built((writer) => { header(writer, 2); writer.flag(false) })],
         ['another type', built((writer) => { header(writer, 0, 15); writer.flag(false) })],
         ['no end', built((writer) => { header(writer) })],
         ['an extra bit', built((writer) => { header(writer); writer.flag(false); writer.flag(false) })],

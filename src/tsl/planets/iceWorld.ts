@@ -2,7 +2,7 @@ import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform, turned } from '../common'
 import { PLANETS } from '../values'
 import { createPlanetUnderLayer, createPlanetUnderUniforms } from '../layers/planetUnder'
 import { createLakesLayer, createLakesUniforms } from '../layers/lakes'
@@ -14,7 +14,7 @@ export const createIceWorldUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(LAND.pixels),
         rotation: uniform(0.0),
-        rig: createLightRig(),
+        rig: createLightRig(true),
         seed: seedUniform(rootSeed),
     }
     const land = createPlanetUnderUniforms(LAND, shared)
@@ -28,18 +28,18 @@ export const reseedIceWorld = (u: IceWorldUniforms, rootSeed: number): void => {
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-export const updateIceWorldTime = (u: IceWorldUniforms, t: number): void => {
+export const updateIceWorldTime = (u: IceWorldUniforms, t: number, pivot = 0): void => {
     const [land, lakes, clouds] = u.tuning.layers
-    u.land.time.value = t * layerRate(land)
-    u.lakes.time.value = t * layerRate(lakes)
-    u.clouds.time.value = t * layerRate(clouds)
+    u.land.time.value = pivot === 0 ? t * layerRate(land) : t * layerRate(land) + pivot * getMultiplier(land.size, land.timeSpeed)
+    u.lakes.time.value = pivot === 0 ? t * layerRate(lakes) : t * layerRate(lakes) + pivot * getMultiplier(lakes.size, lakes.timeSpeed)
+    u.clouds.time.value = pivot === 0 ? t * layerRate(clouds) : t * layerRate(clouds) + pivot * getMultiplier(clouds.size, clouds.timeSpeed)
 }
 
-export const setIceWorldCustomTime = (u: IceWorldUniforms, t: number): void => {
+export const setIceWorldCustomTime = (u: IceWorldUniforms, t: number, pivot = 0): void => {
     const [land, lakes, clouds] = u.tuning.layers
-    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
-    u.lakes.time.value = t * getMultiplier(lakes.size, lakes.timeSpeed)
-    u.clouds.time.value = t * getMultiplier(clouds.size, clouds.timeSpeed)
+    u.land.time.value = pivot === 0 ? t * getMultiplier(land.size, land.timeSpeed) : turned(t, pivot) * getMultiplier(land.size, land.timeSpeed)
+    u.lakes.time.value = pivot === 0 ? t * getMultiplier(lakes.size, lakes.timeSpeed) : turned(t, pivot) * getMultiplier(lakes.size, lakes.timeSpeed)
+    u.clouds.time.value = pivot === 0 ? t * getMultiplier(clouds.size, clouds.timeSpeed) : turned(t, pivot) * getMultiplier(clouds.size, clouds.timeSpeed)
 }
 
 const buildIceWorldLayers = (u: IceWorldUniforms) => {

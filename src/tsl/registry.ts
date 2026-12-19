@@ -1,8 +1,9 @@
 import { Group, Mesh, type Camera, type Material, type Object3D, type Vector4, type WebGPURenderer } from 'three/webgpu'
+import { bodyFrameCells, tiltRadians } from '../export/layout'
 import { Color } from '../palette'
 import { createPaletteController, type PaletteController, type PaletteTarget } from '../paletteSystem'
 import { DEFAULT_KNOBS, coverThreshold, shownCover, type LayerTuning, type PlanetKnobs } from './knobs'
-import { layerPhasePerQuad } from './common'
+import { SPHERE_CENTER_SLOPE, discTurns, layerPhasePerQuad, surfaceX } from './common'
 import { trimDisc } from './discMesh'
 import {
     DEFAULT_DITHER, DEFAULT_LOOK, DITHER_MODES, MAX_LIGHTS, defaultLight, writeLightRig,
@@ -10,13 +11,17 @@ import {
 } from './lightRig'
 import type { PlanetValues } from './values'
 import type { SolidBody } from './rock/body'
+import { createRingSystem, type RingSystem } from './ring/system'
 import { createAsteroid, asteroidMetadata } from './planets/asteroid'
 import { createBlackHole, blackHoleMetadata, reseedBlackHole, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { createEvaporite, reseedEvaporite, setEvaporiteCustomTime, updateEvaporiteTime } from './planets/evaporite'
 import { evaporitePalette } from './planets/evaporitePalette'
 import { createGalaxy, galaxyMetadata, reseedGalaxy, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
-import { createGasGiant1, gasGiant1Metadata, reseedGasGiant1, setGasGiant1CustomTime, updateGasGiant1Time } from './planets/gasGiant1'
-import { createGasGiant2, gasGiant2Metadata, reseedGasGiant2, setGasGiant2CustomTime, updateGasGiant2Time } from './planets/gasGiant2'
+import { GAS_GIANT_SPAN, createGasGiant, gasGiantMetadata, reseedGasGiant, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
+import { createLegacyGasGiant, legacyGasGiantMetadata, reseedLegacyGasGiant, setLegacyGasGiantCustomTime, updateLegacyGasGiantTime } from './planets/legacyGasGiant'
+import {
+    createLegacyRingedGasGiant, legacyRingedGasGiantMetadata, reseedLegacyRingedGasGiant, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime,
+} from './planets/legacyRingedGasGiant'
 import { createIceWorld, reseedIceWorld, setIceWorldCustomTime, updateIceWorldTime } from './planets/iceWorld'
 import { createIslands, reseedIslands, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
 import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWorldTime } from './planets/lavaWorld'
@@ -31,6 +36,12 @@ import { PLANETS, type PlanetTypeId } from './values'
 export interface QuadPoint {
     readonly x: number
     readonly y: number
+}
+
+/* Degrees, as the pose store keeps them */
+export interface Tilted {
+    readonly tilt: number
+    readonly tip: number
 }
 
 interface NumberUniform {
@@ -68,6 +79,11 @@ export interface PlanetRuntime {
     phasePerQuad: () => number
     // Phase per second at Speed 0.1
     phaseRate: number
+    /* Phase of one turn about the spin axis; absent on a body that turns in the picture plane */
+    phasePerTurn?: () => number
+    /* Phase for a drag between two quad points while the pose goes from `before` to `after`; `spin` is the trackball's
+       turn about the axis in degrees. Present with phasePerTurn. */
+    spinPhase?: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => number
     setLayerVisible: (index: number, visible: boolean) => void
     palette: PaletteController
     /* Grows with every picture change except pixels, rotation, or time */
@@ -75,9 +91,11 @@ export interface PlanetRuntime {
     // Only on a body that turns in 3D under a drag, where dragPhase and phasePerQuad don't apply
     solid?: SolidBody
     /* Runs before each render into a side×side target, after time, tilt, and pixels are set; no timing means a still */
-    prepareFrame?: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming) => void
-    // Degrees
-    dragTip?: (from: QuadPoint, to: QuadPoint) => number
+    prepareFrame?: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live?: boolean) => void
+    /* The frame needs a depth buffer: a solid body, or a ring, shown or not */
+    depthBuffer: () => boolean
+    // Only on a ring host
+    ring?: RingSystem
     knobs: () => PlanetKnobs
     /* Frees GPU resources once no shader build holds them */
     dispose: () => void
@@ -112,11 +130,13 @@ interface CreatedPlanet<U> {
     phasePerQuad?: () => number
     // Turns in the picture plane, one turn per phase unit
     turns?: boolean
+    phasePerTurn?: () => number
     phaseRate?: number
     solid?: SolidBody
     dragPhase?: (from: QuadPoint, to: QuadPoint) => number
+    // A true 3D turn, where the trackball's spin is the phase; flat types scroll their projected noise instead
+    spinsRigid?: boolean
     prepareFrame?: PlanetRuntime['prepareFrame']
-    dragTip?: PlanetRuntime['dragTip']
     // Grows when the picture changes for a reason no setter sees
     revision?: () => number
     dispose?: () => void
@@ -141,17 +161,13 @@ const standingLight = (metadata: PlanetValues): LightSource => {
     return defaultLight([local(x), local(y)])
 }
 
-// Quad units; nearer the center, a pointer has no usable angle
-const TURN_DEAD_ZONE = 0.03
-
-const turnPhase = (from: QuadPoint, to: QuadPoint): number => {
-    const [ax, ay, bx, by] = [from.x - 0.5, from.y - 0.5, to.x - 0.5, to.y - 0.5]
-    if (Math.min(Math.hypot(ax, ay), Math.hypot(bx, by)) < TURN_DEAD_ZONE) return 0
-    // The shader turns its sample points, so the picture turns the other way.
-    return -Math.atan2(ax * by - ay * bx, ax * bx + ay * by) / (2 * Math.PI)
-}
+// A rising phase turns the picture clockwise, one turn per phase unit
+const turnPhase = (from: QuadPoint, to: QuadPoint): number => discTurns(from, to)
 
 const builds = new WeakMap<Mesh, Promise<unknown>>()
+
+const typeOf = (metadata: PlanetValues): PlanetTypeId =>
+    (Object.keys(PLANETS) as PlanetTypeId[]).find((type) => PLANETS[type] === metadata)!
 
 /* Keeps what a mesh draws with until the build ends. The build must never reject. */
 export const holdWhileBuilding = (mesh: Mesh, build: Promise<void>): void => {
@@ -167,12 +183,15 @@ export const afterBuilds = (meshes: readonly Mesh[], free: () => void): void => 
     else void Promise.all(running).then(free)
 }
 
+/* `pivot` is a share of each layer's loop, 0–1 */
+type Clock<U> = (uniforms: U, time: number, pivot: number) => void
+
 const runtime = <U extends CommonUniforms>(
     metadata: PlanetValues,
     created: CreatedPlanet<U>,
     reseed: (uniforms: U, seed: number) => void,
-    updateTime: (uniforms: U, time: number) => void,
-    setExportPhase: (uniforms: U, phase: number) => void,
+    updateTime: Clock<U>,
+    setExportPhase: Clock<U>,
     paletteGroups: readonly (readonly PaletteTarget[])[],
     rootSeed: number,
     onLayerVisibilityChange: (index: number, visible: boolean) => void = () => {},
@@ -197,11 +216,28 @@ const runtime = <U extends CommonUniforms>(
     let pinnedCover: number | null = null
     let knobsSet = DEFAULT_KNOBS
     const { rig, ditherMode } = created.uniforms
+    const ring = metadata.ringHost && rig ? createRingSystem({
+        rig,
+        span: stillSpan(typeOf(metadata)),
+        pixels: () => created.uniforms.pixels.value,
+        rotation: () => created.uniforms.rotation.value,
+        frameCells: () => bodyFrameCells(metadata, created.uniforms.pixels.value, knobsSet),
+        hold: holdWhileBuilding,
+        tip: () => knobsSet.tip,
+    }) : undefined
+    if (ring) {
+        // After every layer, so its globe overwrites their depth.
+        ring.object.renderOrder = layers.length + 1000
+        group.add(ring.object)
+    }
+    // 360 wraps to 0, so a whole turn draws exactly what none does
+    const pivot = (): number => knobsSet.pivot % 360 / 360
     let lights: readonly LightSource[] = [standingLight(metadata)]
     let look = DEFAULT_LOOK
     let dither = DEFAULT_DITHER
     const applyLighting = (): void => {
         if (rig) writeLightRig(rig, lights, look, dither)
+        ring?.setLighting(lights, look, dither)
         created.onLights?.(lights)
         if (ditherMode) ditherMode.value = DITHER_MODES.indexOf(dither)
     }
@@ -247,9 +283,19 @@ const runtime = <U extends CommonUniforms>(
             applyCover()
             created.settle?.()
         }),
-        updateTime: (time) => { updateTime(created.uniforms, time) },
-        setExportPhase: (phase) => { setExportPhase(created.uniforms, phase) },
-        setStillPhase: (phase) => { (created.stillOnCustomTime ? setExportPhase : updateTime)(created.uniforms, phase) },
+        updateTime: (time) => {
+            updateTime(created.uniforms, time, pivot())
+            ring?.setLiveTime(time)
+        },
+        setExportPhase: (phase) => {
+            setExportPhase(created.uniforms, phase, pivot())
+            ring?.setLoopPhase(phase)
+        },
+        setStillPhase: (phase) => {
+            (created.stillOnCustomTime ? setExportPhase : updateTime)(created.uniforms, phase, pivot())
+            if (created.stillOnCustomTime) ring?.setLoopPhase(phase)
+            else ring?.setLiveTime(phase)
+        },
         setDither: revises((mode: DitherMode) => {
             dither = mode
             applyLighting()
@@ -266,6 +312,7 @@ const runtime = <U extends CommonUniforms>(
             created.onKnobs?.(knobs)
             const stale = tuning.set(knobs, settled)
             created.settle?.()
+            ring?.set(knobs.ring)
             if (stale) rebuild()
         }),
         cover: () => cover ? pinnedCover ?? shownCover(cover.forSeed(currentSeed)) : null,
@@ -281,23 +328,43 @@ const runtime = <U extends CommonUniforms>(
         // A turning body's rim travels π quad widths per turn.
         phasePerQuad: () => created.turns ? 1 / Math.PI : created.phasePerQuad?.() ?? STILL_PHASE_PER_QUAD,
         phaseRate: created.phaseRate ?? 1,
+        ...(!created.turns && {
+            phasePerTurn: created.phasePerTurn ?? (() => stillSpan(typeOf(metadata))),
+            spinPhase: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => {
+                // A rising phase slides the front left, so a rightward spin lowers it
+                if (created.spinsRigid) return -spin / 360 * (created.phasePerTurn?.() ?? stillSpan(typeOf(metadata)))
+                if (created.dragPhase) return created.dragPhase(from, to)
+                // Keeps the projected surface point under the pointer, which the tipped scroll needs
+                const at = (point: QuadPoint, pose: Tilted) => surfaceX(point, tiltRadians(pose.tilt), pose.tip * Math.PI / 180)
+                return (at(to, after) - at(from, before)) / SPHERE_CENTER_SLOPE * (created.phasePerQuad?.() ?? STILL_PHASE_PER_QUAD)
+            },
+        }),
         setLayerVisible: revises((index: number, visible: boolean) => {
             group.children[index]!.visible = visible
             onLayerVisibilityChange(index, visible)
         }),
         palette,
-        revision: () => revision + (created.solid?.revision() ?? 0) + (created.revision?.() ?? 0),
+        revision: () => revision + (created.solid?.revision() ?? 0) + (created.revision?.() ?? 0) + (ring?.revision() ?? 0),
         ...(created.solid && { solid: created.solid }),
-        ...(created.prepareFrame && { prepareFrame: created.prepareFrame }),
-        ...(created.dragTip && { dragTip: created.dragTip }),
+        ...((created.prepareFrame || ring) && {
+            prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live = false) => {
+                created.prepareFrame?.(renderer, camera, side, timing)
+                ring?.prepareFrame(renderer, camera, side, live)
+            },
+        }),
+        depthBuffer: () => metadata.solid === true || metadata.depthBuffer === true || ring?.present() === true,
+        ...(ring && { ring }),
         knobs: () => knobsSet,
         dispose: () => {
             group.removeFromParent()
-            afterBuilds(meshes, () => {
+            const ringMeshes: Mesh[] = []
+            ring?.object.traverse((object) => { if (object instanceof Mesh) ringMeshes.push(object) })
+            afterBuilds([...meshes, ...ringMeshes], () => {
                 for (const mesh of meshes) {
                     mesh.geometry.dispose()
                     ;(mesh.material as Material).dispose()
                 }
+                ring?.dispose()
                 created.dispose?.()
             })
         },
@@ -362,19 +429,9 @@ export const PLANET_FACTORIES = [
         const p = createAsteroid(seed, afterBuilds)
         return runtime(asteroidMetadata, { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [uniformTargets(p.uniforms.colors)], seed)
     } },
-    { metadata: gasGiant1Metadata, create: (seed: number) => {
-        const p = createGasGiant1(seed)
-        return runtime(gasGiant1Metadata, p, reseedGasGiant1, updateGasGiant1Time, setGasGiant1CustomTime,
-            [uniformTargets(p.uniforms.cloud.colors), uniformTargets(p.uniforms.cloud2.colors)], seed)
-    } },
-    { metadata: gasGiant2Metadata, create: (seed: number) => {
-        const p = createGasGiant2(seed)
-        return runtime(gasGiant2Metadata, p, reseedGasGiant2, updateGasGiant2Time, setGasGiant2CustomTime, [
-                uniformTargets(p.uniforms.gasLayers.colors), uniformTargets(p.uniforms.gasLayers.darkColors),
-                uniformTargets(p.uniforms.ring.colors), uniformTargets(p.uniforms.ring.darkColors),
-            ], seed, (index, visible) => {
-                if (index === 0) p.uniforms.ring.occludesPlanet.value = visible ? 1 : 0
-            })
+    { metadata: gasGiantMetadata, create: (seed: number) => {
+        const p = createGasGiant()
+        return runtime(gasGiantMetadata, p, reseedGasGiant, updateGasGiantTime, setGasGiantCustomTime, [uniformTargets(p.uniforms.colors)], seed)
     } },
     { metadata: starMetadata, create: (seed: number) => {
         const p = createStar(seed)
@@ -395,6 +452,20 @@ export const PLANET_FACTORIES = [
         const p = createPulsar(seed, holdWhileBuilding)
         return runtime(pulsarMetadata, { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [uniformTargets(p.uniforms.colors)], seed)
     } },
+    { metadata: legacyGasGiantMetadata, create: (seed: number) => {
+        const p = createLegacyGasGiant(seed)
+        return runtime(legacyGasGiantMetadata, p, reseedLegacyGasGiant, updateLegacyGasGiantTime, setLegacyGasGiantCustomTime,
+            [uniformTargets(p.uniforms.cloud.colors), uniformTargets(p.uniforms.cloud2.colors)], seed)
+    } },
+    { metadata: legacyRingedGasGiantMetadata, create: (seed: number) => {
+        const p = createLegacyRingedGasGiant(seed)
+        return runtime(legacyRingedGasGiantMetadata, p, reseedLegacyRingedGasGiant, updateLegacyRingedGasGiantTime, setLegacyRingedGasGiantCustomTime, [
+                uniformTargets(p.uniforms.gasLayers.colors), uniformTargets(p.uniforms.gasLayers.darkColors),
+                uniformTargets(p.uniforms.ring.colors), uniformTargets(p.uniforms.ring.darkColors),
+            ], seed, (index, visible) => {
+                if (index === 0) p.uniforms.ring.occludesPlanet.value = visible ? 1 : 0
+            })
+    } },
     { metadata: legacyAsteroidMetadata, create: (seed: number) => {
         const p = createLegacyAsteroid(seed)
         return runtime(legacyAsteroidMetadata, p, reseedLegacyAsteroid, updateLegacyAsteroidTime, setLegacyAsteroidCustomTime,
@@ -413,8 +484,9 @@ const STILL_SPANS: Record<PlanetTypeId, number> = {
     iceWorld: loopOf(PLANETS.iceWorld.layers[1]),
     lavaWorld: loopOf(PLANETS.lavaWorld.layers[2]),
     noAtmosphere: loopOf(PLANETS.noAtmosphere.layers[1]),
-    gasGiant1: loopOf(PLANETS.gasGiant1.layers[1]),
-    gasGiant2: loopOf(PLANETS.gasGiant2.layers[0]),
+    gasGiant1: GAS_GIANT_SPAN,
+    legacyGasGiant: loopOf(PLANETS.legacyGasGiant.layers[1]),
+    legacyRingedGasGiant: loopOf(PLANETS.legacyRingedGasGiant.layers[0]),
     star: 25,
     blackHole: 25,
     galaxy: 1000 / 89,

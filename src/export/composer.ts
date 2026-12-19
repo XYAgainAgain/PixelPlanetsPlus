@@ -1,7 +1,6 @@
 import { exportGif } from './gif'
 import { createBackdropRasterizer } from './backdrop'
 import {
-    LIGHT_REACH,
     alphaBounds,
     bodyFrameSize,
     canonicalFrameSize,
@@ -21,12 +20,12 @@ import {
     withChromaticAberration,
 } from './effects'
 import { stillPhaseAt, stillSpan, stillTurn, type FrameTiming } from '../tsl/registry'
-import type { DitherMode, PlanetKnobs } from '../tsl/settings'
+import { LIGHT_REACH, SCENE_RANGES, type DitherMode, type PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { openingZoom } from './openingZoom'
 import { exportCompositePng } from './png'
 import { exportCompositeSvg } from './svg'
-import { preflightRenderRequest, previewRefusal, proposeFit, type PreflightLimits } from './preflight'
+import { isRingRefusal, preflightRenderRequest, previewRefusal, proposeFit, type PreflightLimits } from './preflight'
 import { validateSceneRecipe } from './recipe'
 import { bodyLocalToLightUv, createExportSession, lightUvToBodyLocal, type ExportFrame } from './runtime'
 import { ditherModeOf, lightsOf, sameLights, withDither, withLights } from './sceneLook'
@@ -73,6 +72,8 @@ export interface ComposerOptions {
     pickColor: (trigger: HTMLElement, request: PickRequest) => void
     // Returns the value the live control accepted
     setPixels: (pixels: number) => number
+    // The live Pixels card's lock holds the composer's Pixels too
+    pixelsLocked: () => boolean
     onRecipeChange: (recipe: SceneRecipeV2, finished: boolean) => void
     onClose: (recipe: SceneRecipeV2, changed: boolean) => void
 }
@@ -114,7 +115,8 @@ const PLANET_MOVE_FIELDS = ['export-body-x', 'export-body-y']
 // Only planet moves hold the suns; these release them
 const SUN_RELEASE_FIELDS = ['export-width', 'export-height', 'export-pixels', 'export-scale']
 const TRANSPARENT: BackdropV2 = { base: { kind: 'transparent' }, stars: null }
-const clampBodyLocalLight = (light: Vec2): Vec2 => snapLight(lightUvToBodyLocal(bodyLocalToLightUv(light)), LIGHT_REACH)
+const LIGHT_RANGE = SCENE_RANGES.lightPosition[1]
+const snapBodyLocalLight = (light: Vec2): Vec2 => snapLight(lightUvToBodyLocal(bodyLocalToLightUv(light)))
 const sameLighting = (a: SceneRecipeV2, b: SceneRecipeV2): boolean => sameLights(lightsOf(a), lightsOf(b))
 const previewBackdrop = async (context: CanvasRenderingContext2D, recipe: SceneRecipeV2): Promise<void> => {
     const { width, height } = context.canvas
@@ -411,6 +413,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
 
     const syncControls = (): void => {
         pixelsInput.value = String(state.pixels)
+        pixelsInput.disabled = options.pixelsLocked()
         $<HTMLInputElement>('export-width').value = String(state.canvas.width)
         $<HTMLInputElement>('export-height').value = String(state.canvas.height)
         syncSizePreset()
@@ -525,7 +528,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     const admissionMessage = (result: ReturnType<typeof preflightRenderRequest>): string =>
-        result.reasons.find((reason) => reason.includes('memory')) ?? result.reasons[0] ?? ''
+        result.reasons.find(isRingRefusal) ?? result.reasons.find((reason) => reason.includes('memory')) ?? result.reasons[0] ?? ''
 
     const updateAdmission = (candidateRecipe?: SceneRecipeV2): void => {
         let selectedReasons: readonly string[] = []
@@ -601,17 +604,19 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const placement = format === 'png'
             ? placeBody(recipe.body.center, frame.width, frame.height, cells, zoomOf(recipe), artFor(recipe))
             : { left: 0, top: 0, size: cells * zoomOf(recipe), art: { x: 0, y: 0, width: cells, height: cells } }
-        return { frame, placement }
+        // Export px across the planet, the unit lights are measured in; a ring or an outer layer makes the frame wider.
+        const planet = placement.size * recipe.pixels / cells
+        return { frame, placement, planet }
     }
 
     type FramePlacement = ReturnType<typeof framePlacement>
-    const sunToLocal = (point: Vec2, { frame, placement }: FramePlacement): Vec2 => [
-        (point[0] * frame.width - placement.left) / placement.size - 0.5,
-        (point[1] * frame.height - placement.top) / placement.size - 0.5,
+    const sunToLocal = (point: Vec2, { frame, placement, planet }: FramePlacement): Vec2 => [
+        (point[0] * frame.width - placement.left - placement.size / 2) / planet,
+        (point[1] * frame.height - placement.top - placement.size / 2) / planet,
     ]
-    const localToSun = (local: Vec2, { frame, placement }: FramePlacement): Vec2 => [
-        (placement.left + placement.size * (0.5 + local[0])) / frame.width,
-        (placement.top + placement.size * (0.5 + local[1])) / frame.height,
+    const localToSun = (local: Vec2, { frame, placement, planet }: FramePlacement): Vec2 => [
+        (placement.left + placement.size / 2 + planet * local[0]) / frame.width,
+        (placement.top + placement.size / 2 + planet * local[1]) / frame.height,
     ]
 
     const sunsFromLights = (recipe: SceneRecipeV2): readonly Vec2[] | null => {
@@ -625,7 +630,12 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const placed = framePlacement(recipe)
         const faced = lights.map((light, index) => {
             const sun = suns?.[index]
-            return sun ? { ...light, position: clampBodyLocalLight(sunToLocal(sun, placed)) } : light
+            if (!sun) return light
+            const local = sunToLocal(sun, placed)
+            const position = snapBodyLocalLight(local)
+            // Past the range links carry, the sun follows the clipped light, so its handle never draws apart from it.
+            if (local.some((value) => Math.abs(value) > LIGHT_RANGE)) suns = suns!.map((each, at) => at === index ? localToSun(position, placed) : each)
+            return { ...light, position }
         })
         return { ...recipe, body: withLights(recipe.body, faced) }
     }
@@ -637,18 +647,23 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         if (changedSinceOpen) options.onRecipeChange(settled, false)
     }
 
+    /* Keeps a dragged or nudged sun on the preview stage, where its handle shows, and inside the range links carry. */
     const constrainSun = (point: Vec2, placed: FramePlacement): Vec2 => {
-        const onFrame: Vec2 = [Math.min(1, Math.max(0, point[0])), Math.min(1, Math.max(0, point[1]))]
-        const local = sunToLocal(point, placed)
-        const reach = Math.min(1, LIGHT_REACH / Math.hypot(local[0], local[1]))
-        const inReach = localToSun([local[0] * reach, local[1] * reach], placed)
-        const distance = (candidate: Vec2): number => Math.hypot(
-            (candidate[0] - point[0]) * placed.frame.width, (candidate[1] - point[1]) * placed.frame.height)
-        return distance(onFrame) <= distance(inReach) ? onFrame : inReach
+        const stage = canvas.parentElement!
+        const shown = canvas.getBoundingClientRect()
+        const along = (value: number, offset: number, size: number, room: number): number =>
+            size > 0 ? Math.min((room - offset) / size, Math.max(-offset / size, value)) : value
+        const onStage: Vec2 = [
+            along(point[0], canvas.offsetLeft, shown.width, stage.clientWidth),
+            along(point[1], canvas.offsetTop, shown.height, stage.clientHeight),
+        ]
+        const local = sunToLocal(onStage, placed)
+        const inRange = local.map((value) => Math.min(LIGHT_RANGE, Math.max(-LIGHT_RANGE, value))) as unknown as Vec2
+        return local.every((value, index) => value === inRange[index]) ? onStage : localToSun(inRange, placed)
     }
 
     const previewGeometry = (recipe: SceneRecipeV2): PreviewGeometry => {
-        const { frame, placement } = framePlacement(recipe)
+        const { frame, placement, planet } = framePlacement(recipe)
         const scale = zoomOf(recipe)
         const scaleX = canvas.width / frame.width
         const scaleY = canvas.height / frame.height
@@ -666,7 +681,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 const sun = suns?.[index]
                 return sun
                     ? [sun[0] * canvas.width, sun[1] * canvas.height]
-                    : [frameCenter[0] + position[0] * sizeX, frameCenter[1] + position[1] * sizeY]
+                    : [frameCenter[0] + position[0] * planet * scaleX, frameCenter[1] + position[1] * planet * scaleY]
             }),
         }
     }
@@ -696,7 +711,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         }
         const frame = previewFrame(state)
         // Margin for a centered planet's full light reach, so a tight frame keeps light handles on the stage
-        const reach = lightsOf(state)?.length ? LIGHT_REACH * canonicalFrameSize(state.celestialType, state.pixels, state.knobs) * zoomOf(state) : 0
+        const reach = lightsOf(state)?.length ? LIGHT_REACH * state.pixels * zoomOf(state) : 0
         const outerWidth = frame.width + 2 * Math.max(0, reach - frame.width / 2)
         const outerHeight = frame.height + 2 * Math.max(0, reach - frame.height / 2)
         // An overflowing axis also spares the handle's width, so its center can reach the light's edge unpinned.
@@ -1490,8 +1505,8 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const sun = suns?.[lightIndex]
         if (!sun) return
         const placed = framePlacement(recipe)
-        // One output pixel per press, never less than one 4-decimal link step
-        const pixels = step * Math.max(1, placed.placement.size * 1e-4)
+        // One output pixel per press, never less than one 4-decimal link step of a planet width
+        const pixels = step * Math.max(1, placed.planet * 1e-4)
         moveSun(lightIndex, [sun[0] + delta[0] * pixels / placed.frame.width, sun[1] + delta[1] * pixels / placed.frame.height], placed)
         commitBody(facingSuns(recipe), true)
     }

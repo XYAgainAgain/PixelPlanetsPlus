@@ -1,8 +1,8 @@
 import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
 import { createDitherMode } from '../lightRig'
-import { createLayerTuning } from '../knobs'
-import { seedUniform } from '../common'
+import { createLayerTuning, tippedSquash, type PlanetKnobs } from '../knobs'
+import { discTurns, seedUniform, turned } from '../common'
 import { PLANETS } from '../values'
 import { SEEDED_COVERS, anchored, anchoredCover } from '../covers'
 import { createGalaxyLayer, createGalaxyUniforms as createGalaxyLayerUniforms } from '../layers/galaxy'
@@ -28,13 +28,14 @@ export const reseedGalaxy = (u: GalaxyUniforms, rootSeed: number): void => {
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-export const updateGalaxyTime = (u: GalaxyUniforms, t: number): void => {
+export const updateGalaxyTime = (u: GalaxyUniforms, t: number, pivot = 0): void => {
     // Untuned on purpose: this time is a spin angle, so its speed must not follow Scale.
-    u.galaxy.time.value = t * SPIN / GALAXY.timeSpeed
+    // Negated: the face toward the viewer turns clockwise as the phase rises, as globes do seen from the north
+    u.galaxy.time.value = -(pivot === 0 ? t * SPIN / GALAXY.timeSpeed : t * SPIN / GALAXY.timeSpeed + pivot * Math.PI * 2 * GALAXY.timeSpeed)
 }
 
-export const setGalaxyCustomTime = (u: GalaxyUniforms, t: number): void => {
-    u.galaxy.time.value = t * Math.PI * 2 * GALAXY.timeSpeed
+export const setGalaxyCustomTime = (u: GalaxyUniforms, t: number, pivot = 0): void => {
+    u.galaxy.time.value = -(pivot === 0 ? t * Math.PI * 2 * GALAXY.timeSpeed : turned(t, pivot) * Math.PI * 2 * GALAXY.timeSpeed)
 }
 
 const buildGalaxyLayers = (u: GalaxyUniforms) => {
@@ -60,5 +61,11 @@ export const createGalaxy = (rootSeed: number) => {
         // Past Godot's reach the arms could pass the quad's edge, so an ellipse inside it bounds them instead.
         uniforms.galaxy.rim.value = reach > GODOT_REACH ? QUAD_RIM : NO_RIM
     })
-    return { uniforms, buildLayers: () => buildGalaxyLayers(uniforms), ...knob }
+    return {
+        uniforms, buildLayers: () => buildGalaxyLayers(uniforms), ...knob,
+        onKnobs: ({ tip }: PlanetKnobs) => { uniforms.galaxy.tilt.value = tippedSquash(GALAXY.tilt, tip) },
+        // Mirrors the layer's plane: Tilt undone, then y stretched by the squash; a rising phase turns it clockwise
+        dragPhase: (from: { x: number, y: number }, to: { x: number, y: number }): number =>
+            discTurns(from, to, uniforms.rotation.value + (GALAXY.rotationOffset ?? 0), 1, uniforms.galaxy.tilt.value) * 2 * Math.PI / SPIN,
+    }
 }

@@ -1,4 +1,4 @@
-import type { PulsarKnobs } from './spec'
+import type { PulsarKnobs, PulsarSpec } from './spec'
 
 // Degrees a beam can miss the viewer by before its pulse fades
 const NEAR_MISS = 35
@@ -55,9 +55,11 @@ const beat = (turn: number): number => {
     return smooth(0, 1, away < 0 ? 1 + away / ATTACK : 1 - away / DECAY)
 }
 
-/* A beam is nearest the viewer when a turn starts. `turn` may run past 1. */
-const poseAt = (spec: PulsarKnobs, turn: number): Pose & { pulse: number, flare: number } => {
-    const [tip, roll, lean, angle] = [radians(spec.tip), radians(spec.roll), radians(spec.lean), (turn - Math.floor(turn)) * 2 * Math.PI]
+/* At Pivot 0, a beam is nearest the viewer when a turn starts. `spun` may run past 1. */
+const poseAt = (spec: PulsarSpec, spun: number): Pose & { pulse: number, flare: number } => {
+    const turn = spec.pivot % 360 === 0 ? spun : spun + spec.pivot % 360 / 360
+    // Negative: a rising phase slides the near side left, as on every type
+    const [tip, roll, lean, angle] = [radians(spec.tip), radians(spec.roll), radians(spec.lean), -(turn - Math.floor(turn)) * 2 * Math.PI]
     const toView = ([x, y, z]: V3): V3 => {
         const [spunX, spunZ] = [x * Math.cos(angle) + z * Math.sin(angle), z * Math.cos(angle) - x * Math.sin(angle)]
         const [up, near] = [y * Math.cos(tip) - spunZ * Math.sin(tip), y * Math.sin(tip) + spunZ * Math.cos(tip)]
@@ -75,7 +77,7 @@ const poseAt = (spec: PulsarKnobs, turn: number): Pose & { pulse: number, flare:
 }
 
 /* Blends the pulsar over the `open` turns it makes while the frame is open, like a long exposure */
-export const exposureOf = (spec: PulsarKnobs, turn: number, open: number): Exposure => {
+export const exposureOf = (spec: PulsarSpec, turn: number, open: number): Exposure => {
     // A whole turn holds every pose, so a longer exposure looks the same and holds still
     const whole = open >= 1
     const at = (share: number): number => (whole ? 0 : turn) + Math.min(1, open) * (share - 0.5)
@@ -95,10 +97,10 @@ export const exposureOf = (spec: PulsarKnobs, turn: number, open: number): Expos
 }
 
 /* One unit of `phase` plays in `seconds`; each frame stays open `shutter` seconds */
-export const loopExposure = (spec: PulsarKnobs, phase: number, seconds: number, shutter: number): Exposure => {
+export const loopExposure = (spec: PulsarSpec, phase: number, seconds: number, shutter: number): Exposure => {
     const loop = loopOf(spec.spin, seconds)
     return exposureOf(spec, phase * loop.turns, Math.abs(loop.turns) / seconds * shutter)
 }
 
-export const liveExposure = (spec: PulsarKnobs, seconds: number): Exposure =>
+export const liveExposure = (spec: PulsarSpec, seconds: number): Exposure =>
     exposureOf(spec, seconds * spec.spin, Math.abs(spec.spin) * LIVE_EXPOSURE)

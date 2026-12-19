@@ -93,9 +93,11 @@ interface RingedWorld {
     readonly body: readonly [number, number]
     readonly night: number
     readonly ring: readonly [number, number, number]
+    /* Turns of a meridian stripe around the body */
+    readonly meridian?: readonly [number, number]
 }
 
-const ringed = ({ turn, squash, body, night, ring }: RingedWorld): Sprite => {
+const ringed = ({ turn, squash, body, night, ring, meridian }: RingedWorld): Sprite => {
     const sprite = createSprite(RINGED_SIZE)
     const center = RINGED_SIZE / 2
     const cos = Math.cos(turn * Math.PI / 180)
@@ -118,7 +120,8 @@ const ringed = ({ turn, squash, body, night, ring }: RingedWorld): Sprite => {
     paintRing(false)
     paintDisc(sprite, 5.2, (cell) => {
         const band = Math.floor((cell.y * cos - cell.x * sin + 1) * 2.5)
-        const base = band % 2 === 0 ? body[0] : body[1]
+        const onMeridian = meridian && Math.abs(wrap(cell.u * 0.5 + 1.5 - meridian[0]) - 0.5) < 0.09
+        const base = onMeridian ? meridian[1] : band % 2 === 0 ? body[0] : body[1]
         return isDark(cell) ? mix(base, night, 0.62) : cell.lit > 0.65 ? mix(base, WHITE, 0.3) : base
     })
     paintRing(true)
@@ -135,6 +138,15 @@ const ringRoll: Painter = ({ at }) => ringed({
 
 const ringPitch: Painter = ({ at }) => ringed({
     turn: 0, squash: Math.sin((at - 0.5) * Math.PI), body: [0xb79bff, 0x8a6fe0], night: 0x21174a, ring: [0xe6f0ff, 0xa9bde0, 0x6d7fa8],
+})
+
+// Squashed as a ring locked to the equator is at this Tip
+const tip: Painter = ({ value }) => ringed({
+    turn: 0, squash: Math.sin(value * Math.PI / 180), body: [0x8fd694, 0x4fa86b], night: 0x173a33, ring: [0xfff0b3, 0xe0b45c, 0xa67c3d],
+})
+
+const pivot: Painter = ({ at }) => ringed({
+    turn: 0, squash: 0.32, body: [0x7fb8ff, 0x4d7fe0], night: 0x182a5c, ring: [0xffd1a6, 0xe08f5c, 0xa65a3d], meridian: [at, 0xfff3c4],
 })
 
 const islands: Painter = ({ at }) => {
@@ -224,6 +236,10 @@ const focus: Painter = (look) => planet(({ column, row, x, y }) => {
     const spread = 0.04 + look.at * 0.96
     return lampLit(FOCUS_WORLDS, look, 0.48 + (level - 0.48) / spread * 0.8 + (bayer(column, row) - 0.5) * look.at * 0.5)
 })
+
+// A far lamp: steeper falloff leaves it dimmer
+const falloff: Painter = (look) => planet(({ column, row, x, y }) =>
+    lampLit(WORLDS_BY_LIGHT, look, clamp(1 - Math.hypot(x + 0.52, y + 0.45) * 0.75, 0, 1) * (1.3 - look.at * 0.8) + (isEvenCell(column, row) ? 0.05 : -0.05)))
 
 const drama: Painter = ({ at }) => planet(({ column, row, x, y }) => {
     const grain = (bayer(column, row) - 0.5) * 0.16
@@ -403,16 +419,17 @@ export const knobPicture = (name: KnobName, { at, value, light, variant, seeded 
         case 'star-density': return String(Math.round(at * SKY_STARS.length))
         case 'star-size': return String(starArm(at))
         case 'special-stars': return String(Math.round(at * HERO_STARS.length))
+        case 'tip': return String(value)
         // The knob travels about 320 px, so finer steps are hard to see
         default: return [Math.round(at * 360), light, variant, seeded].join()
     }
 }
 
 export const KNOBS = {
-    moon, gas, tilt, islands, lava, clouds,
+    moon, gas, tilt, tip, pivot, islands, lava, clouds,
     'ring-roll': ringRoll, 'ring-pitch': ringPitch,
     roll: rock('roll', SLATE), pitch: rock('pitch', RUST), yaw: rock('yaw', MOSS),
-    intensity, focus, drama, highlight, tint: tintStrength,
+    intensity, focus, falloff, drama, highlight, tint: tintStrength,
     orbit, globe, nebula,
     'star-density': starDensity, 'star-brightness': starBrightness, 'star-size': starSize, 'special-stars': specialStars,
     hue,

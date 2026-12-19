@@ -2,12 +2,13 @@ import type { PlanetTypeId } from '../tsl/values'
 import type { ExportFormat, SceneRecipeV2 } from './types'
 
 const TYPE_SLUGS = {
-    terranWet: 'wet',
-    terranDry: 'dry',
-    islands: 'islands',
+    terranWet: 'temperate',
+    terranDry: 'desert',
+    islands: 'archipelago',
     noAtmosphere: 'barren',
     gasGiant1: 'gas',
-    gasGiant2: 'ringed',
+    legacyGasGiant: 'legacy-gas',
+    legacyRingedGasGiant: 'ringed',
     iceWorld: 'ice',
     lavaWorld: 'lava',
     asteroid: 'asteroid',

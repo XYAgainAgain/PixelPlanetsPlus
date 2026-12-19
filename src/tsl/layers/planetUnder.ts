@@ -1,7 +1,7 @@
 import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, float, uniform, vec2, vec4 } from 'three/tsl'
 import {
-    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify,
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify, tipGuard, tipSphere, wrapScroll,
 } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
@@ -41,11 +41,15 @@ export const createPlanetUnderLayer = (v: LayerValues, u: PlanetUnderUniforms): 
         const light = createLighting(uv, raw, u.pixels, u.rig, 'seam')
         const alpha = circleCutout(uv).toVar()
 
-        uv.assign(spherify(uv))
-        uv.assign(rotateUv(uv, u.rotation))
+        if (v.tip) uv.assign(tipSphere(uv, u.rotation, v.tip))
+        else {
+            uv.assign(spherify(uv))
+            uv.assign(rotateUv(uv, u.rotation))
+        }
 
+        const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
         const d = light.distance.add(
-            fbm(uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0)), u.seed, size)
+            fbm(v.tip ? scrolled.add(tipGuard(size)) : scrolled, u.seed, size)
                 .mul(u.lightIntensity)).toVar()
 
         const col = vec4(u.colors[0]).toVar()

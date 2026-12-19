@@ -27,7 +27,7 @@ describe('opening zoom', () => {
         expect(Math.min(grown.width, grown.height)).toBeGreaterThanOrEqual(bodyFrameCells(PLANETS.islands, 2048))
         expect(grown.width / grown.height).toBeCloseTo(16 / 9, 2)
         expect(openingZoom('islands', 2048, grown)).toBe(1)
-        const capped = openingCanvas('gasGiant2', 2048, view)
+        const capped = openingCanvas('legacyRingedGasGiant', 2048, view)
         expect(capped.width).toBe(8192)
         expect(capped.width / capped.height).toBeCloseTo(16 / 9, 2)
     })

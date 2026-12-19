@@ -293,6 +293,10 @@
 .ui-section {
   background: var(--color-card);
 
+  &:has(> summary .ui-btn--lock[aria-pressed='true']) {
+    --edge: var(--color-spark);
+  }
+
   > summary {
     --led: var(--color-ok);
     position: relative;
@@ -829,7 +833,7 @@ select.ui-select[data-enhanced] {
     --zero-x: calc(var(--knob) / 2 + var(--zero) * (100% - var(--knob)));
   }
 
-  &:is([data-planet='tilt'], [data-planet^='ring-'], [data-planet='orbit']) {
+  &:is([data-planet='tilt'], [data-planet='tip'], [data-planet='pivot'], [data-planet^='ring-'], [data-planet='orbit']) {
     --knob: 2.75rem;
     block-size: 2.75rem;
   }

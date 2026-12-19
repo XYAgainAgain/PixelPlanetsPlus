@@ -1,7 +1,7 @@
 import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, Loop, float, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
 import {
-    circleCutout, layerOctaves, layerSize, makeCircleNoise, makeFbm, pixelize, planetUv, rotateUv, spherify,
+    circleCutout, layerOctaves, layerSize, makeCircleNoise, makeFbm, pixelize, planetUv, rotateUv, spherify, tipGuard, tipSphere, wrapScroll,
 } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
@@ -42,17 +42,23 @@ export const createGasPlanetLayer = (v: LayerValues, u: GasPlanetUniforms): Mesh
         const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
-        uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
-        uv.assign(spherify(uv))
+        if (v.tip) uv.assign(tipSphere(uv, u.rotation, v.tip, rotationOffset))
+        else {
+            uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
+            uv.assign(spherify(uv))
+        }
         uv.assign(vec2(uv.x, uv.y.add(smoothstep(0.0, u.cloudCurve, uv.x.sub(0.4).abs()))))
 
         const cuv = uv.mul(vec2(1.0, u.stretch))
-        const scroll = vec2(u.time.mul(timeSpeed), 0.0)
+        const scroll = vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0)
+        const guard = v.tip ? tipGuard(size).toVar() : null
         const cNoise = float(0.0).toVar()
         Loop(9, ({ i }) => {
-            cNoise.addAssign(circleNoise(cuv.mul(size).mul(0.3).add(float(i).add(11.0)).add(scroll), u.seed, size))
+            const at = cuv.mul(size).mul(0.3).add(float(i).add(11.0)).add(scroll)
+            cNoise.addAssign(circleNoise(guard ? at.add(vec2(guard.x, 0.0)) : at, u.seed, size))
         })
-        const c = fbm(cuv.mul(size).add(cNoise).add(scroll), u.seed, size).toVar()
+        const cloudAt = cuv.mul(size).add(cNoise).add(scroll)
+        const c = fbm(guard ? cloudAt.add(guard) : cloudAt, u.seed, size).toVar()
 
         const d = light.distance.add(c.mul(0.2)).toVar()
         const col = vec4(u.colors[0]).toVar()

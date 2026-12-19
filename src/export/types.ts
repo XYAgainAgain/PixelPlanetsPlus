@@ -70,6 +70,8 @@ export interface SceneRecipeV2 {
         startPhase: number
         endPhase: number
         direction: PlaybackDirection
+        // The editor's turn when the scene was framed, so Forward plays that way; absent means clockwise
+        counterclockwise?: true
         framesPerSecond: number
     }
     effects: readonly ExportEffectV1[]

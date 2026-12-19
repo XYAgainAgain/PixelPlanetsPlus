@@ -10,6 +10,8 @@ export interface LayerListOptions {
     readonly picker: ColorPicker
     readonly planet: () => PlanetRuntime
     readonly onEdit: OnEdit
+    /* Whether a locked card holds the colors */
+    readonly colorsLocked: () => boolean
 }
 
 export interface LayerList {
@@ -20,7 +22,7 @@ export interface LayerList {
 // GasLayers → Gas Layers, Cloud2 → Cloud 2
 const layerName = (node: string): string => node.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')
 
-export const createLayerList = ({ picker, planet, onEdit }: LayerListOptions): LayerList => {
+export const createLayerList = ({ picker, planet, onEdit, colorsLocked }: LayerListOptions): LayerList => {
     const list = $('layer-options')
     const template = $<HTMLTemplateElement>('layer-row')
     const shown = $('layers-shown')
@@ -30,7 +32,11 @@ export const createLayerList = ({ picker, planet, onEdit }: LayerListOptions): L
         const colors = planet().palette.colors().map((color) => color.toHex())
         paintStrip($('palette-strip'), colors)
         $('palette-count').textContent = `${colors.length} Colors`
-        swatches.forEach(({ button, name }, index) => { paintSwatch(button, name, colors[index] ?? '#000000') })
+        const locked = colorsLocked()
+        swatches.forEach(({ button, name }, index) => {
+            paintSwatch(button, name, colors[index] ?? '#000000')
+            button.disabled = locked
+        })
     }
 
     const createSwatch = (name: string, index: number): HTMLButtonElement => {
@@ -99,7 +105,7 @@ export const createLayerList = ({ picker, planet, onEdit }: LayerListOptions): L
         const rows = metadata.layers.map(({ node, colors, darkColors }, index) => createRow(
             layerName(node), colors.length + (darkColors?.length ?? 0), metadata.layerMenu?.includes(index) === false ? null : index,
             node === 'Pulsar' ? SLOTS : []))
-        // Only Islands has more: its atmosphere, which belongs to no layer.
+        // Only the Archipelago World has more: its atmosphere, which belongs to no layer.
         const extra = palette.colors().length - swatches.length
         if (extra > 0) rows.push(createRow('Atmosphere', extra, null))
         list.replaceChildren(...rows)

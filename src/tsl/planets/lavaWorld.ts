@@ -3,7 +3,7 @@ import { convertSeed } from '../../rng'
 import { SEEDED_COVERS, lavaCover } from '../covers'
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform, turned } from '../common'
 import { PLANETS, type LayerValues } from '../values'
 import { createGroundLayer, createGroundUniforms } from '../layers/ground'
 import { createCratersLayer, createCratersUniforms } from '../layers/craters'
@@ -61,7 +61,7 @@ export const createLavaWorldUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(LAND.pixels),
         rotation: uniform(0.0),
-        rig: createLightRig(),
+        rig: createLightRig(true),
         seed: seedUniform(rootSeed),
     }
     const land = createGroundUniforms(LAND, shared)
@@ -76,18 +76,18 @@ export const reseedLavaWorld = (u: LavaWorldUniforms, rootSeed: number): void =>
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-export const updateLavaWorldTime = (u: LavaWorldUniforms, t: number): void => {
+export const updateLavaWorldTime = (u: LavaWorldUniforms, t: number, pivot = 0): void => {
     const [land, craters, lavaRivers] = u.tuning.layers
-    u.land.time.value = t * layerRate(land)
-    u.craters.time.value = t * layerRate(craters)
-    u.lavaRivers.time.value = t * layerRate(lavaRivers)
+    u.land.time.value = pivot === 0 ? t * layerRate(land) : t * layerRate(land) + pivot * getMultiplier(land.size, land.timeSpeed)
+    u.craters.time.value = pivot === 0 ? t * layerRate(craters) : t * layerRate(craters) + pivot * getMultiplier(craters.size, craters.timeSpeed)
+    u.lavaRivers.time.value = pivot === 0 ? t * layerRate(lavaRivers) : t * layerRate(lavaRivers) + pivot * getMultiplier(lavaRivers.size, lavaRivers.timeSpeed)
 }
 
-export const setLavaWorldCustomTime = (u: LavaWorldUniforms, t: number): void => {
+export const setLavaWorldCustomTime = (u: LavaWorldUniforms, t: number, pivot = 0): void => {
     const [land, craters, lavaRivers] = u.tuning.layers
-    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
-    u.craters.time.value = t * getMultiplier(craters.size, craters.timeSpeed)
-    u.lavaRivers.time.value = t * getMultiplier(lavaRivers.size, lavaRivers.timeSpeed)
+    u.land.time.value = pivot === 0 ? t * getMultiplier(land.size, land.timeSpeed) : turned(t, pivot) * getMultiplier(land.size, land.timeSpeed)
+    u.craters.time.value = pivot === 0 ? t * getMultiplier(craters.size, craters.timeSpeed) : turned(t, pivot) * getMultiplier(craters.size, craters.timeSpeed)
+    u.lavaRivers.time.value = pivot === 0 ? t * getMultiplier(lavaRivers.size, lavaRivers.timeSpeed) : turned(t, pivot) * getMultiplier(lavaRivers.size, lavaRivers.timeSpeed)
 }
 
 const buildLavaWorldLayers = (u: LavaWorldUniforms) => {

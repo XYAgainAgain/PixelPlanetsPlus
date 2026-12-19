@@ -3,11 +3,13 @@ import { openingZoom } from '../export/openingZoom'
 import { EXPORT_SCALES, type SceneRecipeV2 } from '../export/types'
 import { ditherModeOf, lightsOf, withLights } from '../export/sceneLook'
 import {
-    DEFAULT_DITHER, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, TILT_LIMITS,
-    type DitherMode, type PlanetKnobs, type PlanetLook,
+    DEFAULT_DITHER, DEFAULT_FALLOFF, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, RING_LIMITS, SCENE_RANGES,
+    TILT_LIMITS, tipLimits, type DitherMode, type PlanetKnobs, type PlanetLook,
 } from '../tsl/settings'
+import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, seededRing, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
 import type { PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, type PulsarKnobs } from '../tsl/pulsar/spec'
+import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { FACTS, SHARE_TYPES } from './planets'
 import { createReader, createWriter, type Stream } from './stream'
 
@@ -43,7 +45,12 @@ const MORE_TYPES = 15
 const MAX_CANVAS_PIXELS = 268_435_456
 const RANDOM_PRESSES = 64
 
+// x and y within ±16,384 ten-thousandths; lightMore carries the rest, so a link whose lights sit near keeps its bits
 interface FlatLight { x: number, y: number, color: number, intensity: number, focus: number, on: boolean }
+// Per light: what x and y reach past FlatLight's range, then falloff in hundredths
+type LightMore = readonly [number, number, number]
+// Curved values in RING_UNITS steps, angles in whole degrees
+type FlatRing = Record<CurvedKey | 'style' | 'roll' | 'pitch' | 'seed', number> & { on: boolean, shadow: boolean, equatorial: boolean, colors: number[] }
 interface FlatStars { seed: number, density: number, brightness: number, size: number, special: number }
 interface FlatFrame {
     width: number, height: number, x: number, y: number, zoom: number, animationZoom: number, count: number, columns: number, margin: number
@@ -68,16 +75,20 @@ interface Flat {
     cover: number
     ringRoll: number
     ringPitch: number
-    roll: number
-    pitch: number
-    yaw: number
+    // Whole degrees
+    tip: number
+    pivot: number
     // The pulsar's style index, then each of NUMBER_KNOBS in link steps
     pulsar: readonly number[]
+    // Each of GAS_KEYS in link steps
+    gas: readonly number[]
     // One bit per layer
     hidden: number
     colors: readonly number[]
     // Null on self-lit types
     lights: readonly FlatLight[] | null
+    // Empty when every light is in FlatLight's range at the default falloff, so most links skip it
+    lightMore: readonly LightMore[]
     // The live view's look; the frame holds the export's
     dither: number
     aberration: boolean
@@ -86,9 +97,10 @@ interface Flat {
     highlight: number
     backdrop: { base: number, color: number, gradient: number, stars: FlatStars | null }
     frame: FlatFrame | null
+    ring: FlatRing | null
 }
 
-const ANGLES = ['ringRoll', 'ringPitch', 'roll', 'pitch', 'yaw'] as const
+const ANGLES = ['ringRoll', 'ringPitch', 'tip', 'pivot'] as const
 
 // Checked before rounding, which would pull a value just outside back in.
 const steps = (value: number, perUnit: number, [min, max]: readonly [number, number]): number => {
@@ -109,9 +121,40 @@ const pulsarOf = (flat: readonly number[]): PulsarKnobs => ({
     ...Object.fromEntries(NUMBER_KNOBS.map((key, index) => [key, flat[index + 1]! / UNITS[key] + 0])) as Omit<PulsarKnobs, 'style'>,
 })
 
+const flatRing = (ring: RingSpec): FlatRing => ({
+    ...Object.fromEntries(CURVED_KEYS.map((key) => [key, steps(ring[key], RING_UNITS, RING_LIMITS[key])])) as Record<CurvedKey, number>,
+    style: RING_STYLES.indexOf(ring.style), on: ring.on, shadow: ring.shadow, equatorial: ring.equatorial,
+    roll: steps(ring.roll, 1, RING_LIMITS.roll) % 360, pitch: steps(ring.pitch, 1, RING_LIMITS.pitch), seed: steps(ring.seed, 1, RING_LIMITS.seed),
+    colors: ring.colors.map(packColor),
+})
+const flatGas = (knobs: GasKnobs): number[] => {
+    if (!isPoleSides(knobs.poleSides)) throw new RangeError(`${knobs.poleSides} is not a cap shape`)
+    return GAS_KEYS.map((key) => steps(knobs[key], GAS_UNITS[key], GAS_RANGES[key].slice(0, 2) as [number, number]))
+}
+const DEFAULT_GAS_FLAT = flatGas(DEFAULT_GAS)
+const gasOf = (flat: readonly number[]): GasKnobs => {
+    const gas = Object.fromEntries(GAS_KEYS.map((key, index) => [key, flat[index]! / GAS_UNITS[key] + 0])) as unknown as GasKnobs
+    if (!isPoleSides(gas.poleSides)) throw new RangeError(`${gas.poleSides} is not a cap shape`)
+    return gas
+}
+
+const ringOf = (flat: FlatRing): RingSpec => {
+    const style = RING_STYLES[flat.style]
+    if (!style) throw new RangeError('unknown ring style')
+    return {
+        style, on: flat.on, shadow: flat.shadow, equatorial: flat.equatorial, roll: flat.roll, pitch: flat.pitch, seed: flat.seed,
+        ...Object.fromEntries(CURVED_KEYS.map((key) => [key, flat[key] / RING_UNITS + 0])) as Record<CurvedKey, number>,
+        colors: flat.colors.map(hexColor) as unknown as Swatches,
+    }
+}
+
 // The knobs as a link reads them back, so the automatic zoom is worked out on the same values both ways
-const linkedKnobs = (knobs: PlanetKnobs | undefined): PlanetKnobs | undefined =>
-    knobs?.pulsar ? { ...knobs, pulsar: pulsarOf(flatPulsar(knobs.pulsar)) } : knobs
+const linkedKnobs = (knobs: PlanetKnobs | undefined): PlanetKnobs | undefined => knobs && {
+    ...knobs,
+    ...(knobs.pulsar && { pulsar: pulsarOf(flatPulsar(knobs.pulsar)) }),
+    ...(knobs.ring && { ring: ringOf(flatRing(knobs.ring)) }),
+    ...(knobs.gas && { gas: gasOf(flatGas(knobs.gas)) }),
+}
 
 const DEFAULT_FRAME: FlatFrame = {
     width: 1920, height: 1080, x: 5000, y: 5000, zoom: 0, animationZoom: 0, count: 60, columns: 8, margin: 0,
@@ -125,18 +168,28 @@ const factsFor = (version: number): typeof FACTS[number] => {
 }
 
 const defaultsFor = (version: number, type: PlanetTypeId, seed: number): Flat => {
-    const { standingLight, defaultColors } = factsFor(version)
+    const { standingLight, defaultColors, standingTilt, standingRing, startingKnobs } = factsFor(version)
     const standing = standingLight(type)
+    const ring = standingRing(type, seed)
+    const starting = startingKnobs(type, seed)
     return {
-        version, type, seed, pixels: 100, tilt: 0, speed: -2, phase: 0,
-        ...DEFAULT_KNOBS, scale: steps(DEFAULT_KNOBS.scale, 100, KNOB_LIMITS.scale), cover: -1, pulsar: DEFAULT_PULSAR_FLAT, hidden: 0,
+        version, type, seed, pixels: 100, tilt: standingTilt(type, seed), speed: steps(starting.speed, 20, [-2, 2]), phase: 0,
+        ...DEFAULT_KNOBS, scale: steps(starting.scale, 100, KNOB_LIMITS.scale), detail: starting.detail, tip: starting.tip, pivot: starting.pivot, cover: -1,
+        pulsar: starting.pulsar ? flatPulsar(starting.pulsar) : DEFAULT_PULSAR_FLAT, gas: starting.gas ? flatGas(starting.gas) : DEFAULT_GAS_FLAT, hidden: 0,
         colors: defaultColors(type, seed),
         lights: standing && [{ x: standing[0], y: standing[1], color: WHITE, intensity: 100, focus: DEFAULT_FOCUS, on: true }],
+        lightMore: [],
         dither: DITHER_MODES.indexOf(DEFAULT_DITHER), aberration: true, ...flatLook(DEFAULT_LOOK),
         backdrop: { base: 0, color: 0, gradient: 0, stars: { seed, density: 10_000, brightness: 10_000, size: 10_000, special: 5000 } },
         frame: null,
+        ring: ring && flatRing(ring),
     }
 }
+
+const { ring: _ring, ...PLAIN_KNOBS } = DEFAULT_KNOBS
+const FIXED_KNOBS = {
+    ...PLAIN_KNOBS, scale: steps(DEFAULT_KNOBS.scale, 100, KNOB_LIMITS.scale), cover: -1, pulsar: DEFAULT_PULSAR_FLAT, gas: DEFAULT_GAS_FLAT,
+} satisfies Partial<Flat>
 
 type NumberKey<T> = { [K in keyof T]: T[K] extends number ? K : never }[keyof T]
 
@@ -222,6 +275,22 @@ const passLights = (io: Stream, flat: Flat, base: Flat): void => {
     })
 }
 
+const NEAR = [-16_384, 16_383] as const
+const FAR = 10_000_000
+const DEFAULT_FALLOFF_STEPS = Math.round(DEFAULT_FALLOFF * 100)
+
+const passLightMore = (io: Stream, flat: Flat): void => {
+    if (!flat.lights) throw new RangeError('lights on a self-lit type')
+    flat.lightMore = flat.lights.map((_, index) => {
+        const [x, y, falloff] = io.reading ? [0, 0, DEFAULT_FALLOFF_STEPS] : flat.lightMore[index]!
+        const far = io.flag(x !== 0 || y !== 0)
+        return [
+            far ? io.range(x, -FAR, FAR) : 0, far ? io.range(y, -FAR, FAR) : 0,
+            io.flag(falloff !== DEFAULT_FALLOFF_STEPS) ? io.range(falloff, ...LIGHT_LIMITS.falloff.map((limit) => limit * 100) as [number, number]) : DEFAULT_FALLOFF_STEPS,
+        ]
+    })
+}
+
 const passBackdrop = (io: Stream, flat: Flat, base: Flat): void => {
     const backdrop = { ...flat.backdrop }
     backdrop.base = io.range(backdrop.base, 0, BASES.length - 1)
@@ -266,6 +335,36 @@ const passFrame = (io: Stream, flat: Flat): void => {
     flat.frame = frame
 }
 
+// Room for styles yet to come, so adding one keeps every link's bits
+const RING_STYLE_SLOTS = 15
+
+const passRing = (io: Stream, flat: Flat, standing: Flat): void => {
+    if (!factsFor(flat.version).ringHost(flat.type)) throw new RangeError('a ring on a type without one')
+    // A type that starts with a ring spends a bit on whether it kept one.
+    if (standing.ring && !io.flag(flat.ring !== null)) {
+        flat.ring = null
+        return
+    }
+    const base = standing.ring ?? flatRing(seededRing(flat.seed, factsFor(flat.version).defaultColors(flat.type, flat.seed).map(hexColor)))
+    const ring = { ...(io.reading ? base : flat.ring!) }
+    ring.colors = [...ring.colors]
+    ring.style = io.range(ring.style, 0, RING_STYLE_SLOTS)
+    ring.on = !io.flag(!ring.on)
+    ring.shadow = !io.flag(!ring.shadow)
+    ring.equatorial = io.flag(ring.equatorial !== base.equatorial) !== base.equatorial
+    for (const key of CURVED_KEYS) {
+        const [low, high] = RING_LIMITS[key]
+        optional(io, ring, base, key, Math.round(low * RING_UNITS), Math.round(high * RING_UNITS))
+    }
+    optional(io, ring, base, 'roll', 0, 359)
+    optional(io, ring, base, 'pitch', ...RING_LIMITS.pitch)
+    optional(io, ring, base, 'seed', ...RING_LIMITS.seed)
+    if (io.flag(ring.colors.some((color, index) => color !== base.colors[index]))) {
+        ring.colors = ring.colors.map((color, index) => io.flag(color !== base.colors[index]) ? io.range(color, 0, WHITE) : base.colors[index]!)
+    }
+    flat.ring = ring
+}
+
 const passPulsar = (io: Stream, flat: Flat, base: Flat): void => {
     const pulsar = [...flat.pulsar]
     const limits = [[0, STYLE_IDS.length - 1], ...NUMBER_KNOBS.map((key) => [RANGES[key][0] * UNITS[key], RANGES[key][1] * UNITS[key]].map(Math.round))]
@@ -273,6 +372,17 @@ const passPulsar = (io: Stream, flat: Flat, base: Flat): void => {
         if (io.flag(pulsar[index] !== base.pulsar[index])) pulsar[index] = io.range(pulsar[index]!, low!, high!)
     })
     flat.pulsar = pulsar
+}
+
+const passGas = (io: Stream, flat: Flat, base: Flat): void => {
+    if (flat.type !== 'gasGiant1') throw new RangeError('gas knobs on another type')
+    const gas = [...flat.gas]
+    GAS_KEYS.forEach((key, index) => {
+        const [low, high] = GAS_RANGES[key]
+        if (io.flag(gas[index] !== base.gas[index])) gas[index] = io.range(gas[index]!, Math.round(low * GAS_UNITS[key]), Math.round(high * GAS_UNITS[key]))
+    })
+    gasOf(gas)
+    flat.gas = gas
 }
 
 interface Group {
@@ -317,6 +427,9 @@ const GROUPS: readonly Group[] = [
     { keys: ['hidden'], pass: (io, flat) => { flat.hidden = io.range(flat.hidden, 0, 2 ** factsFor(flat.version).layerNames(flat.type).length - 1) } },
     { keys: ['frame'], pass: passFrame },
     { keys: ['pulsar'], pass: passPulsar },
+    { keys: ['ring'], pass: passRing },
+    { keys: ['gas'], pass: passGas },
+    { keys: ['lightMore'], pass: passLightMore },
 ]
 
 // Fixed sizes: a slot with no group yet still takes its bit.
@@ -345,20 +458,36 @@ const packColor = (color: string): number => {
 }
 const hexColor = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
-const flattenLights = (recipe: SceneRecipeV2): FlatLight[] | null =>
-    lightsOf(recipe)?.map(({ position, color, intensity, focus, on }) => ({
-        x: tenThousandths(position[0], SCENE_RANGES.lightPosition), y: tenThousandths(position[1], SCENE_RANGES.lightPosition), color: packColor(color),
-        intensity: steps(intensity, 100, LIGHT_LIMITS.intensity), focus: steps(focus, 1, LIGHT_LIMITS.focus), on,
-    })) ?? null
+const near = (value: number): number => Math.min(NEAR[1], Math.max(NEAR[0], value))
+
+const flattenLights = (recipe: SceneRecipeV2): Pick<Flat, 'lights' | 'lightMore'> | null => {
+    const lights = lightsOf(recipe)
+    if (!lights) return null
+    const flat = lights.map(({ position, color, intensity, focus, falloff, on }) => {
+        const [x, y] = position.map((value) => tenThousandths(value, SCENE_RANGES.lightPosition)) as [number, number]
+        return {
+            light: {
+                x: near(x), y: near(y), color: packColor(color),
+                intensity: steps(intensity, 100, LIGHT_LIMITS.intensity), focus: steps(focus, 1, LIGHT_LIMITS.focus), on,
+            },
+            more: [x - near(x), y - near(y), steps(falloff, 100, LIGHT_LIMITS.falloff)] as const,
+        }
+    })
+    const plain = flat.every(({ more: [x, y, falloff] }) => x === 0 && y === 0 && falloff === DEFAULT_FALLOFF_STEPS)
+    return { lights: flat.map(({ light }) => light), lightMore: plain ? [] : flat.map(({ more }) => more) }
+}
 
 const flatten = (world: SharedWorld, version: number): Flat => {
     const { recipe, speed, framed } = world
     const { layerNames, abilitiesOf, seededCover } = factsFor(version)
-    const { celestialType: type, seed, body, knobs, look, backdrop, canvas, effects } = recipe
+    const { celestialType: type, seed, body, knobs: given, look, backdrop, canvas, effects } = recipe
+    // Absent knobs are the fixed defaults, which a seeded base may not hold.
+    const knobs = given ?? DEFAULT_KNOBS
     const base = defaultsFor(version, type, seed)
     const aberration = canonicalChromaticAberration(effects)
     if (effects.length > (aberration ? 1 : 0)) throw new RangeError('unknown effect')
-    const { solid, ring, scale, detail } = abilitiesOf(type)
+    const { ring, scale, detail } = abilitiesOf(type)
+    const ringHost = factsFor(version).ringHost(type)
     const coverless = seededCover(type, seed) === null
     const colors = recipe.palette.flat()
     const { stars } = backdrop
@@ -372,20 +501,20 @@ const flatten = (world: SharedWorld, version: number): Flat => {
         speed: twentieths,
         // A spinning planet has no phase to keep, so when it was shared never changes its link.
         phase: framed || twentieths === 0 ? tenThousandths(body.phase) : 0,
-        ...(knobs && {
-            ...(scale && { scale: steps(knobs.scale, 100, KNOB_LIMITS.scale) }),
-            ...(detail && { detail: knobs.detail }),
-            // Kept even at the seed's shown cover, which draws the same but rerolls differently.
-            cover: knobs.cover === null || coverless ? -1 : steps(knobs.cover, 100, KNOB_LIMITS.cover),
-            ...(ring && { ringRoll: degrees(knobs, 'ringRoll'), ringPitch: degrees(knobs, 'ringPitch') }),
-            ...(solid && { roll: degrees(knobs, 'roll'), pitch: degrees(knobs, 'pitch'), yaw: degrees(knobs, 'yaw') }),
-            ...(type === 'pulsar' && knobs.pulsar && { pulsar: flatPulsar(knobs.pulsar) }),
-        }),
+        ...(scale && { scale: steps(knobs.scale, 100, KNOB_LIMITS.scale) }),
+        ...(detail && { detail: knobs.detail }),
+        // Kept even at the seed's shown cover, which draws the same but rerolls differently.
+        cover: knobs.cover === null || coverless ? -1 : steps(knobs.cover, 100, KNOB_LIMITS.cover),
+        ...(ring && { ringRoll: degrees(knobs, 'ringRoll'), ringPitch: degrees(knobs, 'ringPitch') }),
+        tip: steps(knobs.tip, 1, tipLimits(type)),
+        pivot: degrees(knobs, 'pivot'),
+        ...(type === 'pulsar' && { pulsar: flatPulsar(knobs.pulsar ?? DEFAULT_PULSAR) }),
+        ...(type === 'gasGiant1' && { gas: flatGas(knobs.gas ?? DEFAULT_GAS) }),
         hidden: layerNames(type).reduce((mask, name, index) =>
             recipe.layers.some(({ id, visible }) => id === name && !visible) ? mask | 1 << index : mask, 0),
         // A missing slot is black, as setColors in paletteSystem.ts reads it.
         colors: base.colors.map((_, index) => packColor(colors[index] ?? '#000000')),
-        lights: base.lights && (flattenLights(recipe) ?? base.lights),
+        ...(base.lights && (flattenLights(recipe) ?? { lights: base.lights, lightMore: [] })),
         dither: DITHER_MODES.indexOf(world.framed ? world.liveDither : ditherModeOf(recipe)),
         aberration: world.aberration,
         ...(look && base.lights && flatLook(look)),
@@ -398,9 +527,10 @@ const flatten = (world: SharedWorld, version: number): Flat => {
                 size: tenThousandths(stars.starScale, SCENE_RANGES.starScale), special: tenThousandths(stars.specialStarMix, SCENE_RANGES.specialStarMix),
             },
         },
+        ring: ringHost && knobs.ring ? flatRing(knobs.ring) : null,
         frame: framed ? {
             width: canvas.width, height: canvas.height, x: tenThousandths(body.center[0]), y: tenThousandths(body.center[1]),
-            zoom: recipe.export.zoomPicked || recipe.export.scale !== openingZoom(type, recipe.pixels, canvas, linkedKnobs(knobs)) ? zoom + 1 : 0,
+            zoom: recipe.export.zoomPicked || recipe.export.scale !== openingZoom(type, recipe.pixels, canvas, linkedKnobs(given)) ? zoom + 1 : 0,
             animationZoom: EXPORT_SCALES.indexOf(recipe.export.animationScale ?? 1), count: recipe.export.frameCount, columns: recipe.export.columns,
             margin: recipe.export.margin, start: tenThousandths(recipe.export.startPhase), end: tenThousandths(recipe.export.endPhase),
             direction: DIRECTIONS.indexOf(recipe.export.direction), fps: steps(recipe.export.framesPerSecond, 1, [1, 100]),
@@ -417,13 +547,19 @@ const unflatten = (flat: Flat): SharedWorld => {
     const frame = flat.frame ?? DEFAULT_FRAME
     const liveDither = DITHER_MODES[flat.dither]!
     const ditherMode = flat.frame ? DITHER_MODES[flat.frame.dither]! : liveDither
-    const lights = flat.lights?.map(({ x, y, color, intensity, focus, on }) =>
-        ({ position: [x / 1e4, y / 1e4] as const, color: hexColor(color), intensity: intensity / 100, focus, on })) ?? null
+    const lights = flat.lights?.map(({ x, y, color, intensity, focus, on }, index) => {
+        const [farX, farY, falloff] = flat.lightMore[index] ?? [0, 0, DEFAULT_FALLOFF_STEPS]
+        return { position: [(x + farX) / 1e4, (y + farY) / 1e4] as const, color: hexColor(color), intensity: intensity / 100, focus, falloff: falloff / 100, on }
+    }) ?? null
     const kind = BASES[backdrop.base]!
-    const knobs: PlanetKnobs | undefined = differs('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'roll', 'pitch', 'yaw', 'pulsar') ? {
+    // Knobs are left out against the fixed defaults an absent one means, not the seeded base.
+    const unlike = (...keys: (keyof typeof FIXED_KNOBS)[]): boolean => keys.some((key) => JSON.stringify(flat[key]) !== JSON.stringify(FIXED_KNOBS[key]))
+    const knobs: PlanetKnobs | undefined = flat.ring !== null || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
         scale: flat.scale / 100, detail: flat.detail, cover: flat.cover < 0 ? null : flat.cover / 100,
-        ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, roll: flat.roll, pitch: flat.pitch, yaw: flat.yaw,
-        ...(differs('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
+        ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, tip: flat.tip, pivot: flat.pivot,
+        ...(unlike('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
+        ...(flat.ring && { ring: ringOf(flat.ring) }),
+        ...(unlike('gas') && { gas: gasOf(flat.gas) }),
     } : undefined
     return {
         speed: flat.speed / 20,
@@ -457,6 +593,8 @@ const unflatten = (flat: Flat): SharedWorld => {
                 ...(frame.zoom !== 0 && { zoomPicked: true as const }),
                 ...(frame.animationZoom !== 0 && { animationScale: EXPORT_SCALES[frame.animationZoom]! }), frameCount: frame.count, columns: frame.columns, margin: frame.margin,
                 startPhase: frame.start / 1e4, endPhase: frame.end / 1e4, direction: DIRECTIONS[frame.direction]!, framesPerSecond: frame.fps,
+                // A link's frame plays the way its Rotation turns
+                ...(flat.speed > 0 && { counterclockwise: true as const }),
             },
             effects: [{ id: CHROMATIC_ABERRATION_ID, version: CHROMATIC_ABERRATION_VERSION, enabled: flat.frame?.aberration ?? flat.aberration, parameters: {} }],
         },

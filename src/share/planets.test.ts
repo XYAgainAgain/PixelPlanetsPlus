@@ -15,9 +15,11 @@ const FROZEN: [PlanetTypeId, [number, number] | null, string, string][] = [
         '#3be734#2c9435#3b4b3a#461d38#330a27#a7f4a4#6ced67#4f5d4e#461d38'],
     ['noAtmosphere', [-2500, -2500], '#a3a7c2#4c6885#3a3f5e#4c6885#3a3f5e',
         '#57cf52#5b4e55#532046#5b4e55#532046'],
-    ['gasGiant1', [-2500, -2500], '#3b2027#3b2027#000000#21181b#f0b541#cf752b#ab5130#7d3833',
+    ['gasGiant1', [-3400, -3200], '#ffe9dc#f0ceab#c4a974#8a7e4e#575636#313323#85ccff#4eb5cc',
+        '#e6ffd7#adf0a2#69c46f#458a59#315744#21332e#ff85fe#a44ecc'],
+    ['legacyGasGiant', [-2500, -2500], '#3b2027#3b2027#000000#21181b#f0b541#cf752b#ab5130#7d3833',
         '#034300#002e03#041a06#090c08#b892aa#b06397#924079#562348'],
-    ['gasGiant2', [-6000, -2000], '#eec39a#d9a066#8f563b#663931#45283c#222034#eec39a#b37a50#8f563b#553036#322337#222034',
+    ['legacyRingedGasGiant', [-6000, -2000], '#eec39a#d9a066#8f563b#663931#45283c#222034#eec39a#b37a50#8f563b#553036#322337#222034',
         '#32ff2a#20be2b#2b7433#44373b#54103e#4d0035#32ff2a#20be2b#2b7433#44373b#54103e#4d0035'],
     ['iceWorld', [-2000, -2000], '#faffff#c7d4e1#928fb8#4fa4b8#4c6885#3a3f5e#e1f2ff#c0e3ff#5e70a5#404973',
         '#5e9ac2#3f5382#201f41#743d3d#4d3828#272314#f0eef3#e3dde6#daccda#cebbc8'],
@@ -43,8 +45,9 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     terranWet: ['Land Cloud', 64],
     terranDry: ['Land Dust', 33],
     noAtmosphere: ['Ground Craters', 47],
-    gasGiant1: ['Cloud Cloud2', 71],
-    gasGiant2: ['GasLayers Ring', 61],
+    gasGiant1: ['Clouds', 39],
+    legacyGasGiant: ['Cloud Cloud2', 71],
+    legacyRingedGasGiant: ['GasLayers Ring', 61],
     iceWorld: ['Land Lakes Clouds', 45],
     lavaWorld: ['Land Craters LavaRivers', 26],
     asteroid: ['Asteroid', 50],
@@ -59,8 +62,8 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
 describe('share tables', () => {
     it('keeps the type order that links number', () => {
         expect(SHARE_TYPES).toEqual([
-            'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'gasGiant2', 'iceWorld', 'lavaWorld',
-            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar',
+            'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'legacyRingedGasGiant', 'iceWorld', 'lavaWorld',
+            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant',
         ])
         expect(new Set(SHARE_TYPES).size).toBe(SHARE_TYPES.length)
     })
@@ -74,9 +77,9 @@ describe('share tables', () => {
 
     it('still reads a left-out setting as the same value', () => {
         expect([DEFAULT_KNOBS, DEFAULT_LOOK, DEFAULT_DITHER, defaultLight([0, 0])]).toEqual([
-            { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, roll: 0, pitch: 0, yaw: 0 },
+            { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, tip: 0, pivot: 0 },
             { drama: 0.5, tintStrength: 0.89, highlight: 0.18 }, 'bayer4',
-            { position: [0, 0], color: '#ffffff', intensity: 1, focus: 20, on: true },
+            { position: [0, 0], color: '#ffffff', intensity: 1, focus: 20, falloff: 0.5, on: true },
         ])
     })
 

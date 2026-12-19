@@ -1,4 +1,3 @@
-import { LIGHT_REACH, snapLight } from '../export/layout'
 import { MAX_LIGHTS, hundredths, type LightSource } from '../tsl/settings'
 import type { ColorPicker } from '../ui/colorPicker'
 import { part, setDescribed } from '../ui/dom'
@@ -18,6 +17,7 @@ export interface LightCardsOptions {
     readonly picker: ColorPicker
     readonly lights: () => readonly EditorLight[]
     readonly setLights: (lights: readonly EditorLight[]) => void
+    readonly onStage: (position: readonly [number, number], axis: 0 | 1) => [number, number]
     readonly quickPicks: () => readonly string[]
     readonly ditherOff: () => boolean
     readonly onEdit: OnEdit
@@ -33,7 +33,7 @@ const STEP = 0.01
 const BIG_STEP = 0.1
 const MOVES: Partial<Record<string, readonly [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
-export const createLightCards = ({ picker, lights, setLights, quickPicks, ditherOff, onEdit }: LightCardsOptions): LightCards => {
+export const createLightCards = ({ picker, lights, setLights, onStage, quickPicks, ditherOff, onEdit }: LightCardsOptions): LightCards => {
     const cards = new Map<number, HTMLElement>()
     const createCard = (id: number): HTMLElement => {
         const card = ($<HTMLTemplateElement>('light-row').content.cloneNode(true) as DocumentFragment).firstElementChild as HTMLElement
@@ -42,7 +42,7 @@ export const createLightCards = ({ picker, lights, setLights, quickPicks, dither
             setLights(lights().map((each) => each.id === id ? { ...each, ...edit } : each))
         }
         const field = (name: string): HTMLInputElement => part(card, name, HTMLInputElement)
-        for (const name of ['intensity', 'focus']) {
+        for (const name of ['intensity', 'focus', 'falloff']) {
             field(name).id = `light-${id}-${name}`
             part(card, `${name}-label`, HTMLLabelElement).htmlFor = field(name).id
             part(card, `${name}-value`, HTMLOutputElement).htmlFor.value = field(name).id
@@ -50,6 +50,7 @@ export const createLightCards = ({ picker, lights, setLights, quickPicks, dither
         field('on').addEventListener('change', () => { change({ on: field('on').checked }) })
         field('intensity').addEventListener('input', () => { change({ intensity: hundredths(Number(field('intensity').value)) }) })
         field('focus').addEventListener('input', () => { change({ focus: Number(field('focus').value) }) })
+        field('falloff').addEventListener('input', () => { change({ falloff: hundredths(Number(field('falloff').value)) }) })
         const swatch = part(card, 'color', HTMLButtonElement)
         const move = part(card, 'move', HTMLButtonElement)
         // The link is written once the move ends, since a held key repeats.
@@ -66,7 +67,8 @@ export const createLightCards = ({ picker, lights, setLights, quickPicks, dither
             event.preventDefault()
             const step = event.shiftKey ? BIG_STEP : STEP
             moving = true
-            change({ position: snapLight([at[0] + way[0] * step, at[1] + way[1] * step], LIGHT_REACH) })
+            // Only the pressed axis clamps, so an Up press never drags an offstage x back in.
+            change({ position: onStage([at[0] + way[0] * step, at[1] + way[1] * step], way[0] === 0 ? 1 : 0) })
         })
         move.addEventListener('keyup', (event) => { if (MOVES[event.key]) settle() })
         move.addEventListener('blur', settle)
@@ -131,7 +133,8 @@ export const createLightCards = ({ picker, lights, setLights, quickPicks, dither
             swatch.value = light.color
             paintSwatch(swatch, `${name} color`, light.color)
             card.style.setProperty('--led', light.on ? light.color : 'var(--color-ink-dim)')
-            for (const [field, text] of [['intensity', light.intensity.toFixed(2)], ['focus', String(light.focus)]] as const) {
+            const readouts = [['intensity', light.intensity.toFixed(2)], ['focus', String(light.focus)], ['falloff', light.falloff.toFixed(2)]] as const
+            for (const [field, text] of readouts) {
                 const input = part(card, field, HTMLInputElement)
                 const slider = input.parentElement!
                 slider.dataset['light'] = light.color
@@ -140,7 +143,7 @@ export const createLightCards = ({ picker, lights, setLights, quickPicks, dither
                 input.setAttribute('aria-valuetext', text)
                 part(card, `${field}-value`, HTMLOutputElement).textContent = text
             }
-            for (const control of [on, swatch, move, part(card, 'intensity', HTMLInputElement), part(card, 'focus', HTMLInputElement), remove]) {
+            for (const control of [on, swatch, move, ...readouts.map(([field]) => part(card, field, HTMLInputElement)), remove]) {
                 control.disabled = light.locked
                 setDescribed(control, locked.id, light.locked)
             }

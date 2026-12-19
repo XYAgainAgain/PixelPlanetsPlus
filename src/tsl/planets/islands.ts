@@ -2,7 +2,7 @@ import { uniform } from 'three/tsl'
 import { convertSeed, createRng, deriveSeed } from '../../rng'
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform, turned } from '../common'
 import { PLANETS } from '../values'
 import { createPlanetUnderLayer, createPlanetUnderUniforms } from '../layers/planetUnder'
 import { createLandmassLayer, createLandmassUniforms } from '../layers/landMass'
@@ -23,7 +23,7 @@ export const createIslandsUniforms = (rootSeed: number) => {
         pixels: uniform(100.0),
         // Axial tilt, Godot's "Rotation" slider; the land layer adds its scene +0.2 offset
         rotation: uniform(0.0),
-        rig: createLightRig(),
+        rig: createLightRig(true),
         // Godot's converted-seed domain
         seed: seedUniform(rootSeed),
     }
@@ -41,18 +41,18 @@ export const reseedIslands = (u: IslandsUniforms, rootSeed: number): void => {
 }
 
 /* Godot feeds each layer t·get_multiplier·k every frame (Planet.gd:_process); t is the phase */
-export const updateIslandsTime = (u: IslandsUniforms, t: number): void => {
+export const updateIslandsTime = (u: IslandsUniforms, t: number, pivot = 0): void => {
     const [water, land, cloud] = u.tuning.layers
-    u.water.time.value = t * layerRate(water)
-    u.land.time.value = t * layerRate(land)
-    u.clouds.time.value = t * layerRate(cloud)
+    u.water.time.value = pivot === 0 ? t * layerRate(water) : t * layerRate(water) + pivot * getMultiplier(water.size, water.timeSpeed)
+    u.land.time.value = pivot === 0 ? t * layerRate(land) : t * layerRate(land) + pivot * getMultiplier(land.size, land.timeSpeed)
+    u.clouds.time.value = pivot === 0 ? t * layerRate(cloud) : t * layerRate(cloud) + pivot * getMultiplier(cloud.size, cloud.timeSpeed)
 }
 
-export const setIslandsCustomTime = (u: IslandsUniforms, t: number): void => {
+export const setIslandsCustomTime = (u: IslandsUniforms, t: number, pivot = 0): void => {
     const [water, land, cloud] = u.tuning.layers
-    u.clouds.time.value = t * getMultiplier(cloud.size, cloud.timeSpeed)
-    u.water.time.value = t * getMultiplier(water.size, water.timeSpeed)
-    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
+    u.clouds.time.value = pivot === 0 ? t * getMultiplier(cloud.size, cloud.timeSpeed) : turned(t, pivot) * getMultiplier(cloud.size, cloud.timeSpeed)
+    u.water.time.value = pivot === 0 ? t * getMultiplier(water.size, water.timeSpeed) : turned(t, pivot) * getMultiplier(water.size, water.timeSpeed)
+    u.land.time.value = pivot === 0 ? t * getMultiplier(land.size, land.timeSpeed) : turned(t, pivot) * getMultiplier(land.size, land.timeSpeed)
 }
 
 const buildIslandsLayers = (u: IslandsUniforms) => {

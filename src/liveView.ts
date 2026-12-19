@@ -61,6 +61,7 @@ interface Picture {
     knobs: PlanetKnobs
 }
 
+/* Per target, since a pipeline built for one depth setting doesn't draw into the other. */
 interface Builds {
     renderer: WebGPURenderer
     ready: WeakSet<Material>
@@ -77,7 +78,7 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
     const cameraHeight = 2 * Math.tan((bodyCamera.fov * Math.PI) / 360)
     const flatTarget = createTarget(false)
     const solidTarget = createTarget(true)
-    const targetOf = ({ metadata }: PlanetRuntime): RenderTarget => metadata.solid === true || metadata.depthBuffer === true ? solidTarget : flatTarget
+    const targetOf = (shown: PlanetRuntime): RenderTarget => shown.depthBuffer() ? solidTarget : flatTarget
 
     // Render-target UVs are y-down in three on both backends, and the plane's are y-up, hence the flip.
     const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false })
@@ -93,16 +94,22 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
     let maxTargetSide = 1
     let picture: Picture | null = null
     let revision = 0
-    let builds: Builds | null = null
+    let builds: { renderer: WebGPURenderer, byTarget: Map<RenderTarget, Builds> } | null = null
     let failureShown = false
 
     const buildsOf = (renderer: WebGPURenderer): Builds => {
         if (builds?.renderer !== renderer) {
-            builds = { renderer, ready: new WeakSet(), failed: new WeakSet(), building: new Map(), batch: null }
+            builds = { renderer, byTarget: new Map() }
             picture = null
             failureShown = false
         }
-        return builds
+        const target = planet ? targetOf(planet) : flatTarget
+        let state = builds.byTarget.get(target)
+        if (!state) {
+            state = { renderer, ready: new WeakSet(), failed: new WeakSet(), building: new Map(), batch: null }
+            builds.byTarget.set(target, state)
+        }
+        return state
     }
 
     const startBuild = ({ renderer, ready, failed, building }: Builds, mesh: Mesh, view: Camera, home: Scene): void => {
@@ -160,8 +167,12 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
         }, SLOW_BUILD)
         const layers = [...meshes.map((mesh) => mesh.material as Material), material]
         const loss = lossWait(renderer)
+        // A batch the view has moved past, to a new renderer or target, settles quietly.
+        const current = (): boolean => builds?.renderer === renderer && builds.byTarget.get(planet ? targetOf(planet) : flatTarget) === state
         const batch = Promise.race([Promise.all(layers.map((layer) => building.get(layer))), loss.lost]).then(() => {
-            if (anyFailed(state)) throw new Error('A shader failed to build.')
+            if (current() && anyFailed(state)) throw new Error('A shader failed to build.')
+        }, (error: unknown) => {
+            if (current()) throw error
         }).finally(() => {
             loss.release()
             window.clearTimeout(slow)
@@ -190,7 +201,7 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
         // A pulsar's frame follows its knobs, so it is fitted on every draw.
         shown.group.scale.setScalar(cameraHeight / extent)
         target.setSize(side, side)
-        shown.prepareFrame?.(renderer, bodyCamera, side)
+        shown.prepareFrame?.(renderer, bodyCamera, side, undefined, true)
         renderer.setClearColor(0x000000, 0)
         renderer.setRenderTarget(target)
         try {

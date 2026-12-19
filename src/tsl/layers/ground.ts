@@ -1,6 +1,8 @@
 import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, float, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, roundedSize, spherify } from '../common'
+import {
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, roundedSize, spherify, tipGuard, tipMap, wrapScroll,
+} from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
 import type { LightRig } from '../lightRig'
@@ -43,7 +45,9 @@ export const createGroundLayer = (v: LayerValues, u: GroundUniforms): Mesh => {
         uv.assign(rotateUv(uv, u.rotation))
 
         // Godot's flat ground trails the craters at half speed; spherified, the factors of 2 keep its feature size at the center
-        const ground = spherify(uv).mul(2.0).sub(0.5).mul(size).add(vec2(u.time.mul(timeSpeed).mul(2.0), 0.0)).toVar()
+        const projected = v.tip ? tipMap(uv, v.tip) : spherify(uv)
+        const scrolled = projected.mul(2.0).sub(0.5).mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed).mul(2.0), size) : u.time.mul(timeSpeed).mul(2.0), 0.0))
+        const ground = (v.tip ? scrolled.add(tipGuard(size)) : scrolled).toVar()
         // Scrolls with the ground, unlike Godot's screen-fixed fbm(uv) warp
         const fbm1 = warp(ground.div(roundedSize(size)), u.seed, float(2.0))
         const d = light.distance.add(fbm(ground.add(fbm1), u.seed, size).mul(u.lightIntensity)).toVar()

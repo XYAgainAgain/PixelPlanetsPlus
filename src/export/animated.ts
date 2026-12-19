@@ -36,12 +36,10 @@ export const preflightAnimatedExport = (request: RenderRequest, options: Animate
     if (!result.admitted) throw Object.assign(new RangeError(result.reasons[0]), { details: result.details })
 }
 
-export const playbackPhases = (request: RenderRequest): number[] => generatePhaseSamples(
-        request.recipe.export.startPhase,
-        request.recipe.export.endPhase,
-        request.recipe.export.frameCount,
-        request.recipe.export.direction,
-    )
+// Forward follows the planet's turn: a rising phase turns it clockwise, so a counterclockwise recipe runs end to start
+export const playbackPhases = ({ recipe: { export: settings } }: RenderRequest): number[] => settings.counterclockwise
+    ? generatePhaseSamples(settings.endPhase, settings.startPhase, settings.frameCount, settings.direction)
+    : generatePhaseSamples(settings.startPhase, settings.endPhase, settings.frameCount, settings.direction)
 
 export interface AnimationPlan {
     phases: readonly number[]

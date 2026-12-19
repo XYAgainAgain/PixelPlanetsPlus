@@ -1,6 +1,8 @@
 import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, cos, float, mix, sin, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
+import {
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify, tipGuard, tipSphere, wrapScroll,
+} from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
 import type { LightRig } from '../lightRig'
@@ -45,10 +47,14 @@ export const createLavaRiversLayer = (v: LayerValues, u: LavaRiversUniforms): Me
         const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
-        uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
-        uv.assign(spherify(uv))
+        if (v.tip) uv.assign(tipSphere(uv, u.rotation, v.tip, rotationOffset))
+        else {
+            uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
+            uv.assign(spherify(uv))
+        }
 
-        const base = uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0)).toVar()
+        const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
+        const base = (v.tip ? scrolled.add(tipGuard(size)) : scrolled).toVar()
         const bend = fbm(base, u.seed, size).mul(2 * Math.PI).toVar()
         // Godot reads fbm(uv + fbm1 * 2.5), fixed to the screen; this scrolls and bends around an arc
         const riverFbm = rivers(base.mul(RIVER_SCALE).add(vec2(cos(bend), sin(bend)).mul(RIVER_BEND)), u.seed, size).toVar()

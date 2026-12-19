@@ -129,6 +129,36 @@ export const spherify = Fn(([uv]: [NV2]) => {
     return centered.div(z.add(1.0)).mul(0.5).add(0.5)
 })
 
+/* Leans the north pole `tip` radians toward the viewer, then projects from the body's back pole, so tip 0 is spherify.
+   Layers compile this only while Tip is nonzero, so Tip 0 keeps the plain spherify shader. */
+export const tipMap = Fn(([uv, tip]: [NV2, NF]) => {
+    const c = uv.mul(2.0).sub(1.0).toVar()
+    const z = sqrt(float(1.0).sub(dot(c, c)).max(0.0)).toVar()
+    const s = sin(tip).toVar()
+    const co = cos(tip).toVar()
+    // y-down: the top limb shows past the north pole once it leans toward the viewer
+    const by = c.y.mul(co).sub(z.mul(s))
+    const bz = c.y.mul(s).add(z.mul(co))
+    return vec2(c.x, by).div(bz.add(1.0)).mul(0.5).add(0.5)
+})
+
+/* Tilt, tip, project, then the layer's offset, so every layer of one body tips about the same axis */
+export const tipSphere = (uv: NV2, rotation: NF, tip: NF, offset = 0): NV2 => {
+    const projected = tipMap(rotateUv(uv, rotation), tip)
+    return offset === 0 ? projected : rotateUv(projected, float(offset))
+}
+
+/* Tipped layers: the scroll cut to whole lattice periods with a floor-based remainder, so the guard holds at any time
+   and in either direction. 2·round(size) is a whole number of periods for every tiling. */
+export const wrapScroll = (scroll: NF, size: NF): NF => {
+    const period = roundedSize(size).mul(2.0)
+    return scroll.sub(floor(scroll.div(period)).mul(period))
+}
+
+/* Whole noise periods (8 each way of a 2:1 or square lattice), so the far limb's negative coordinates stay positive.
+   Circle noise shifts its rows by the row number, so it takes only the x guard. */
+export const tipGuard = (size: NF): NV2 => vec2(roundedSize(size).mul(16.0), roundedSize(size).mul(8.0))
+
 /* 0.49999, not 0.5: exactly 0.5 makes edge pixels buggy */
 export const circleCutout = Fn(([uv]: [NV2]) => {
     return step(length(uv.sub(vec2(0.5))), 0.49999)
@@ -162,6 +192,33 @@ export const getMultiplier = (size: number, timeSpeed: number): number =>
 /* LandMasses.gd:29–32 update_time scalar: scrolls round(size)·2·k per phase second */
 export const layerRate = ({ size, timeSpeed, timeK }: { size: number, timeSpeed: number, timeK: number }): number =>
     getMultiplier(size, timeSpeed) * timeK
+
+/* Phase plus Pivot's share of a loop, wrapped to 0–1, so phase 1 draws exactly what phase 0 does */
+export const turned = (phase: number, pivot: number): number => phase + pivot - Math.floor(phase + pivot)
+
+const TURN_DEAD_ZONE = 0.03
+
+/* Clockwise turns (y down) between two quad points about the center, in a disc's plane: `rotation` undone as rotateUv
+   does, then the axes scaled. 0 for a point within the dead zone, where the angle jumps. */
+export const discTurns = (from: { x: number, y: number }, to: { x: number, y: number }, rotation = 0, sx = 1, sy = 1): number => {
+    if (Math.min(Math.hypot(from.x - 0.5, from.y - 0.5), Math.hypot(to.x - 0.5, to.y - 0.5)) < TURN_DEAD_ZONE) return 0
+    const plane = ({ x, y }: { x: number, y: number }): [number, number] => {
+        const [px, py] = [x - 0.5, y - 0.5]
+        return [(px * Math.cos(rotation) - py * Math.sin(rotation)) * sx, (px * Math.sin(rotation) + py * Math.cos(rotation)) * sy]
+    }
+    const [[ax, ay], [bx, by]] = [plane(from), plane(to)]
+    return Math.atan2(ax * by - ay * bx, ax * bx + ay * by) / (2 * Math.PI)
+}
+
+/* CPU copy of tipSphere's x for a quad point, centered spherify units; radians. A point off the disc reads as the rim. */
+export const surfaceX = ({ x, y }: { x: number, y: number }, rotation: number, tip: number): number => {
+    const [px, py] = [x - 0.5, y - 0.5]
+    const c = [2 * (px * Math.cos(rotation) - py * Math.sin(rotation)), 2 * (px * Math.sin(rotation) + py * Math.cos(rotation))]
+    const rim = Math.max(1, Math.hypot(c[0], c[1]))
+    const [cx, cy] = [c[0] / rim, c[1] / rim]
+    const z = Math.sqrt(Math.max(0, 1 - cx * cx - cy * cy))
+    return cx / Math.max(0.05, cy * Math.sin(tip) + z * Math.cos(tip) + 1) * 0.5
+}
 
 export const SPHERE_CENTER_SLOPE = 0.5
 

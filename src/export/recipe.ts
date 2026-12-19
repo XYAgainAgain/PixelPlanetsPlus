@@ -1,9 +1,11 @@
 import {
-    DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, TILT_LIMITS, hundredths, isDefaultKnobs, isDefaultLook, wholeDegrees,
-    type LightSource, type PlanetKnobs, type PlanetLook,
+    DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook,
+    wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
 } from '../tsl/settings'
-import { PLANETS, type PlanetTypeId } from '../tsl/values'
+import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
+import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
+import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { withDither, withLights } from './sceneLook'
 import { EXPORT_SCALES } from './types'
 import type { BackdropBaseV2, BackdropStarsV2, BackdropV2, ExportEffectV1, ExportScale, PlaybackDirection, SceneRecipeV2, Vec2 } from './types'
@@ -161,23 +163,60 @@ const validatePulsar = (value: unknown): PulsarKnobs | undefined => {
     return samePulsar(pulsar, DEFAULT_PULSAR) ? undefined : pulsar
 }
 
-/* Only the pulsar keeps its settings; other types drop them, as their links do. */
+const validateGas = (value: unknown): GasKnobs | undefined => {
+    if (value === undefined) return undefined
+    const source = object(value, 'knobs.gas')
+    const gas = Object.fromEntries(GAS_KEYS.map((key) => {
+        const path = `knobs.gas.${key}`
+        const [low, high] = GAS_RANGES[key]
+        return [key, Math.round(inRange(finite(source[key], path), [low, high], path) * GAS_UNITS[key]) / GAS_UNITS[key] + 0]
+    })) as unknown as GasKnobs
+    if (!isPoleSides(gas.poleSides)) throw new SceneRecipeError('expected 0 or 3 to 8 sides', 'knobs.gas.poleSides')
+    return sameGas(gas, DEFAULT_GAS) ? undefined : gas
+}
+
+const validateRing = (value: unknown): RingSpec | undefined => {
+    if (value === undefined) return undefined
+    const path = 'knobs.ring'
+    const source = object(value, path)
+    if (!RING_STYLES.includes(source.style as RingStyle)) throw new SceneRecipeError(`expected one of ${RING_STYLES.join(', ')}`, `${path}.style`)
+    const curved = Object.fromEntries(CURVED_KEYS.map((key) => {
+        const at = `${path}.${key}`
+        return [key, Math.round(inRange(finite(source[key], at), RING_LIMITS[key], at) * RING_UNITS) / RING_UNITS + 0]
+    }))
+    const degrees = (key: 'roll' | 'pitch'): number => inRange(wholeDegrees(finite(source[key], `${path}.${key}`)), RING_LIMITS[key], `${path}.${key}`)
+    const colors = list(source.colors, `${path}.colors`, 6).map((color, index) => hexColor(color, `${path}.colors[${index}]`))
+    if (colors.length !== 6) throw new SceneRecipeError('expected 6 colors', `${path}.colors`)
+    return {
+        style: source.style as RingStyle,
+        on: boolean(source.on, `${path}.on`), shadow: boolean(source.shadow, `${path}.shadow`), equatorial: boolean(source.equatorial, `${path}.equatorial`),
+        ...curved as Record<typeof CURVED_KEYS[number], number>,
+        roll: degrees('roll') % 360, pitch: degrees('pitch'),
+        seed: integer(source.seed, `${path}.seed`, ...RING_LIMITS.seed),
+        colors: colors as unknown as Swatches,
+    }
+}
+
+/* Only the pulsar, the Gas Giant, and a ring host keep their settings; other types drop them, as their links do. */
 const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefined => {
     if (value === undefined) return undefined
     const source = object(value, 'knobs')
-    const degrees = (key: 'ringRoll' | 'ringPitch' | 'roll' | 'pitch' | 'yaw'): number =>
-        inRange(wholeDegrees(finite(source[key], `knobs.${key}`)), KNOB_LIMITS[key], `knobs.${key}`)
+    const degrees = (key: 'ringRoll' | 'ringPitch' | 'tip' | 'pivot', limits: readonly [number, number] = KNOB_LIMITS[key]): number =>
+        inRange(wholeDegrees(finite(source[key], `knobs.${key}`)), limits, `knobs.${key}`)
     const pulsar = type === 'pulsar' ? validatePulsar(source.pulsar) : undefined
+    const ring = (PLANETS[type] as PlanetValues).ringHost === true ? validateRing(source.ring) : undefined
+    const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
     const knobs = {
         scale: inRange(hundredths(finite(source.scale, 'knobs.scale')), KNOB_LIMITS.scale, 'knobs.scale'),
         detail: integer(source.detail, 'knobs.detail', ...KNOB_LIMITS.detail),
         cover: source.cover === null ? null : inRange(hundredths(finite(source.cover, 'knobs.cover')), KNOB_LIMITS.cover, 'knobs.cover'),
         ringRoll: degrees('ringRoll'),
         ringPitch: degrees('ringPitch'),
-        roll: degrees('roll'),
-        pitch: degrees('pitch'),
-        yaw: degrees('yaw'),
+        tip: degrees('tip', tipLimits(type)),
+        pivot: degrees('pivot'),
         ...(pulsar && { pulsar }),
+        ...(ring && { ring }),
+        ...(gas && { gas }),
     }
     return isDefaultKnobs(knobs) ? undefined : knobs
 }
@@ -190,6 +229,9 @@ const validateLights = (value: unknown): LightSource[] => list(value, 'body.ligh
         color: hexColor(source.color, `${path}.color`),
         intensity: inRange(hundredths(finite(source.intensity, `${path}.intensity`)), LIGHT_LIMITS.intensity, `${path}.intensity`),
         focus: inRange(Math.round(finite(source.focus, `${path}.focus`)), LIGHT_LIMITS.focus, `${path}.focus`),
+        // Checked before rounding, which would pull 2.001 back in where links refuse it.
+        falloff: source.falloff === undefined ? DEFAULT_FALLOFF
+            : hundredths(inRange(finite(source.falloff, `${path}.falloff`), LIGHT_LIMITS.falloff, `${path}.falloff`)),
         on: boolean(source.on, `${path}.on`),
     }
 })
@@ -264,6 +306,7 @@ export const validateSceneRecipe = (value: unknown): SceneRecipeV2 => {
             startPhase: decimal(exportSource.startPhase, 'export.startPhase'),
             endPhase: decimal(exportSource.endPhase, 'export.endPhase'),
             direction: oneOf(exportSource.direction, ['forward', 'reverse', 'ping-pong'] as const, 'export.direction') as PlaybackDirection,
+            ...(boolean(exportSource.counterclockwise ?? false, 'export.counterclockwise') && { counterclockwise: true as const }),
             framesPerSecond: inRange(finite(exportSource.framesPerSecond, 'export.framesPerSecond'), [MIN_FRAMES_PER_SECOND, MAX_FRAMES_PER_SECOND], 'export.framesPerSecond'),
         },
         effects: validateEffects(source.effects),

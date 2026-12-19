@@ -1,7 +1,7 @@
 import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, float, step, uniform, vec2, vec4 } from 'three/tsl'
 import {
-    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify, whereVisible,
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify, tipGuard, tipSphere, whereVisible, wrapScroll,
 } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
@@ -40,12 +40,16 @@ export const createLandmassLayer = (v: LayerValues, u: LandmassUniforms): Mesh =
         const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
-        uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
-        uv.assign(spherify(uv))
+        if (v.tip) uv.assign(tipSphere(uv, u.rotation, v.tip, rotationOffset))
+        else {
+            uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
+            uv.assign(spherify(uv))
+        }
 
         // The relief offset scales with the absolute light uv; a normalized direction moves the terrain
         const origin = u.rig.relief.xy
-        const baseFbmUv = uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0))
+        const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
+        const baseFbmUv = v.tip ? scrolled.add(tipGuard(size)) : scrolled
         const fbm1 = fbm(baseFbmUv, u.seed, size).toVar()
         alpha.mulAssign(step(u.landCutoff, fbm1))
 

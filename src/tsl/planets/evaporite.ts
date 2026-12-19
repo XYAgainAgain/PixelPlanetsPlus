@@ -1,6 +1,6 @@
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { layerPhasePerQuad } from '../common'
+import { layerPhasePerQuad, turned } from '../common'
 import { createRng, deriveSeed } from '../../rng'
 import { PLANETS } from '../values'
 import { anchored, anchoredCover } from '../covers'
@@ -74,7 +74,7 @@ export const landForSeed = (rootSeed: number): EvaporiteLand => {
 }
 
 export const createEvaporiteUniforms = () => {
-    const playa = createPlayaUniforms(createLightRig())
+    const playa = createPlayaUniforms(createLightRig(true))
     return {
         ...playa,
         tuning: createLayerTuning(PLANETS.evaporite.layers),
@@ -91,12 +91,12 @@ export const reseedEvaporite = (u: EvaporiteUniforms, rootSeed: number): void =>
     for (const key of Object.keys(land) as (keyof EvaporiteLand)[]) u[key].value = land[key]
 }
 
-export const updateEvaporiteTime = (u: EvaporiteUniforms, t: number): void => {
-    setEvaporiteCustomTime(u, t * u.tuning.layers[0].timeK)
+export const updateEvaporiteTime = (u: EvaporiteUniforms, t: number, pivot = 0): void => {
+    setEvaporiteCustomTime(u, t * u.tuning.layers[0].timeK, pivot)
 }
 
-export const setEvaporiteCustomTime = (u: EvaporiteUniforms, t: number): void => {
-    u.scroll.value = (t - Math.floor(t)) * 2 * Math.round(u.tuning.layers[0].size)
+export const setEvaporiteCustomTime = (u: EvaporiteUniforms, t: number, pivot = 0): void => {
+    u.scroll.value = (pivot === 0 ? t - Math.floor(t) : turned(t, pivot)) * 2 * Math.round(u.tuning.layers[0].size)
 }
 
 export const createEvaporite = (rootSeed: number) => {

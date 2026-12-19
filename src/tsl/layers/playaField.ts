@@ -1,8 +1,8 @@
 import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, type Node } from 'three/webgpu'
 import {
-    Fn, If, Loop, abs, clamp, cos, dot, float, floor, fract, max, mix, sign, sin, sqrt, step, uint, uniform, vec2, vec3, vec4,
+    Fn, If, Loop, abs, clamp, cos, dot, float, floor, fract, max, mix, mod, sign, sin, sqrt, step, uint, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
-import { layerOctaves, layerSize, pixelize, planetUv } from '../common'
+import { layerOctaves, layerSize, pixelize, planetUv, tipMap } from '../common'
 import { createLighting } from '../lighting'
 import type { NF, NV2, NV3, NV4 } from '../common'
 import type { LightRig } from '../lightRig'
@@ -108,9 +108,18 @@ const openPlaya = (v: LayerValues, u: PlayaUniforms, raw: NV2, uv: NV2, flat: NV
     const bulge = float(1.0).div(z.add(1.0)).toVar()
 
     const period = vec2(2.0, 1.0).mul(floor(size.add(0.5))).max(2.0).toVar()
-    const at = turned.mul(bulge).mul(0.5).add(0.5).mul(size).add(vec2(u.scroll, 0.0)).toVar()
+    const { tip } = v
+    // Elevation units at a disc point, before the scroll
+    const tippedAt = (point: NV2): NV2 => tipMap(vec2(point.x.mul(c).sub(point.y.mul(s)), point.x.mul(s).add(point.y.mul(c))).mul(0.5).add(0.5), tip!).mul(size)
+    // The hash wraps only one period out, and the tipped far limb reaches several
+    const at = (tip ? mod(tippedAt(flat).add(vec2(u.scroll, 0.0)), period) : turned.mul(bulge).mul(0.5).add(0.5).mul(size).add(vec2(u.scroll, 0.0))).toVar()
 
+    // Tipped, the map's slopes per art pixel come from half a pixel either way (flat spans 2 across the disc)
+    const half = float(1.0).div(u.pixels)
+    const across = tip ? tippedAt(flat.add(vec2(half, 0.0))).sub(tippedAt(flat.sub(vec2(half, 0.0)))).toVar() : null
+    const down = tip ? tippedAt(flat.add(vec2(0.0, half))).sub(tippedAt(flat.sub(vec2(0.0, half)))).toVar() : null
     const toScreen = (slope: NV2): NV2 => {
+        if (across && down) return vec2(dot(slope, across), dot(slope, down)).toVar()
         const bent = slope.add(turned.mul(dot(turned, slope)).mul(bulge).div(max(z, 0.05))).mul(bulge).mul(size).div(u.pixels).toVar()
         return vec2(bent.x.mul(c).add(bent.y.mul(s)), bent.y.mul(c).sub(bent.x.mul(s))).toVar()
     }

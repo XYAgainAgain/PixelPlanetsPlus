@@ -1,7 +1,7 @@
-import { Color, Vector3, Vector4 } from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { Color, DataTexture, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { texture, uniform } from 'three/tsl'
 import {
-    DEFAULT_DITHER, DEFAULT_FOCUS, DEFAULT_LOOK, DITHER_MODES, MAX_LIGHTS, type DitherMode, type LightSource, type PlanetLook,
+    DEFAULT_DITHER, DEFAULT_FOCUS, DEFAULT_LOOK, DITHER_MODES, LIGHT_REACH, MAX_LIGHTS, type DitherMode, type LightSource, type PlanetLook,
 } from './settings'
 
 export {
@@ -29,8 +29,17 @@ const focusShares = (focus: number): { hard: number, soft: number } => {
 export const createDitherMode = () => uniform(DITHER_MODES.indexOf(DEFAULT_DITHER))
 export type DitherModeUniform = ReturnType<typeof createDitherMode>
 
+const unshaded = new DataTexture(new Uint8Array(4), 1, 1)
+unshaded.needsUpdate = true
+
 /* One per planet instance, so an export never moves the live light; all uniforms, so no light edit recompiles */
-export const createLightRig = () => ({
+export const createLightRig = (ringHost = false) => ({
+    // One channel per light slot, read at the planet's art pixel; ringHost gives the slot for it
+    ringShadow: ringHost ? texture(unshaded) : null,
+    // Fragments across the planet in that texture, or 0 to skip the read
+    ringShadowSide: uniform(0),
+    // Fragment where the planet's quad starts in it
+    ringShadowFrom: uniform(new Vector2()),
     // Effective lights first; power 0 marks an empty slot
     slots: Array.from({ length: MAX_LIGHTS }, () => ({
         // uv x, uv y, power, hard share
@@ -55,7 +64,18 @@ export type LightRig = ReturnType<typeof createLightRig>
 interface EffectiveLight {
     light: LightSource
     color: Color
+    // Dimmed by the light's distance past the reach
     power: number
+    // Where Deep-Fold's bands measure the light from
+    at: readonly [number, number]
+}
+
+/* The handle itself inside LIGHT_REACH. Past it, the spot on the reach toward the handle, dimmed by (reach/distance) ^ falloff. */
+export const standIn = ({ position, falloff }: LightSource): { at: readonly [number, number], dim: number } => {
+    const away = Math.hypot(position[0], position[1])
+    if (away <= LIGHT_REACH) return { at: position, dim: 1 }
+    const share = LIGHT_REACH / away
+    return { at: [position[0] * share, position[1] * share], dim: share ** falloff }
 }
 
 // Color brightness folds into power, so a black or zero-intensity light counts as off
@@ -63,8 +83,10 @@ export const effectiveLights = (lights: readonly LightSource[]): EffectiveLight[
     if (!light.on) return []
     const color = new Color(light.color)
     const peak = Math.max(color.r, color.g, color.b)
-    const power = light.intensity * peak
-    return power > 0 ? [{ light, color: color.multiplyScalar(1 / peak), power }] : []
+    const { at, dim } = standIn(light)
+    // Filtered after dimming, since power 0 marks an empty slot in the shaders
+    const power = light.intensity * peak * dim
+    return power > 0 ? [{ light, color: color.multiplyScalar(1 / peak), power, at }] : []
 })
 
 const encodedTint = (channel: number, strength: number): number => (1 + (channel - 1) * strength) ** (1 / 2.2)
@@ -79,9 +101,9 @@ export const writeLightRig = (rig: LightRig, lights: readonly LightSource[], loo
             slot.color.value.set(1, 1, 1, 0)
             return
         }
-        const { light, color, power } = entry
+        const { light, color, power, at } = entry
         const { hard, soft } = shares(light)
-        slot.place.value.set(light.position[0] + 0.5, light.position[1] + 0.5, power, hard)
+        slot.place.value.set(at[0] + 0.5, at[1] + 0.5, power, hard)
         slot.color.value.set(color.r, color.g, color.b, soft)
     })
 
@@ -93,14 +115,14 @@ export const writeLightRig = (rig: LightRig, lights: readonly LightSource[], loo
         rig.single.value.set(1, 1, 1, 0)
     }
 
-    const weights = active.map(({ light, power }) => power * 2 ** (-FALLOFF * Math.hypot(...light.position)))
+    const weights = active.map(({ at, power }) => power * 2 ** (-FALLOFF * Math.hypot(...at)))
     const total = weights.reduce((sum, weight) => sum + weight, 0)
-    const blend = (fallback: number, value: (light: LightSource) => number): number => total > 0
-        ? active.reduce((sum, { light }, i) => sum + value(light) * (weights[i]! / total), 0)
+    const blend = (fallback: number, value: (entry: EffectiveLight) => number): number => total > 0
+        ? active.reduce((sum, entry, i) => sum + value(entry) * (weights[i]! / total), 0)
         : fallback
-    const x = blend(0, (light) => light.position[0])
-    const y = blend(0, (light) => light.position[1])
-    const reliefSeam = blend(RELIEF_SEAM, (light) => {
+    const x = blend(0, ({ at }) => at[0])
+    const y = blend(0, ({ at }) => at[1])
+    const reliefSeam = blend(RELIEF_SEAM, ({ light }) => {
         const { hard, soft } = shares(light)
         return RELIEF_SEAM * hard + RELIEF_SOFTEST * soft
     })
@@ -108,7 +130,7 @@ export const writeLightRig = (rig: LightRig, lights: readonly LightSource[], loo
     const form = total > 0 ? (1 - t * t * (3 - 2 * t)) * ASTEROID_FORM : 0
     rig.relief.value.set(x + 0.5, y + 0.5, reliefSeam, form)
 
-    rig.seamShare.value = blend(1, (light) => dither === 'off' ? 1 : Math.min(1, light.focus / DEFAULT_FOCUS))
+    rig.seamShare.value = blend(1, ({ light }) => dither === 'off' ? 1 : Math.min(1, light.focus / DEFAULT_FOCUS))
     rig.ditherMode.value = DITHER_MODES.indexOf(dither)
     rig.overlap.value = look.drama
     rig.tintStrength.value = look.tintStrength

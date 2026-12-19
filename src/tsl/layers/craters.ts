@@ -1,6 +1,6 @@
 import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgpu'
 import { Fn, If, Loop, ceil, float, floor, fract, int, length, mix, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, layerSize, makeRand, pixelize, planetUv, rotateUv, spherify, whereVisible } from '../common'
+import { circleCutout, layerSize, makeRand, roundedSize, pixelize, planetUv, rotateUv, spherify, tipSphere, whereVisible } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
 import type { LightRig } from '../lightRig'
@@ -47,7 +47,10 @@ export const createCratersLayer = (v: LayerValues, u: CratersUniforms, crowds = 
         const uvY = floor(uv.y).toVar()
         uv.assign(vec2(uv.x.add(uvY.mul(0.31)), uv.y))
         const f = fract(uv)
-        const h = rand(vec2(floor(uv.x), uvY), seed, sz)
+        // Tipped rows can go negative; the hash wraps them, the 0.31 stagger keeps the raw row
+        const period = roundedSize(sz).mul(2.0)
+        const cell = (co: NV2): NV2 => v.tip ? co.sub(floor(co.div(period)).mul(period)) : co
+        const h = rand(cell(vec2(floor(uv.x), uvY)), seed, sz)
         const m = length(f.sub(0.25).sub(h.mul(0.5)))
         const r = h.mul(0.25).max(0.000001)
         const ring = smoothstep(r.sub(r.mul(0.10)), r, m)
@@ -55,7 +58,7 @@ export const createCratersLayer = (v: LayerValues, u: CratersUniforms, crowds = 
         const kept = ring.toVar()
         If(share.lessThan(1.0), () => {
             // Half a cell down the lattice, so cell size doesn't decide whether it stays
-            kept.assign(mix(1.0, kept, step(rand(vec2(floor(uv.x), uvY.add(0.5)), seed, sz), share)))
+            kept.assign(mix(1.0, kept, step(rand(cell(vec2(floor(uv.x), uvY.add(0.5))), seed, sz), share)))
         })
         return kept
     })
@@ -82,8 +85,11 @@ export const createCratersLayer = (v: LayerValues, u: CratersUniforms, crowds = 
         const light = createLighting(uv, raw, pixels, u.rig, 'plain')
         const alpha = circleCutout(uv).toVar()
 
-        uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
-        uv.assign(spherify(uv))
+        if (v.tip) uv.assign(tipSphere(uv, u.rotation, v.tip, rotationOffset))
+        else {
+            uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
+            uv.assign(spherify(uv))
+        }
 
         const t = u.time.mul(timeSpeed).toVar()
         const c1 = crater(uv, u.seed, size, t).toVar()

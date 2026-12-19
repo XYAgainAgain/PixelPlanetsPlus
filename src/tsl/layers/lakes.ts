@@ -1,6 +1,8 @@
 import { MeshBasicNodeMaterial, Vector4, type Mesh } from 'three/webgpu'
 import { Fn, If, float, step, uniform, vec2, vec4 } from 'three/tsl'
-import { circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify } from '../common'
+import {
+    circleCutout, layerOctaves, layerSize, makeFbm, pixelize, planetUv, rotateUv, spherify, tipGuard, tipMap, wrapScroll,
+} from '../common'
 import { createDiscMesh } from '../discMesh'
 import { createLighting } from '../lighting'
 import type { LightRig } from '../lightRig'
@@ -40,9 +42,12 @@ export const createLakesLayer = (v: LayerValues, u: LakesUniforms): Mesh => {
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
         // The circle mask comes from the rotated, pre-spherify uv, unlike every sibling
         const cutout = circleCutout(uv).toVar()
-        uv.assign(spherify(uv))
+        // Back to the tilt alone, so the tip turns about the same axis as the sibling layers
+        if (v.tip) uv.assign(rotateUv(tipMap(rotateUv(uv, float(-rotationOffset)), v.tip), float(rotationOffset)))
+        else uv.assign(spherify(uv))
 
-        const lake = fbm(uv.mul(size).add(vec2(u.time.mul(timeSpeed), 0.0)), u.seed, size).toVar()
+        const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
+        const lake = fbm(v.tip ? scrolled.add(tipGuard(size)) : scrolled, u.seed, size).toVar()
 
         // Godot's contrast step; the near-zero borders depend on it
         const dLight = light.distance.pow(2.0).mul(0.4).toVar()

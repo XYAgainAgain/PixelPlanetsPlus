@@ -1,5 +1,8 @@
 /* Free of three.js, so the link codec can share it */
 import { DEFAULT_PULSAR, samePulsar, type PulsarKnobs } from './pulsar/spec'
+import type { RingSpec } from './ring/spec'
+import type { GasKnobs } from './planets/gasGiantSpec'
+import type { PlanetTypeId } from './values'
 
 export interface PlanetKnobs {
     // Divides Godot's noise size (a frequency), so 2 doubles features
@@ -12,24 +15,40 @@ export interface PlanetKnobs {
     readonly ringRoll: number
     // Degrees: 0 edge-on, 90 face-on; negative puts the near half above center
     readonly ringPitch: number
-    // Solid-body pose, degrees; rock/pose.ts has the order and directions
-    readonly roll: number
-    readonly pitch: number
-    readonly yaw: number
+    // Degrees the north pole leans toward the viewer; the Asteroid's Pitch. Tilt is the recipe's body.rotation.
+    readonly tip: number
+    // Degrees about the spin axis, 360 being one loop of every layer; the Asteroid's Yaw
+    readonly pivot: number
     readonly pulsar?: PulsarKnobs
+    // Absent means no ring, which draws nothing extra
+    readonly ring?: RingSpec
+    // Absent means DEFAULT_GAS
+    readonly gas?: GasKnobs
 }
 
-export const DEFAULT_KNOBS: PlanetKnobs = { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, roll: 0, pitch: 0, yaw: 0 }
+export const DEFAULT_KNOBS: PlanetKnobs = { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, tip: 0, pivot: 0 }
 
 // At Scale 3 the smallest layer size rounds up to one lattice cell; past 3.2 the tiling divides by 0
 export const KNOB_LIMITS = {
     scale: [0.33, 3], detail: [-2, 3], cover: [0, 1], ringRoll: [0, 360], ringPitch: [-90, 90],
-    roll: [0, 360], pitch: [0, 360], yaw: [0, 360],
+    tip: [-90, 360], pivot: [0, 360],
+} as const
+
+/* Degrees. The flat types fake their roundness, so past 60° the far limb crowds into noise. The Galaxy lies flat at −18°,
+   and past 35° its arms reach the frame. The Black Hole's disk outgrows its frame, and the Legacy Asteroid is flat. */
+export const tipLimits = (type: PlanetTypeId): readonly [number, number] =>
+    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'pulsar' ? [-90, 90]
+        : type === 'galaxy' ? [-18, 35] : type === 'blackHole' || type === 'legacyAsteroid' ? [0, 0] : [-60, 60]
+
+// Lengths in planet widths; speed −1 runs backward at full speed
+export const RING_LIMITS = {
+    distance: [0, 6], width: [0.01, 8], thickness: [0, 1], density: [0, 1], scale: [0.004, 1], detail: [0, 1],
+    speed: [-1, 1], roll: [0, 360], pitch: [-90, 90], seed: [0, 999_999],
 } as const
 
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
-    && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
+    && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR) && knobs.ring === undefined && knobs.gas === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0
@@ -43,7 +62,7 @@ export const radians = (degrees: number): number => degrees * Math.PI / 180
 export const SCENE_RANGES = {
     // The planet's center in canvas widths and heights, and every animation phase
     decimal: [-1000, 1000],
-    lightPosition: [-1.6384, 1.6383], gradientPhase: [0, 1],
+    lightPosition: [-1000, 1000], gradientPhase: [0, 1],
     density: [0, 2], brightness: [0, 2], starScale: [0.25, 4], specialStarMix: [0, 1],
 } as const
 
@@ -58,6 +77,8 @@ export interface LightSource {
     readonly intensity: number
     // 0 hard edge to 100 widest dithered fade
     readonly focus: number
+    // How fast the planet dims as the light moves past LIGHT_REACH; 0 never dims
+    readonly falloff: number
     readonly on: boolean
 }
 
@@ -71,14 +92,17 @@ export interface PlanetLook {
 
 export const MAX_LIGHTS = 3
 export const DEFAULT_FOCUS = 20
-export const LIGHT_LIMITS = { intensity: [0, 3], focus: [0, 100] } as const
+export const DEFAULT_FALLOFF = 0.5
+export const LIGHT_LIMITS = { intensity: [0, 3], focus: [0, 100], falloff: [0, 2] } as const
 export const DEFAULT_LOOK: PlanetLook = { drama: 0.5, tintStrength: 0.89, highlight: 0.18 }
+// Planet widths from the disc center. Past 1.1 Deep-Fold's bands go flat black; at 0.85 a lit crescent stays.
+export const LIGHT_REACH = 0.85
 
 export const defaultLight = (position: readonly [number, number]): LightSource =>
-    ({ position, color: '#ffffff', intensity: 1, focus: DEFAULT_FOCUS, on: true })
+    ({ position, color: '#ffffff', intensity: 1, focus: DEFAULT_FOCUS, falloff: DEFAULT_FALLOFF, on: true })
 
-export const isDefaultStyle = ({ color, intensity, focus, on }: LightSource): boolean =>
-    color.toLowerCase() === '#ffffff' && intensity === 1 && focus === DEFAULT_FOCUS && on
+export const isDefaultStyle = ({ color, intensity, focus, falloff, on }: LightSource): boolean =>
+    color.toLowerCase() === '#ffffff' && intensity === 1 && focus === DEFAULT_FOCUS && falloff === DEFAULT_FALLOFF && on
 
 export const isDefaultLook = (look: PlanetLook): boolean =>
     (Object.keys(DEFAULT_LOOK) as (keyof PlanetLook)[]).every((key) => look[key] === DEFAULT_LOOK[key])

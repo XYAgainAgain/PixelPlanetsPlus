@@ -45,7 +45,7 @@ export const createRingLayer = (v: LayerValues, u: RingUniforms): Mesh => {
         const pixels = u.planetPixels.mul(pixelScale).toVar()
         const uv = pixelize(raw, pixels).toVar()
         // Godot measures this light in the ring quad's uv, three planets wide
-        const light = createLighting(uv, raw, pixels, u.rig, 'plain')
+        const light = createLighting(uv, raw, pixels, u.rig, 'plain', false, null, false)
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset).add(u.ringRoll)))
 
         const uvCenter = uv.sub(vec2(0.0, 0.5)).mul(vec2(1.0, perspective)).toVar()

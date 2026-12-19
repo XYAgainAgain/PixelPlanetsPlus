@@ -2,7 +2,7 @@ import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
 import { createDitherMode } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { SPHERE_CENTER_SLOPE, getMultiplier, layerRate, seedUniform } from '../common'
+import { getMultiplier, layerRate, seedUniform, SPHERE_CENTER_SLOPE, turned } from '../common'
 import { createStarBlobsLayer, createStarBlobsUniforms } from '../layers/starBlobs'
 import { NARROWEST_STORM, WIDEST_STORM, createStarFlaresLayer, createStarFlaresUniforms } from '../layers/starFlares'
 import { createStarSurfaceLayer, createStarSurfaceUniforms } from '../layers/starSurface'
@@ -55,18 +55,19 @@ export const reseedStar = (u: StarUniforms, rootSeed: number): void => {
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-export const updateStarTime = (u: StarUniforms, t: number): void => {
+export const updateStarTime = (u: StarUniforms, t: number, pivot = 0): void => {
     const [blobs, , flares] = u.tuning.layers
-    u.blobs.time.value = t * layerRate(blobs)
-    u.surface.time.value = t * SURFACE_TIME
-    u.flares.time.value = t * flareMultiplier(flares) * flares.timeK
+    u.blobs.time.value = pivot === 0 ? t * layerRate(blobs) : t * layerRate(blobs) + pivot * getMultiplier(blobs.size, blobs.timeSpeed)
+    // Negated: the surface subtracts its scroll, so this slides the near side left as the phase rises
+    u.surface.time.value = -(pivot === 0 ? t * SURFACE_TIME : t * SURFACE_TIME + pivot / SURFACE.timeSpeed)
+    u.flares.time.value = pivot === 0 ? t * flareMultiplier(flares) * flares.timeK : t * flareMultiplier(flares) * flares.timeK + pivot * flareMultiplier(flares)
 }
 
-export const setStarCustomTime = (u: StarUniforms, t: number): void => {
+export const setStarCustomTime = (u: StarUniforms, t: number, pivot = 0): void => {
     const [blobs, , flares] = u.tuning.layers
-    u.blobs.time.value = t * getMultiplier(blobs.size, blobs.timeSpeed)
-    u.surface.time.value = t * (1.0 / SURFACE.timeSpeed)
-    u.flares.time.value = t * flareMultiplier(flares)
+    u.blobs.time.value = pivot === 0 ? t * getMultiplier(blobs.size, blobs.timeSpeed) : turned(t, pivot) * getMultiplier(blobs.size, blobs.timeSpeed)
+    u.surface.time.value = -(pivot === 0 ? t * (1.0 / SURFACE.timeSpeed) : turned(t, pivot) * (1.0 / SURFACE.timeSpeed))
+    u.flares.time.value = pivot === 0 ? t * flareMultiplier(flares) : turned(t, pivot) * flareMultiplier(flares)
 }
 
 const buildStarLayers = (u: StarUniforms) => {
@@ -88,6 +89,6 @@ export const createStar = (rootSeed: number) => {
         uniforms,
         ...knob,
         buildLayers: () => buildStarLayers(uniforms),
-        phasePerQuad: () => SPHERE_CENTER_SLOPE / (SURFACE_TIME * SURFACE.timeSpeed),
+        phasePerQuad: () => -SPHERE_CENTER_SLOPE / (SURFACE_TIME * SURFACE.timeSpeed),
     }
 }

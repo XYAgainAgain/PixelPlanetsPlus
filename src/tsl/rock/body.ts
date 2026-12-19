@@ -8,7 +8,7 @@ export interface SolidBody {
     /* Nothing builds before ready() or a frame. */
     state: () => 'idle' | 'building' | 'ready' | 'failed'
     ready: () => Promise<void>
-    /* Quad units, y down. Returns the nearest whole-degree pose; the exact turn stays until the next setKnobs. */
+    /* Quad units, y down. Returns the nearest whole-degree pose, roll as Tilt; the exact turn stays until the next setKnobs. */
     drag: (dx: number, dy: number) => Pose
     covers: (x: number, y: number) => boolean
     revision: () => number
@@ -31,8 +31,10 @@ export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readon
     let waiters: { resolve: () => void, reject: (reason: Error) => void }[] = []
     let axis: readonly [number, number, number] = [0, 1, 0]
     let pose: Pose = { roll: 0, pitch: 0, yaw: 0 }
-    // Source of truth during a drag; `pose` mirrors it
+    // Tilt stays out of it, so a still draws the same products whether its roll came from Tilt or not
     let turn = new Quaternion()
+    // The whole attitude, Tilt included, while a drag holds it; `pose` mirrors it
+    let held: Quaternion | null = null
     let phase = 0
     let revision = 0
 
@@ -64,7 +66,7 @@ export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readon
         client.request(spec)
     }
 
-    const current = (): Quaternion => tumble(turn, axis, phase).premultiply(tiltTurn(tilt.value))
+    const current = (): Quaternion => held ? tumble(held, axis, phase) : tumble(turn, axis, phase).premultiply(tiltTurn(tilt.value))
 
     // Tilt can change after the phase, so the turn settles here
     mesh.onBeforeRender = () => {
@@ -84,9 +86,9 @@ export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readon
             return new Promise((resolve, reject) => { waiters.push({ resolve, reject }) })
         },
         drag: (dx, dy) => {
-            const tilted = tiltTurn(tilt.value)
-            turn.premultiply(tilted).premultiply(dragTurn(dx, dy)).premultiply(tilted.clone().invert()).normalize()
-            pose = turnToPose(turn, pose)
+            const last = held ? pose : { ...pose, roll: -tilt.value * 180 / Math.PI }
+            held = (held ?? turn.clone().premultiply(tiltTurn(tilt.value))).premultiply(dragTurn(dx, dy)).normalize()
+            pose = turnToPose(held, last)
             revision += 1
             return roundPose(pose)
         },
@@ -106,11 +108,12 @@ export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readon
         mesh,
         solid,
         reseed: (seed: number): void => { spec = { ...spec, seed } },
-        setKnobs: ({ scale, detail, roll, pitch, yaw }: PlanetKnobs): void => {
+        setKnobs: ({ scale, detail, tip, pivot }: PlanetKnobs): void => {
             spec = { ...spec, scale, detail }
             u.grain.value = 0.16 * (detail + 2)
-            pose = { roll, pitch, yaw }
-            turn = poseToTurn(pose)
+            pose = { roll: -tilt.value * 180 / Math.PI, pitch: tip, yaw: pivot }
+            turn = poseToTurn({ ...pose, roll: 0 })
+            held = null
         },
         setCraters: (craters: number): void => { spec = { ...spec, craters } },
         setPhase: (next: number): void => { phase = next - Math.floor(next) },

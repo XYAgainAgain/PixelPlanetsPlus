@@ -29,7 +29,7 @@ const makeBlobCircle = (circleAmount: number, circleSize: number, rand: ReturnTy
         If(mod(uv.y, invert.mul(2.0)).lessThan(invert), () => {
             uv.assign(vec2(uv.x.add(invert.mul(0.5)), uv.y))
         })
-        const randCo = floor(uv.mul(circleAmount)).div(circleAmount)
+        const randCo = floor(uv.mul(circleAmount)).div(circleAmount).toVar()
         uv.assign(mod(uv, invert).mul(circleAmount))
         const r = clamp(rand(randCo, seed, size), invert, float(1.0).sub(invert))
         const circleDistance = distance(uv, vec2(r))

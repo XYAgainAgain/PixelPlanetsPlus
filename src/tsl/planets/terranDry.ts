@@ -2,7 +2,7 @@ import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform, turned } from '../common'
 import { createDryTerranLayer, createDryTerranUniforms } from '../layers/dryTerran'
 import { createCloudLayer, createCloudUniforms } from '../layers/cloudLayer'
 import { SEEDED_COVERS, anchored, anchoredCover } from '../covers'
@@ -21,7 +21,7 @@ export const createTerranDryUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(100.0),
         rotation: uniform(0.0),
-        rig: createLightRig(),
+        rig: createLightRig(true),
         seed: seedUniform(rootSeed),
     }
     const land = createDryTerranUniforms(LAND, shared)
@@ -35,16 +35,16 @@ export const reseedTerranDry = (u: TerranDryUniforms, rootSeed: number): void =>
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-export const updateTerranDryTime = (u: TerranDryUniforms, t: number): void => {
+export const updateTerranDryTime = (u: TerranDryUniforms, t: number, pivot = 0): void => {
     const [land, dust] = u.tuning.layers
-    u.land.time.value = t * layerRate(land)
-    u.dust.time.value = t * layerRate(dust)
+    u.land.time.value = pivot === 0 ? t * layerRate(land) : t * layerRate(land) + pivot * getMultiplier(land.size, land.timeSpeed)
+    u.dust.time.value = pivot === 0 ? t * layerRate(dust) : t * layerRate(dust) + pivot * getMultiplier(dust.size, dust.timeSpeed)
 }
 
-export const setTerranDryCustomTime = (u: TerranDryUniforms, t: number): void => {
+export const setTerranDryCustomTime = (u: TerranDryUniforms, t: number, pivot = 0): void => {
     const [land, dust] = u.tuning.layers
-    u.land.time.value = t * getMultiplier(land.size, land.timeSpeed)
-    u.dust.time.value = t * getMultiplier(dust.size, dust.timeSpeed)
+    u.land.time.value = pivot === 0 ? t * getMultiplier(land.size, land.timeSpeed) : turned(t, pivot) * getMultiplier(land.size, land.timeSpeed)
+    u.dust.time.value = pivot === 0 ? t * getMultiplier(dust.size, dust.timeSpeed) : turned(t, pivot) * getMultiplier(dust.size, dust.timeSpeed)
 }
 
 const buildTerranDryLayers = (u: TerranDryUniforms) => {

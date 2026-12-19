@@ -1,11 +1,12 @@
 import { Color } from '../palette'
 import type { PaletteController } from '../paletteSystem'
 import {
-    COLOR_SETS, LOOK_NAMES, STYLES, hertzAt, lookOf, samePulsar, seededColors, showHertz, snapKnob, spinPosition, stepHertz,
-    type ColorSetId, type LookName, type NumberKnob, type PulsarKnobs, type StyleId,
+    COLOR_SETS, LOOK_NAMES, STYLES, hertzAt, lookOf, samePulsar, seededColors, seededPulsarLook, showHertz, snapKnob, spinPosition, stepHertz,
+    type ColorSetId, type LookName, type NumberKnob, type PulsarKnobs, type PulsarLook, type StyleId,
 } from '../tsl/pulsar/spec'
 import { setAvailable } from '../ui/hint'
 import { $, moveSlider, showReadout } from './controls'
+import { createSectionLock } from './sectionLock'
 
 const ARROWS: Readonly<Record<string, 1 | -1>> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }
 const percent = (value: number): string => `${Math.round(value * 100)}%`
@@ -15,7 +16,7 @@ const amount = (value: number): string => (value ? percent(value) : 'None')
 const diameter = (value: number): string => `${Math.round(value * 200)}%`
 
 const SLIDERS: readonly (readonly [string, NumberKnob, (value: number) => string])[] = [
-    ['pulsar-lean', 'lean', degrees], ['pulsar-tip', 'tip', degrees], ['pulsar-roll', 'roll', degrees],
+    ['pulsar-lean', 'lean', degrees],
     ['pulsar-star', 'star', diameter], ['pulsar-pulse', 'pulse', amount], ['pulsar-field', 'field', amount],
     ['pulsar-size', 'size', diameter], ['pulsar-thickness', 'thickness', percent], ['pulsar-twist', 'twist', amount],
     ['pulsar-arcs', 'arcs', amount], ['pulsar-beam-width', 'beamWidth', degrees], ['pulsar-beam-length', 'beamLength', amount],
@@ -27,13 +28,18 @@ export interface PulsarControlsOptions {
     readonly setKnobs: (next: PulsarKnobs, settled: boolean) => void
     readonly palette: () => PaletteController
     readonly seed: () => number
-    readonly applyLook: (seed: number, knobs: PulsarKnobs, colors: readonly Color[]) => void
+    /* `look.tip` and `look.roll` are the pose store's Tip and Tilt */
+    readonly applyLook: (look: PulsarLook) => void
     readonly recolor: (colors: readonly Color[]) => void
+    readonly onLock: () => void
 }
 
 export interface PulsarControls {
     sync: (shown: boolean) => void
     refresh: () => void
+    /* Holds every pulsar knob and the colors */
+    locked: () => boolean
+    unlock: () => void
 }
 
 export const setupPulsarControls = (options: PulsarControlsOptions): PulsarControls => {
@@ -54,14 +60,25 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
     const lookOfKnobs = (): string => {
         const knobs = options.knobs()
         return LOOK_NAMES.find((name) => {
-            const preset = lookOf(name, options.seed())
+            const preset = lookOf(name)
             return preset.seed === options.seed() && samePulsar(preset.knobs, knobs) && hex(preset.colors.map((c) => Color.fromHex(c))) === hex(options.palette().colors())
-        }) ?? 'custom'
+        }) ?? 'seeded'
     }
+    // Field and Beams hold pulsar knobs too, so the Pulsar section's lock covers all three.
+    const lock = createSectionLock($('sec-pulsar'), () => {
+        sync(true)
+        options.onLock()
+    }, sections.slice(1))
+    const reset = $<HTMLButtonElement>('pulsar-look-reset')
+    const seededLook = () => ({ seed: options.seed(), ...seededPulsarLook(options.seed()), colors: seededColors(options.seed()) })
 
     const selects = (): void => {
         colors.value = colorSetOf()
         look.value = lookOfKnobs()
+        // Picking Seeded again fires no change, so the button brings back the seed's pulsar.
+        const seeded = seededLook()
+        const shaped = samePulsar(options.knobs(), seeded.knobs) && hex(seeded.colors.map((c) => Color.fromHex(c))) === hex(options.palette().colors())
+        reset.disabled = look.value !== 'seeded' || shaped || lock.locked()
     }
     // Readouts only: a dragged thumb must not jump to its snapped value.
     const readouts = (): void => {
@@ -80,6 +97,7 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
         setAvailable(twist, $('pulsar-twist-hint'), knobs.style === 'lines' || knobs.style === 'coil')
         $('pulsar-style-about').textContent = STYLES[knobs.style].about
         readouts()
+        lock.apply()
     }
 
     const change = (edit: Partial<PulsarKnobs>, settled: boolean): void => {
@@ -102,10 +120,13 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
     })
     style.addEventListener('change', () => { change({ style: style.value as StyleId }, true) })
     look.addEventListener('change', () => {
-        if (look.value === 'custom') return selects()
-        const picked = lookOf(look.value as LookName, options.seed())
-        options.applyLook(picked.seed, picked.knobs, picked.colors.map((c) => Color.fromHex(c)))
+        options.applyLook(look.value === 'seeded' ? seededLook() : lookOf(look.value as LookName))
         sync(true)
+    })
+    reset.addEventListener('click', () => {
+        options.applyLook(seededLook())
+        sync(true)
+        look.focus()
     })
     colors.addEventListener('change', () => {
         const id = colors.value
@@ -115,5 +136,5 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
         sync(true)
     })
 
-    return { sync, refresh: () => { if (!sections[0]!.hidden) selects() } }
+    return { sync, refresh: () => { if (!sections[0]!.hidden) selects() }, locked: () => lock.locked(), unlock: () => { lock.set(false) } }
 }

@@ -9,7 +9,7 @@ import { DEFAULT_KNOBS, type LayerTuning, type PlanetKnobs } from '../knobs'
 import { createBeamLayer, createPulsarLayer, createPulsarUniforms, writePulsar } from '../pulsar/body'
 import { MOST_ARCS, MOST_LINES, buildArcs, buildField } from '../pulsar/field'
 import { CALM_LOOP, LIVE_LOOP, calmed, liveExposure, loopExposure, loopOf, type Exposure } from '../pulsar/motion'
-import { DEFAULT_PULSAR, pulsarReach, seededColors, type PulsarKnobs } from '../pulsar/spec'
+import { DEFAULT_PULSAR, pulsarReach, seededColors, type PulsarSpec } from '../pulsar/spec'
 import { createStrokes } from '../pulsar/strokes'
 import type { FrameTiming } from '../registry'
 import { PLANETS } from '../values'
@@ -35,14 +35,13 @@ const calm = (): boolean => {
     }
     return reducedMotion?.matches ?? false
 }
-// Degrees of Viewing Angle per base quad a drag crosses
-const TIP_PER_QUAD = 60
-
 type Clock = { live: true, seconds: number } | { live: false, phase: number }
 
 export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise<void>) => void, bakeLimit = BAKE_LIMIT) => {
     const u = createPulsarUniforms()
-    const uniforms = { pixels: u.pixels, rotation: { value: 0 }, ditherMode: u.ditherMode, tuning: TUNING, colors: u.colors }
+    // Radians, negated like every tilt uniform (tiltRadians in export/layout.ts)
+    const rotation = { value: 0 }
+    const uniforms = { pixels: u.pixels, rotation, ditherMode: u.ditherMode, tuning: TUNING, colors: u.colors }
     const targets = [0, 1].map(() => {
         const target = new RenderTarget(1, 1, {
             type: FloatType, depthBuffer: false, stencilBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false,
@@ -72,7 +71,10 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
 
     // Base quads: twice the farthest the beams reach
     const extent = (): number => 2 * pulsarReach(knobs)
-    const shown = (): PulsarKnobs => (clock.live && calm() ? calmed(knobs) : knobs)
+    const shown = (): PulsarSpec => {
+        const posed = { ...knobs, tip: planetKnobs.tip, roll: Math.round(-rotation.value * 180 / Math.PI * 1e6) / 1e6 + 0, pivot: planetKnobs.pivot }
+        return clock.live && calm() ? calmed(posed) : posed
+    }
     const hertz = (): number => shown().spin
     const fraction = (value: number): number => value - Math.floor(value)
 
@@ -189,13 +191,11 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         dragPhase: (from: { x: number, y: number }, to: { x: number, y: number }): number => {
             const roll = shown().roll * Math.PI / 180
             const across = (to.x - from.x) * Math.cos(roll) - (to.y - from.y) * Math.sin(roll)
-            return across / extent() / hertz()
+            return -across / extent() / hertz()
         },
-        dragTip: (from: { x: number, y: number }, to: { x: number, y: number }): number => {
-            const roll = shown().roll * Math.PI / 180
-            return ((to.x - from.x) * Math.sin(roll) + (to.y - from.y) * Math.cos(roll)) * TIP_PER_QUAD
-        },
-        phasePerQuad: () => 1 / extent() / hertz(),
+        phasePerQuad: () => -1 / extent() / hertz(),
+        phasePerTurn: () => 1 / hertz(),
+        spinsRigid: true,
         revision: () => calmChanges,
         paletteForSeed: (next: number) => seededColors(next).map((hex) => Color.fromHex(hex)),
         onKnobs: (next: PlanetKnobs) => {

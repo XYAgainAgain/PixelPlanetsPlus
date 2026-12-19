@@ -81,9 +81,9 @@ describe('SVG rectangles', () => {
     })
 
     it('writes paths that rasterize back to the same pixels, alpha included', () => {
-        const svg = text(build(source, 3), 'Islands, seed 7')
+        const svg = text(build(source, 3), 'Archipelago World, seed 7')
         expect(svg).toContain('shape-rendering="crispEdges"')
-        expect(svg).toContain('<title>Islands, seed 7</title>')
+        expect(svg).toContain('<title>Archipelago World, seed 7</title>')
         expect(svg).toContain('fill="#123"')
         expect(svg).toMatch(/fill="#78c8ff" fill-opacity="\.393"/)
         expect(svg).not.toMatch(/<style|<script|href=|<image/)

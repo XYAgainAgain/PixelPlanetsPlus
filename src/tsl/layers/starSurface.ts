@@ -3,7 +3,7 @@ import {
     Fn, If, Loop, clamp, dot, float, floor, fract, min, mix, mod, sin, sqrt,
     uniform, vec2, vec4,
 } from 'three/tsl'
-import { circleCutout, pixelize, planetUv, rotateUv, spherify } from '../common'
+import { circleCutout, pixelize, planetUv, rotateUv, spherify, tipSphere } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { ditherRank } from '../lighting'
 import type { DitherModeUniform } from '../lightRig'
@@ -54,11 +54,22 @@ export const createStarSurfaceLayer = (v: LayerValues, u: StarSurfaceUniforms): 
         const alpha = circleCutout(uv).toVar()
         const rank = ditherRank(raw, u.pixels, u.ditherMode).toVar()
 
-        uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
-        uv.assign(spherify(uv))
+        if (v.tip) uv.assign(tipSphere(uv, u.rotation, v.tip, rotationOffset))
+        else {
+            uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
+            uv.assign(spherify(uv))
+        }
 
-        const n = cells(uv.sub(vec2(u.time.mul(timeSpeed).mul(2.0), 0.0)), cellCount(10.0))
-            .mul(cells(uv.sub(vec2(u.time.mul(timeSpeed), 0.0)), cellCount(20.0)))
+        // Whole grid repeats, so the far limb's negative uv stays positive; the grid repeats every 1/tiles uv
+        if (v.tip) uv.addAssign(8.0)
+        const tiled = float(1.0 / (v.tiles ?? 1.0))
+        // Floor-based, so the shifted grid stays positive for any time and either direction
+        const drift = (rate: number): NF => {
+            const scroll = u.time.mul(timeSpeed).mul(rate)
+            return scroll.sub(floor(scroll.div(tiled)).mul(tiled))
+        }
+        const n = cells(uv.sub(vec2(v.tip ? drift(2.0) : u.time.mul(timeSpeed).mul(2.0), 0.0)), cellCount(10.0))
+            .mul(cells(uv.sub(vec2(v.tip ? drift(1.0) : u.time.mul(timeSpeed), 0.0)), cellCount(20.0)))
             .mul(2.0).toVar()
         n.assign(clamp(n, 0.0, 1.0))
         n.mulAssign(mix(1.0, 1.3, rank))

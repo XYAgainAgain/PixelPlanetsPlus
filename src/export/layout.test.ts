@@ -16,6 +16,7 @@ import {
 } from './layout'
 import { composeBand } from './raster'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
+import { FRAME_MARGIN, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
 import { preflightRenderRequest } from './preflight'
 import type { RenderRequest, SceneRecipeV2 } from './types'
@@ -76,7 +77,7 @@ describe('export layout', () => {
 
     it('sizes the body in the file as its whole drawn extent × zoom', () => {
         expect(bodyFrameSize('terranWet', 100, 4)).toBe(400)
-        expect(bodyFrameSize('gasGiant2', 100, 2)).toBe(600)
+        expect(bodyFrameSize('legacyRingedGasGiant', 100, 2)).toBe(600)
         expect(bodyFrameSize('star', 33, 8)).toBe(528)
         // The accretion disk quad is 3× the core
         expect(canonicalFrameSize('blackHole', 12)).toBe(36)
@@ -95,6 +96,24 @@ describe('export layout', () => {
             expect(Number.isInteger(margin)).toBe(true)
             expect(margin).toBeGreaterThanOrEqual(0.02 * pixels + 1)
         }
+    })
+
+    it('grows the frame by whole cells around a ring, hidden or not, and only on a ring host', () => {
+        const ring = standingRing()
+        for (const pixels of [12, 100, 137, 2048]) {
+            const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, ring: { ...ring, on: false } })
+            expect(Number.isInteger((side - pixels) / 2)).toBe(true)
+            expect(side).toBeGreaterThanOrEqual(2 * FRAME_MARGIN * farthest(ring, { radius: 0.5, pixels }) * pixels)
+            expect(ringsFit([ring], pixels, side)).toBe(true)
+            expect(ringsFit([ring], pixels, side - 1)).toBe(false)
+        }
+        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, ring })).toBe(336)
+        expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, ring })).toBe(canonicalFrameSize('star', 100))
+        const request: RenderRequest = {
+            id: 'ring', format: 'png', includeMetadata: false, includeLayers: false,
+            recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 4 } } }),
+        }
+        expect(preflightRenderRequest(request, { maxTextureDimension2D: 8192 }).reasons.join()).toMatch(/With its ring/)
     })
 
     it('agrees with preflight and the compositor on the body frame size', () => {

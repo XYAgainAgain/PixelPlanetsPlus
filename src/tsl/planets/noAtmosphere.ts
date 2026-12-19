@@ -2,7 +2,7 @@ import { uniform } from 'three/tsl'
 import { convertSeed } from '../../rng'
 import { createLightRig } from '../lightRig'
 import { createLayerTuning } from '../knobs'
-import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform } from '../common'
+import { getMultiplier, layerPhasePerQuad, layerRate, seedUniform, turned } from '../common'
 import { PLANETS } from '../values'
 import { createGroundLayer, createGroundUniforms } from '../layers/ground'
 import { craterFields, createCratersLayer, createCratersUniforms } from '../layers/craters'
@@ -14,7 +14,7 @@ export const createNoAtmosphereUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(GROUND.pixels),
         rotation: uniform(0.0),
-        rig: createLightRig(),
+        rig: createLightRig(true),
         seed: seedUniform(rootSeed),
     }
     const ground = createGroundUniforms(GROUND, shared)
@@ -27,16 +27,16 @@ export const reseedNoAtmosphere = (u: NoAtmosphereUniforms, rootSeed: number): v
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-export const updateNoAtmosphereTime = (u: NoAtmosphereUniforms, t: number): void => {
+export const updateNoAtmosphereTime = (u: NoAtmosphereUniforms, t: number, pivot = 0): void => {
     const [ground, craters] = u.tuning.layers
-    u.ground.time.value = t * layerRate(ground)
-    u.craters.time.value = t * layerRate(craters)
+    u.ground.time.value = pivot === 0 ? t * layerRate(ground) : t * layerRate(ground) + pivot * getMultiplier(ground.size, ground.timeSpeed)
+    u.craters.time.value = pivot === 0 ? t * layerRate(craters) : t * layerRate(craters) + pivot * getMultiplier(craters.size, craters.timeSpeed)
 }
 
-export const setNoAtmosphereCustomTime = (u: NoAtmosphereUniforms, t: number): void => {
+export const setNoAtmosphereCustomTime = (u: NoAtmosphereUniforms, t: number, pivot = 0): void => {
     const [ground, craters] = u.tuning.layers
-    u.ground.time.value = t * getMultiplier(ground.size, ground.timeSpeed)
-    u.craters.time.value = t * getMultiplier(craters.size, craters.timeSpeed)
+    u.ground.time.value = pivot === 0 ? t * getMultiplier(ground.size, ground.timeSpeed) : turned(t, pivot) * getMultiplier(ground.size, ground.timeSpeed)
+    u.craters.time.value = pivot === 0 ? t * getMultiplier(craters.size, craters.timeSpeed) : turned(t, pivot) * getMultiplier(craters.size, craters.timeSpeed)
 }
 
 const buildNoAtmosphereLayers = (u: NoAtmosphereUniforms) => {

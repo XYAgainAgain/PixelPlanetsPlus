@@ -19,6 +19,9 @@ import type { RenderProgress, SceneRecipeV2 } from './types'
 export { bodyLocalToLightUv, lightUvToBodyLocal } from './layout'
 
 export type ExportBackend = GpuBackend
+
+// Not a layer id of any type, so a Scene Package can isolate the ring beside them
+export const RING_LAYER_ID = 'Ring 1'
 export type RenderProgressListener = (progress: RenderProgress) => void
 
 const exportRenderError = (details: string, technical?: string): Error => Object.assign(
@@ -159,8 +162,7 @@ export const createExportSession = async (
         runtime.group.scale.setScalar(cameraHeight / bodyFrameExtent(runtime.metadata, recipe.pixels, recipe.knobs))
         scene.add(runtime.group)
 
-        const { solid = false, depthBuffer = false } = runtime.metadata
-        target = new RenderTarget(width, height, { depthBuffer: solid || depthBuffer, stencilBuffer: false })
+        target = new RenderTarget(width, height, { depthBuffer: runtime.depthBuffer(), stencilBuffer: false })
         target.texture.colorSpace = LinearSRGBColorSpace
         let disposed = false
         let disposeRequested = false
@@ -204,19 +206,26 @@ export const createExportSession = async (
             height,
             setIsolatedLayer: (layerId) => {
                 if (disposeRequested) throw disposedError()
-                const index = layerId === null
+                const { metadata, ring } = runtime!
+                const ringAlone = layerId === RING_LAYER_ID && ring !== undefined
+                const index = layerId === null || ringAlone
                     ? -1
-                    : runtime!.metadata.layers.findIndex((layer) => layer.node === layerId)
-                if (layerId !== null && index < 0) throw new Error(`unknown ${runtime!.metadata.name} layer: ${layerId}`)
-                runtime!.group.children.forEach((child, childIndex) => {
-                    const configured = recipe.layers.find((layer) => layer.id === runtime!.metadata.layers[childIndex]?.node)
-                    child.visible = configured?.visible === true && (layerId === null || childIndex === index)
+                    : metadata.layers.findIndex((layer) => layer.node === layerId)
+                if (layerId !== null && !ringAlone && index < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
+                metadata.layers.forEach((layer, childIndex) => {
+                    const child = runtime!.group.children[childIndex]
+                    const configured = recipe.layers.find((entry) => entry.id === layer.node)
+                    if (child) child.visible = configured?.visible === true && !ringAlone && (layerId === null || childIndex === index)
                 })
+                ring?.setRingHidden(layerId !== null && !ringAlone)
             },
-            visibleLayerIds: () => runtime!.metadata.layers
-                .filter((layer, index) => recipe.layers.find((entry) => entry.id === layer.node)?.visible === true
-                    && runtime!.group.children[index] !== undefined)
-                .map((layer) => layer.node),
+            visibleLayerIds: () => [
+                ...runtime!.metadata.layers
+                    .filter((layer, index) => recipe.layers.find((entry) => entry.id === layer.node)?.visible === true
+                        && runtime!.group.children[index] !== undefined)
+                    .map((layer) => layer.node),
+                ...(runtime!.ring && runtime!.knobs().ring?.on ? [RING_LAYER_ID] : []),
+            ],
             renderFrame: async (phase, frameOptions) => {
                 if (disposeRequested) throw disposedError()
                 throwIfAborted(frameOptions.signal)
