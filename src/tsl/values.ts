@@ -186,7 +186,6 @@ export const PLANETS = {
         scene: 'LandMasses/LandMasses.tscn',
         relativeScale: 1.0,
         guiZoom: 1.0,
-        frameOverhang: 0.02,
         layers: [
             {
                 node: 'Water', shader: 'LandMasses/PlanetUnder.gdshader', quadScale: 1,

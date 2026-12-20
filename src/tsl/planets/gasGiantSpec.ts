@@ -1,6 +1,6 @@
 /* Free of three.js, so the link codec can share it. */
 import { createRng, deriveSeed } from '../../rng'
-import { PALETTES as RING_PALETTES, defaultRing, seededRing, standingRing, type RingSpec } from '../ring/spec'
+import { MATCH_PLANET_SPEED, PALETTES as RING_PALETTES, defaultRing, seededRing, standingRing, type RingSpec } from '../ring/spec'
 import { KNOB_LIMITS, defaultLight, type LightSource } from '../settings'
 
 /* Shares run 0–1. Scale, Detail, and Cover are the shared knobs. */
@@ -125,7 +125,7 @@ const preset = (
 ): GasPreset => ({ seed, colors, gas: gasFrom(gas), scale, detail, cover, tilt, tip, ring, lights })
 
 // Tilts run clockwise; every ring lies in its planet's equator.
-const locked = (part: Partial<RingSpec>): RingSpec => ({ ...defaultRing(), ...part, equatorial: true, roll: 0 })
+const locked = (part: Partial<RingSpec>): RingSpec => ({ ...defaultRing(), ...part, equatorial: true, roll: 0, speed: MATCH_PLANET_SPEED })
 const STANDING_RING = locked({ ...standingRing(), pitch: 10 })
 
 export const GAS_PRESETS = {

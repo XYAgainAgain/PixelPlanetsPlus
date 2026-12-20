@@ -1,4 +1,4 @@
-import { If, abs, clamp, float, floor, fract, mix, pow, select, smoothstep, step, vec2 } from 'three/tsl'
+import { If, abs, clamp, float, floor, fract, length, mix, pow, select, smoothstep, step, vec2 } from 'three/tsl'
 import type { NF, NV2, UF } from '../common'
 import type { RingLook } from './common'
 import { createField, type Field, type FieldUniforms } from './noise'
@@ -82,10 +82,17 @@ const classic = (u: StyleUniforms): Style => ({
         const noise = centered(rough.x).mul(1.5).add(0.5)
         // The rims wander in and out, so the far ends taper.
         const frayed = place.across.add(centered(field.around(FRAYS, 190)).mul(0.3).mul(place.across)).toVar()
-        const profile = smoothstep(0.0, 0.45, frayed).mul(float(1.0).sub(smoothstep(0.55, 1.0, frayed))).toVar()
+        const radial = length(vec2(frayed.mul(2.0).sub(1.0), place.height))
+        const flatProfile = smoothstep(0.0, 0.45, frayed).mul(float(1.0).sub(smoothstep(0.55, 1.0, frayed)))
+        // Thick rings fold height into the profile so the cut tapers into a rounded cross-section.
+        const profile = select(u.round.greaterThan(0.0), float(1.0).sub(smoothstep(0.1, 1.0, radial)), flatProfile).toVar()
         const ring = profile.mul(noise.mul(0.94)).add(centered(u.density).mul(0.75).mul(profile)).toVar()
         const rim = smoothstep(0.62, 0.8, frayed)
-        return { solid: mix(step(0.28, ring), smoothstep(0.2, 0.4, ring), rim), dark: () => ring }
+        return {
+            solid: mix(step(0.28, ring), smoothstep(0.2, 0.4, ring), rim),
+            dark: () => ring,
+            packed: select(u.round.greaterThan(0.0), float(1.6), float(1.0)),
+        }
     },
     pick: (ring, light) => {
         const near = light.mul(1.35)
@@ -150,11 +157,21 @@ const dust = (u: StyleUniforms): Style => ({
         const noise = layered(u, field, place, u.scale.mul(3.0), 2.6, 300, 3, mix(0.2, 0.85, u.detail))
         const wisps = centered(noise.x).mul(mix(0.6, 2.6, u.detail)).toVar()
         // Each rim wanders both ways around its unwandered place, so the ring keeps its average width.
-        const fromInner = place.across.sub(centered(field.around(DUST_WAVES[0], 310)).mul(DUST_WANDER))
-        const fromOuter = place.across.add(centered(field.around(DUST_WAVES[1], 320)).mul(DUST_WANDER))
-        const fade = smoothstep(0.0, 0.5, fromInner).mul(float(1.0).sub(smoothstep(0.5, 1.0, fromOuter))).toVar()
+        const innerShift = centered(field.around(DUST_WAVES[0], 310)).mul(DUST_WANDER).toVar()
+        const outerShift = centered(field.around(DUST_WAVES[1], 320)).mul(DUST_WANDER).toVar()
+        const mid = float(0.5).add(innerShift.sub(outerShift).mul(0.5))
+        const halfWidth = float(0.5).sub(innerShift.add(outerShift).mul(0.5))
+        const radial = length(vec2(place.across.sub(mid).div(halfWidth), place.height))
+        const flatFade = smoothstep(0.0, 0.5, place.across.sub(innerShift))
+            .mul(float(1.0).sub(smoothstep(0.5, 1.0, place.across.add(outerShift))))
+        // Thick rings measure distance from the wandered midline in both axes, so inward lobes taper instead of ending in a wall.
+        const fade = select(u.round.greaterThan(0.0), float(1.0).sub(smoothstep(0.0, 1.0, radial)), flatFade).toVar()
         const solid = fade.mul(clamp(wisps.add(u.density.mul(1.5).sub(0.1)), 0.0, 1.2)).mul(mix(0.6, 1.0, u.density))
-        return { solid, dark: () => float(0.5).sub(wisps.mul(0.3)).sub(fade.mul(0.22)).add(centered(noise.y).mul(0.4)) }
+        return {
+            solid,
+            dark: () => float(0.5).sub(wisps.mul(0.3)).sub(fade.mul(0.22)).add(centered(noise.y).mul(0.4)),
+            packed: select(u.round.greaterThan(0.0), float(1.6), float(1.0)),
+        }
     },
 })
 

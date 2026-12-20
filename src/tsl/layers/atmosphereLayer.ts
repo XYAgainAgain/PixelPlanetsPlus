@@ -2,6 +2,8 @@ import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector4 } from 'three/webgp
 import {
     Fn, If, float, length, mix, smoothstep, step, uniform, vec4,
 } from 'three/tsl'
+import { Color } from '../../palette'
+import { ATMOSPHERE_ALPHAS, ISLANDS_ATMOSPHERE_COLORS, type AtmosphereSwatches } from '../atmosphereSpec'
 import { pixelize, planetUv } from '../common'
 import { createLighting } from '../lighting'
 import type { LightRig } from '../lightRig'
@@ -18,16 +20,18 @@ export interface AtmosphereSharedUniforms {
     rig: LightRig
 }
 
-export const createAtmosphereUniforms = (shared: AtmosphereSharedUniforms) => ({
+export const createAtmosphereUniforms = (
+    shared: AtmosphereSharedUniforms,
+    borders: readonly [number, number] = [0.4, 0.6],
+    swatches: AtmosphereSwatches = ISLANDS_ATMOSPHERE_COLORS,
+) => ({
     ...shared,
-    // Same as the water borders beneath
-    lightBorder1: uniform(0.4),
-    lightBorder2: uniform(0.6),
-    colors: [
-        uniform(new Vector4(173 / 255, 216 / 255, 230 / 255, 0.25)),
-        uniform(new Vector4(0 / 255, 127 / 255, 255 / 255, 0.35)),
-        uniform(new Vector4(0 / 255, 0 / 255, 128 / 255, 0.45)),
-    ],
+    lightBorder1: uniform(borders[0]),
+    lightBorder2: uniform(borders[1]),
+    colors: swatches.map((hex, index) => {
+        const { r, g, b } = Color.fromHex(hex)
+        return uniform(new Vector4(r, g, b, ATMOSPHERE_ALPHAS[index]!))
+    }),
 })
 export type AtmosphereUniforms = ReturnType<typeof createAtmosphereUniforms>
 

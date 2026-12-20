@@ -1,8 +1,10 @@
 import { Color, generateColorscheme } from './palette'
 import { createRng } from './rng'
+import { atmosphereColorsFor } from './tsl/atmosphereSpec'
 import { randomEvaporitePalette } from './tsl/planets/evaporitePalette'
 import { randomScheme } from './tsl/pulsar/spec'
 import { randomGasColors } from './tsl/planets/gasGiantSpec'
+import type { PlanetTypeId } from './tsl/values'
 
 export interface PaletteTarget {
     read: () => Color
@@ -45,6 +47,11 @@ const ramp = (seedColors: Color[], divisor: number, lighten: number, darkenScale
     seedColors.map((color, i) => color.darkened((i / divisor) * darkenScale)
         .lightened((1 - i / seedColors.length) * lighten))
 
+const withAtmosphere = (type: PlanetTypeId, surface: readonly Color[]): Color[] => [
+    ...surface,
+    ...atmosphereColorsFor(type, surface.map((color) => color.toHex())).map((hex) => Color.fromHex(hex)),
+]
+
 const generateForType = (type: string, rng: () => number): Color[] => {
     switch (type) {
         case 'Temperate World': {
@@ -52,13 +59,13 @@ const generateForType = (type: string, rng: () => number): Color[] => {
             const land = Array.from({ length: 4 }, (_, i) => shifted(generated[0]!.darkened(i / 4), 0.2 * (i / 4)))
             const rivers = Array.from({ length: 2 }, (_, i) => shifted(generated[1]!.darkened(i / 2), 0.2 * (i / 2)))
             const clouds = Array.from({ length: 4 }, (_, i) => shifted(generated[2]!.lightened((1 - i / 4) * 0.8), 0.2 * (i / 4)))
-            return [...land, ...rivers, ...clouds]
+            return withAtmosphere('terranWet', [...land, ...rivers, ...clouds])
         }
         case 'Desert World': {
             const generated = generateColorscheme(count(rng, 5, 3), range(rng, 0.3, 0.65), 1, rng)
             const land = generated.slice(0, 5).map((color, i) => color.darkened(i / 5).lightened((1 - i / 5) * 0.2))
             const dust = [land[0]!.lightened(0.55), land[0]!.lightened(0.25), land[2]!.lightened(0.1), land[3]!]
-            return [...land, ...dust]
+            return withAtmosphere('terranDry', [...land, ...dust])
         }
         case 'Archipelago World': {
             const generated = generateColorscheme(count(rng, 3, 2), range(rng, 0.7, 1), range(rng, 0.45, 0.55), rng)
@@ -74,30 +81,30 @@ const generateForType = (type: string, rng: () => number): Color[] => {
             return [...colors, colors[1]!, colors[2]!]
         }
         case 'Gas Giant':
-            return [...randomGasColors(rng)].map((hex) => Color.fromHex(hex))
+            return withAtmosphere('gasGiant1', [...randomGasColors(rng)].map((hex) => Color.fromHex(hex)))
         case 'Legacy Gas Giant': {
             const generated = generateColorscheme(count(rng, 8, 4), range(rng, 0.3, 0.8), 1, rng)
             const back = generated.slice(0, 4).map((color, i) => color.darkened(i / 6).darkened(0.7))
             const front = generated.slice(4, 8).map((color, i) => color.darkened(i / 4).lightened((1 - i / 4) * 0.5))
-            return [...back, ...front]
+            return withAtmosphere('legacyGasGiant', [...back, ...front])
         }
         case 'Legacy Ringed Gas Giant': {
             const generated = generateColorscheme(count(rng, 6, 4), range(rng, 0.3, 0.55), 1.4, rng)
             const colors = generated.slice(0, 6).map((color, i) => color.darkened(i / 7).lightened((1 - i / 6) * 0.3))
-            return [...colors, ...colors]
+            return withAtmosphere('legacyRingedGasGiant', [...colors, ...colors])
         }
         case 'Ice World': {
             const generated = generateColorscheme(count(rng, 3, 2), range(rng, 0.7, 1), range(rng, 0.45, 0.55), rng)
-            return terranFamily(generated, 3)
+            return withAtmosphere('iceWorld', terranFamily(generated, 3))
         }
         case 'Lava World': {
             const generated = generateColorscheme(count(rng, 2, 3), range(rng, 0.6, 1), range(rng, 0.7, 0.8), rng)
             const land = Array.from({ length: 3 }, (_, i) => shifted(generated[0]!.darkened(i / 3), 0.2 * (i / 4)))
             const lava = Array.from({ length: 3 }, (_, i) => shifted(generated[1]!.darkened(i / 3), 0.2 * (i / 3)))
-            return [...land, land[1]!, land[2]!, ...lava]
+            return withAtmosphere('lavaWorld', [...land, land[1]!, land[2]!, ...lava])
         }
         case 'Evaporite World':
-            return randomEvaporitePalette(rng)
+            return withAtmosphere('evaporite', randomEvaporitePalette(rng))
         case 'Pulsar':
             return randomScheme(rng).map((hex) => Color.fromHex(hex))
         case 'Asteroid':
@@ -124,9 +131,9 @@ const generateForType = (type: string, rng: () => number): Color[] => {
     }
 }
 
-/* `forSeed` is for types whose seed picks the colors. A reseed then recolors the planet unless its colors were edited. */
+/* `forSeed` is for types whose seed picks the colors. A reseed recolors an untouched surface and keeps an edited rim. */
 export const createPaletteController = (
-    type: string, initialSeed: number, groups: TargetGroups, forSeed?: (seed: number) => Color[],
+    type: string, initialSeed: number, groups: TargetGroups, forSeed?: (seed: number) => Color[], surfaceCount?: number,
 ): PaletteController => {
     const targets = groups.flat()
     let originals = forSeed?.(initialSeed) ?? targets.map((target) => target.read())
@@ -155,9 +162,19 @@ export const createPaletteController = (
         defaults: () => originals.map((color) => Color.fromHex(color.toHex())),
         setSeed: (nextSeed) => {
             if (forSeed) {
-                const untouched = colors().every((color, index) => color.toHex() === originals[index]!.toHex())
+                const current = colors()
+                const split = surfaceCount ?? current.length
+                const same = (from: number, to: number): boolean =>
+                    current.slice(from, to).every((color, index) => color.toHex() === originals[from + index]!.toHex())
+                const surfaceUntouched = same(0, split)
+                const rimUntouched = same(split, current.length)
                 originals = forSeed(nextSeed)
-                if (untouched) setColors(originals)
+                if (surfaceUntouched) {
+                    setColors([
+                        ...originals.slice(0, split),
+                        ...(rimUntouched ? originals.slice(split) : current.slice(split)),
+                    ])
+                }
             }
             seed = nextSeed
             rng = createRng(seed).next

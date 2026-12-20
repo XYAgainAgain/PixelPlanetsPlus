@@ -1,5 +1,6 @@
 /* Free of three.js, so the link codec can share it. Lengths are planet widths unless marked. */
 import { createRng, deriveSeed } from '../../rng'
+import { toHex, toLch } from '../oklch'
 import { RING_LIMITS } from '../settings'
 
 // Links store a style by its place here: add new ones at the end and never reorder.
@@ -74,6 +75,9 @@ export const CURVED_KEYS = Object.keys(CURVES) as CurvedKey[]
 
 // Turns per loop of the inner edge at full speed
 export const FULL_SPEED = 1.5
+export const MATCH_PLANET_SPEED = Math.round(-RING_UNITS / FULL_SPEED) / RING_UNITS
+/* Spans the Rotation slider's two stops beside the match, since none lands exactly on it. */
+export const matchesPlanet = (speed: number): boolean => Math.abs(speed - MATCH_PLANET_SPEED) < 1.5e-3
 
 export interface Host {
     readonly radius: number
@@ -141,7 +145,7 @@ export const ringFrameCells = (ring: RingSpec, pixels: number): number => {
 
 export const defaultRing = (): RingSpec => ({
     style: 'bands', on: true, shadow: true, equatorial: true, distance: 0.22, width: 0.85, thickness: 0, density: 0.6, scale: 0.07,
-    detail: 0.5, speed: 0.2, roll: 0, pitch: 17, seed: 7, colors: PALETTES.sand,
+    detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17, seed: 7, colors: PALETTES.sand,
 })
 
 /* Deep-Fold's gas giant ring: the same size, tilt, and colors. Roll 320 is 40° counterclockwise. */
@@ -149,35 +153,6 @@ export const standingRing = (): RingSpec => ({
     style: 'classic', on: true, shadow: true, equatorial: false, distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714,
     detail: 0.5, speed: 0.2, roll: 320, pitch: 10, seed: 3, colors: PALETTES.sand,
 })
-
-// OKLCH, with CSS's matrices
-type Lch = readonly [number, number, number]
-const toLinear = (channel: number): number => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
-const toLch = (hex: string): Lch => {
-    const [r, g, b] = [1, 3, 5].map((at) => toLinear(Number.parseInt(hex.slice(at, at + 2), 16) / 255)) as [number, number, number]
-    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-    const [light, a, bb] = [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
-    return [light, Math.hypot(a, bb), (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360]
-}
-const linearOf = ([light, chroma, hue]: Lch): [number, number, number] => {
-    const [a, b] = [chroma * Math.cos(hue * RADIAN), chroma * Math.sin(hue * RADIAN)]
-    const l = (light + 0.3963377774 * a + 0.2158037573 * b) ** 3
-    const m = (light - 0.1055613458 * a - 0.0638541728 * b) ** 3
-    const s = (light - 0.0894841775 * a - 1.291485548 * b) ** 3
-    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
-}
-/* Out of gamut, chroma drops and the hue and lightness hold. */
-const toHex = ([light, chroma, hue]: Lch): string => {
-    let c = chroma
-    while (c > 0 && linearOf([light, c, hue]).some((value) => value < 0 || value > 1)) c = Math.max(0, c - 0.004)
-    return `#${linearOf([light, c, hue]).map((value) => {
-        const clamped = Math.min(1, Math.max(0, value))
-        const encoded = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055
-        return Math.round(encoded * 255).toString(16).padStart(2, '0')
-    }).join('')}`
-}
 
 const DEEP_HUE = 285
 const STEP_CHROMA = [0.55, 0.85, 1, 0.95, 0.75, 0.55] as const
@@ -202,11 +177,11 @@ export const seededRingColors = (seed: number, palette: readonly string[]): Swat
 
 // The standing ring, the default, and the Gas Giant presets' rings
 const RING_TEMPLATES: readonly Omit<RingSpec, 'on' | 'shadow' | 'equatorial' | 'seed' | 'colors'>[] = [
-    { style: 'classic', distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714, detail: 0.5, speed: 0.2, roll: 320, pitch: 10 },
-    { style: 'bands', distance: 0.22, width: 0.85, thickness: 0, density: 0.6, scale: 0.07, detail: 0.5, speed: 0.2, roll: 0, pitch: 17 },
-    { style: 'bands', distance: 0.2, width: 0.95, thickness: 0, density: 0.62, scale: 0.075, detail: 0.55, speed: 0.2, roll: 20, pitch: 27 },
-    { style: 'bands', distance: 0.45, width: 0.28, thickness: 0, density: 0.45, scale: 0.05, detail: 0.5, speed: 0.2, roll: 340, pitch: 8 },
-    { style: 'dust', distance: 0.16, width: 0.7, thickness: 0, density: 0.5, scale: 0.12, detail: 0.6, speed: 0.2, roll: 15, pitch: 14 },
+    { style: 'classic', distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 320, pitch: 10 },
+    { style: 'bands', distance: 0.22, width: 0.85, thickness: 0, density: 0.6, scale: 0.07, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17 },
+    { style: 'bands', distance: 0.2, width: 0.95, thickness: 0, density: 0.62, scale: 0.075, detail: 0.55, speed: MATCH_PLANET_SPEED, roll: 20, pitch: 27 },
+    { style: 'bands', distance: 0.45, width: 0.28, thickness: 0, density: 0.45, scale: 0.05, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 340, pitch: 8 },
+    { style: 'dust', distance: 0.16, width: 0.7, thickness: 0, density: 0.5, scale: 0.12, detail: 0.6, speed: MATCH_PLANET_SPEED, roll: 15, pitch: 14 },
 ]
 export const SEEDED_FIT = { pixels: 2048, cells: 8192 } as const
 // Slider positions a seeded value may stray from its template's
@@ -227,6 +202,7 @@ export const seededRing = (seed: number, palette: readonly string[], kept?: Pick
     const equatorial = kept?.equatorial ?? true
     const ring: RingSpec = {
         ...curved, style: template.style, thickness, on: kept?.on ?? true, shadow: kept?.shadow ?? true, equatorial,
+        speed: equatorial ? MATCH_PLANET_SPEED : curved.speed,
         roll: equatorial ? 0 : roll, pitch: equatorial ? kept?.pitch ?? template.pitch : pitch,
         seed: Math.floor(rng() * (RING_LIMITS.seed[1] + 1)), colors: seededRingColors(seed, palette),
     }

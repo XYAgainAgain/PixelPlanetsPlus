@@ -2,9 +2,13 @@ import { Group, Mesh, type Camera, type Material, type Object3D, type Vector4, t
 import { bodyFrameCells, tiltRadians } from '../export/layout'
 import { Color } from '../palette'
 import { createPaletteController, type PaletteController, type PaletteTarget } from '../paletteSystem'
+import {
+    ATMOSPHERE_ALPHAS, ATMOSPHERE_BORDERS, atmosphereActive, atmosphereColorsFor, canHaveAtmosphere,
+} from './atmosphereSpec'
 import { DEFAULT_KNOBS, coverThreshold, shownCover, type LayerTuning, type PlanetKnobs } from './knobs'
-import { SPHERE_CENTER_SLOPE, discTurns, layerPhasePerQuad, surfaceX } from './common'
+import { SPHERE_CENTER_SLOPE, discTurns, layerPhasePerQuad, surfaceX, type UF } from './common'
 import { trimDisc } from './discMesh'
+import { createAtmosphereLayer, createAtmosphereUniforms } from './layers/atmosphereLayer'
 import {
     DEFAULT_DITHER, DEFAULT_LOOK, DITHER_MODES, MAX_LIGHTS, defaultLight, writeLightRig,
     type DitherMode, type LightRig, type LightSource, type PlanetLook,
@@ -108,7 +112,7 @@ export interface FrameTiming {
 }
 
 interface CommonUniforms {
-    pixels: NumberUniform
+    pixels: UF
     rotation: NumberUniform
     // A self-lit body has no rig, so it holds the dither mode alone
     rig?: LightRig
@@ -201,24 +205,72 @@ const runtime = <U extends CommonUniforms>(
         revision += 1
         change(...args)
     }
-    const palette = createPaletteController(metadata.name, rootSeed,
-        paletteGroups.map((targets) => targets.map(({ read, write }) => ({ read, write: revises(write) }))), created.paletteForSeed)
+    const type = typeOf(metadata)
+    const { rig, ditherMode } = created.uniforms
+    const atmosphereUniforms = canHaveAtmosphere(type) && rig ? (() => {
+        const surface = (created.paletteForSeed?.(rootSeed) ?? paletteGroups.flat().map((target) => target.read()))
+            .map((color) => color.toHex())
+        return createAtmosphereUniforms(
+            { pixels: created.uniforms.pixels, rig },
+            ATMOSPHERE_BORDERS[type],
+            atmosphereColorsFor(type, surface),
+        )
+    })() : null
+    const allPaletteGroups = atmosphereUniforms
+        ? [...paletteGroups, uniformTargets(atmosphereUniforms.colors)]
+        : paletteGroups
+    const paletteForSeed = created.paletteForSeed && atmosphereUniforms
+        ? (seed: number): Color[] => {
+            const surface = created.paletteForSeed!(seed)
+            return [
+                ...surface,
+                ...atmosphereColorsFor(type, surface.map((color) => color.toHex())).map((hex, index) => {
+                    const { r, g, b } = Color.fromHex(hex)
+                    return new Color(r, g, b, ATMOSPHERE_ALPHAS[index]!)
+                }),
+            ]
+        }
+        : created.paletteForSeed
+    const surfaceSlotCount = paletteGroups.reduce((sum, group) => sum + group.length, 0)
+    const palette = createPaletteController(
+        metadata.name, rootSeed,
+        allPaletteGroups.map((targets) => targets.map(({ read, write }) => ({ read, write: revises(write) }))),
+        paletteForSeed,
+        atmosphereUniforms ? surfaceSlotCount : undefined,
+    )
     const { cover } = created
     const { tuning } = created.uniforms
     tuning.setSeed(rootSeed)
     const layers = created.buildLayers()
     const meshes = layers.flatMap(meshesOf)
-    // Transparent quads share z=0, so renderOrder sets the Godot stacking
-    layers.forEach((layer, index) => { layer.renderOrder = index })
+    // Transparent quads share z=0, so renderOrder sets the Godot stacking; even orders leave room for the atmosphere
+    layers.forEach((layer, index) => { layer.renderOrder = index * 2 })
     const group = new Group()
     group.add(...layers)
+    let atmoMesh: Mesh | null = null
+    const syncAtmosphere = (on: boolean): void => {
+        if (!atmosphereUniforms) return
+        if (on && !atmoMesh) {
+            atmoMesh = createAtmosphereLayer(atmosphereUniforms)
+            atmoMesh.name = 'Atmosphere'
+            atmoMesh.renderOrder = type === 'legacyRingedGasGiant' ? 1 : layers.length * 2
+            group.add(atmoMesh)
+        } else if (!on && atmoMesh) {
+            const outgoing = atmoMesh
+            atmoMesh = null
+            outgoing.removeFromParent()
+            afterBuilds([outgoing], () => {
+                outgoing.geometry.dispose()
+                ;(outgoing.material as Material).dispose()
+            })
+        }
+    }
     let currentSeed = rootSeed
     let pinnedCover: number | null = null
     let knobsSet = DEFAULT_KNOBS
-    const { rig, ditherMode } = created.uniforms
     const ring = metadata.ringHost && rig ? createRingSystem({
         rig,
-        span: stillSpan(typeOf(metadata)),
+        span: stillSpan(type),
         pixels: () => created.uniforms.pixels.value,
         rotation: () => created.uniforms.rotation.value,
         frameCells: () => bodyFrameCells(metadata, created.uniforms.pixels.value, knobsSet),
@@ -227,7 +279,7 @@ const runtime = <U extends CommonUniforms>(
     }) : undefined
     if (ring) {
         // After every layer, so its globe overwrites their depth.
-        ring.object.renderOrder = layers.length + 1000
+        ring.object.renderOrder = layers.length * 2 + 1000
         group.add(ring.object)
     }
     // 360 wraps to 0, so a whole turn draws exactly what none does
@@ -312,6 +364,7 @@ const runtime = <U extends CommonUniforms>(
             created.onKnobs?.(knobs)
             const stale = tuning.set(knobs, settled)
             created.settle?.()
+            syncAtmosphere(atmosphereActive(type, knobs))
             ring?.set(knobs.ring)
             if (stale) rebuild()
         }),
@@ -357,10 +410,11 @@ const runtime = <U extends CommonUniforms>(
         knobs: () => knobsSet,
         dispose: () => {
             group.removeFromParent()
+            const extra = atmoMesh ? [atmoMesh] : []
             const ringMeshes: Mesh[] = []
             ring?.object.traverse((object) => { if (object instanceof Mesh) ringMeshes.push(object) })
-            afterBuilds([...meshes, ...ringMeshes], () => {
-                for (const mesh of meshes) {
+            afterBuilds([...meshes, ...extra, ...ringMeshes], () => {
+                for (const mesh of [...meshes, ...extra]) {
                     mesh.geometry.dispose()
                     ;(mesh.material as Material).dispose()
                 }
@@ -387,7 +441,7 @@ export const PLANET_FACTORIES = [
         const p = createIslands(seed)
         return runtime(PLANETS.islands, p, reseedIslands, updateIslandsTime, setIslandsCustomTime, [
                 uniformTargets(p.uniforms.water.colors), uniformTargets(p.uniforms.land.colors),
-                uniformTargets(p.uniforms.clouds.colors), uniformTargets(p.uniforms.atmosphere.colors),
+                uniformTargets(p.uniforms.clouds.colors),
             ], seed)
     } },
     { metadata: terranWetMetadata, create: (seed: number) => {

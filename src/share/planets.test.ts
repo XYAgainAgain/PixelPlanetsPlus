@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
+import { ISLANDS_ATMOSPHERE_COLORS, atmosphereColorsFor, canHaveAtmosphere } from '../tsl/atmosphereSpec'
+import { toLch } from '../tsl/oklch'
 import { createPlanet } from '../tsl/registry'
 import { DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, defaultLight } from '../tsl/settings'
 import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
@@ -59,6 +61,11 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     pulsar: ['Pulsar', null],
 }
 
+const withFrozenAtmosphere = (type: PlanetTypeId, joined: string): string => {
+    if (!canHaveAtmosphere(type) || type === 'islands') return joined
+    return joined + atmosphereColorsFor(type, joined.match(/#[0-9a-f]{6}/g)!).join('')
+}
+
 describe('share tables', () => {
     it('keeps the type order that links number', () => {
         expect(SHARE_TYPES).toEqual([
@@ -70,9 +77,23 @@ describe('share tables', () => {
 
     it.each(FROZEN)('still gives %s its colors and light', (type, light, colors, random) => {
         expect(standingLight(type)).toEqual(light)
-        expect(defaultColors(type, 42).map(hex).join('')).toBe(colors)
-        expect(randomPalettes(type, 42, 2)[1]!.map(hex).join('')).toBe(random)
+        expect(defaultColors(type, 42).map(hex).join('')).toBe(withFrozenAtmosphere(type, colors))
+        expect(randomPalettes(type, 42, 2)[1]!.map(hex).join('')).toBe(withFrozenAtmosphere(type, random))
         expect([layerNames(type).join(' '), seededCover(type, 42)]).toEqual(FROZEN_REST[type])
+    })
+
+    it('derives rim colors from each planet palette and keeps Archipelago blue', () => {
+        expect(defaultColors('islands', 1).slice(-3).map(hex)).toEqual([...ISLANDS_ATMOSPHERE_COLORS])
+        const lavaRim = toLch(defaultColors('lavaWorld', 1).at(-2) ? hex(defaultColors('lavaWorld', 1).at(-2)!) : '#000000')
+        const iceRim = toLch(hex(defaultColors('iceWorld', 1).at(-3)!))
+        // Lava sits in the warm red-orange sector; Ice is pale and cool
+        expect(lavaRim[2] < 70 || lavaRim[2] > 340).toBe(true)
+        expect(iceRim[0]).toBeGreaterThan(0.88)
+        expect(iceRim[2]).toBeGreaterThan(190)
+        expect(iceRim[2]).toBeLessThan(280)
+        for (const swatch of atmosphereColorsFor('terranWet', ['#ffffff', '#888888', '#222222'])) {
+            expect(toLch(swatch)[1]).toBeLessThan(0.01)
+        }
     })
 
     it('still reads a left-out setting as the same value', () => {

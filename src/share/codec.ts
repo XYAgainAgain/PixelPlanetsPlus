@@ -2,6 +2,7 @@ import { CHROMATIC_ABERRATION_ID, CHROMATIC_ABERRATION_VERSION, canonicalChromat
 import { openingZoom } from '../export/openingZoom'
 import { EXPORT_SCALES, type SceneRecipeV2 } from '../export/types'
 import { ditherModeOf, lightsOf, withLights } from '../export/sceneLook'
+import { defaultAtmosphere } from '../tsl/atmosphereSpec'
 import {
     DEFAULT_DITHER, DEFAULT_FALLOFF, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, RING_LIMITS, SCENE_RANGES,
     TILT_LIMITS, tipLimits, type DitherMode, type PlanetKnobs, type PlanetLook,
@@ -78,6 +79,7 @@ interface Flat {
     // Whole degrees
     tip: number
     pivot: number
+    atmosphere: boolean
     // The pulsar's style index, then each of NUMBER_KNOBS in link steps
     pulsar: readonly number[]
     // Each of GAS_KEYS in link steps
@@ -175,6 +177,7 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number): Flat =>
     return {
         version, type, seed, pixels: 100, tilt: standingTilt(type, seed), speed: steps(starting.speed, 20, [-2, 2]), phase: 0,
         ...DEFAULT_KNOBS, scale: steps(starting.scale, 100, KNOB_LIMITS.scale), detail: starting.detail, tip: starting.tip, pivot: starting.pivot, cover: -1,
+        atmosphere: starting.atmosphere,
         pulsar: starting.pulsar ? flatPulsar(starting.pulsar) : DEFAULT_PULSAR_FLAT, gas: starting.gas ? flatGas(starting.gas) : DEFAULT_GAS_FLAT, hidden: 0,
         colors: defaultColors(type, seed),
         lights: standing && [{ x: standing[0], y: standing[1], color: WHITE, intensity: 100, focus: DEFAULT_FOCUS, on: true }],
@@ -385,6 +388,12 @@ const passGas = (io: Stream, flat: Flat, base: Flat): void => {
     flat.gas = gas
 }
 
+const passAtmosphere = (io: Stream, flat: Flat, base: Flat): void => {
+    if (!factsFor(flat.version).atmosphereHost(flat.type)) throw new RangeError('atmosphere on a type without one')
+    // Entering this group means the boolean flipped from its seeded base.
+    if (io.reading) flat.atmosphere = !base.atmosphere
+}
+
 interface Group {
     keys: readonly (keyof Flat)[]
     pass: (io: Stream, flat: Flat, base: Flat) => void
@@ -430,6 +439,7 @@ const GROUPS: readonly Group[] = [
     { keys: ['ring'], pass: passRing },
     { keys: ['gas'], pass: passGas },
     { keys: ['lightMore'], pass: passLightMore },
+    { keys: ['atmosphere'], pass: passAtmosphere },
 ]
 
 // Fixed sizes: a slot with no group yet still takes its bit.
@@ -488,6 +498,7 @@ const flatten = (world: SharedWorld, version: number): Flat => {
     if (effects.length > (aberration ? 1 : 0)) throw new RangeError('unknown effect')
     const { ring, scale, detail } = abilitiesOf(type)
     const ringHost = factsFor(version).ringHost(type)
+    const atmosphereHost = factsFor(version).atmosphereHost(type)
     const coverless = seededCover(type, seed) === null
     const colors = recipe.palette.flat()
     const { stars } = backdrop
@@ -508,6 +519,7 @@ const flatten = (world: SharedWorld, version: number): Flat => {
         ...(ring && { ringRoll: degrees(knobs, 'ringRoll'), ringPitch: degrees(knobs, 'ringPitch') }),
         tip: steps(knobs.tip, 1, tipLimits(type)),
         pivot: degrees(knobs, 'pivot'),
+        atmosphere: atmosphereHost ? knobs.atmosphere ?? defaultAtmosphere(type) : defaultAtmosphere(type),
         ...(type === 'pulsar' && { pulsar: flatPulsar(knobs.pulsar ?? DEFAULT_PULSAR) }),
         ...(type === 'gasGiant1' && { gas: flatGas(knobs.gas ?? DEFAULT_GAS) }),
         hidden: layerNames(type).reduce((mask, name, index) =>
@@ -554,9 +566,11 @@ const unflatten = (flat: Flat): SharedWorld => {
     const kind = BASES[backdrop.base]!
     // Knobs are left out against the fixed defaults an absent one means, not the seeded base.
     const unlike = (...keys: (keyof typeof FIXED_KNOBS)[]): boolean => keys.some((key) => JSON.stringify(flat[key]) !== JSON.stringify(FIXED_KNOBS[key]))
-    const knobs: PlanetKnobs | undefined = flat.ring !== null || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
+    const atmoMoved = flat.atmosphere !== defaultAtmosphere(flat.type)
+    const knobs: PlanetKnobs | undefined = flat.ring !== null || atmoMoved || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
         scale: flat.scale / 100, detail: flat.detail, cover: flat.cover < 0 ? null : flat.cover / 100,
         ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, tip: flat.tip, pivot: flat.pivot,
+        ...(atmoMoved && { atmosphere: flat.atmosphere }),
         ...(unlike('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
         ...(flat.ring && { ring: ringOf(flat.ring) }),
         ...(unlike('gas') && { gas: gasOf(flat.gas) }),

@@ -7,7 +7,6 @@ import { PLANETS } from '../values'
 import { createPlanetUnderLayer, createPlanetUnderUniforms } from '../layers/planetUnder'
 import { createLandmassLayer, createLandmassUniforms } from '../layers/landMass'
 import { createCloudLayer, createCloudUniforms } from '../layers/cloudLayer'
-import { createAtmosphereLayer, createAtmosphereUniforms } from '../layers/atmosphereLayer'
 
 const [WATER, LAND, CLOUD] = PLANETS.islands.layers
 
@@ -31,8 +30,7 @@ export const createIslandsUniforms = (rootSeed: number) => {
     const land = createLandmassUniforms(LAND, shared)
     const clouds = createCloudUniforms(CLOUD, shared)
     clouds.cloudCover.value = cloudCoverForSeed(rootSeed)
-    const atmosphere = createAtmosphereUniforms(shared)
-    return { ...shared, tuning: createLayerTuning(PLANETS.islands.layers), water, land, clouds, atmosphere }
+    return { ...shared, tuning: createLayerTuning(PLANETS.islands.layers), water, land, clouds }
 }
 export type IslandsUniforms = ReturnType<typeof createIslandsUniforms>
 
@@ -61,7 +59,6 @@ const buildIslandsLayers = (u: IslandsUniforms) => {
         createPlanetUnderLayer(water, u.water),
         createLandmassLayer(land, u.land),
         createCloudLayer(cloud, u.clouds),
-        createAtmosphereLayer(u.atmosphere),
     ]
 }
 

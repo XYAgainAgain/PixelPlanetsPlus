@@ -6,6 +6,7 @@ import type { SceneRecipeV2 } from '../export/types'
 import {
     DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, type DitherMode, type LightSource, tipLimits,
 } from '../tsl/settings'
+import { atmosphereActive, canHaveAtmosphere, defaultAtmosphere, seededAtmosphere } from '../tsl/atmosphereSpec'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { CURVED_KEYS, CURVES, PALETTES, SEEDED_FIT, ringsFit, seededRing, standingRing } from '../tsl/ring/spec'
@@ -121,6 +122,7 @@ describe('share payloads', () => {
             roundTrip(opened)
             const giant = seededGiant(seed)
             expect(opened.recipe.knobs).toMatchObject({ gas: giant.gas, scale: giant.scale, detail: giant.detail, tip: giant.tip, cover: null })
+            expect(atmosphereActive('gasGiant1', opened.recipe.knobs)).toBe(seededAtmosphere('gasGiant1', seed))
             expect([opened.recipe.body.rotation, opened.recipe.knobs?.ring ?? null]).toEqual([giant.tilt, seededGiantRing(seed, hexes(seed))])
             roundTrip(defaultWorld('pulsar', seed))
             expect(defaultWorld('pulsar', seed).recipe.knobs?.pulsar).toEqual(seededPulsar(seed))
@@ -218,6 +220,12 @@ describe('share payloads', () => {
             for (const key of usable) for (const value of KNOB_LIMITS[key]) if (value !== DEFAULT_KNOBS[key]) check({ knobs: { ...DEFAULT_KNOBS, [key]: value } })
             const [lowTip, highTip] = tipLimits(type)
             for (const tip of [lowTip, highTip, 7]) if (tip !== 0 && tip >= lowTip && tip <= highTip) check({ knobs: { ...DEFAULT_KNOBS, tip } })
+            if (canHaveAtmosphere(type)) {
+                check({ knobs: { ...DEFAULT_KNOBS, atmosphere: !defaultAtmosphere(type) } })
+                roundTrip(defaultWorld(type, 42))
+            } else {
+                expect(decodeShare(encodeShare(world(type, 42, { knobs: { ...DEFAULT_KNOBS, atmosphere: true } }))).recipe.knobs).toBeUndefined()
+            }
             if (type === 'pulsar') {
                 const pulsar = (edits: Partial<PulsarKnobs>) => check({ knobs: { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, ...edits } } })
                 for (const style of STYLE_IDS) if (style !== DEFAULT_PULSAR.style) pulsar({ style })
@@ -297,6 +305,7 @@ describe('share payloads', () => {
         const same = (edits: Partial<SceneRecipeV2>, body: Partial<SceneRecipeV2['body']> = {}) => { expect(encodeShare(world('terranWet', 42, edits, body))).toBe(plain) }
         const standing = standingLight('terranWet')!
         same({ knobs: DEFAULT_KNOBS, look: DEFAULT_LOOK, ditherMode: DEFAULT_DITHER })
+        same({ knobs: { ...DEFAULT_KNOBS, atmosphere: false } })
         same({ knobs: { ...DEFAULT_KNOBS, ringRoll: 90 } })
         same({ palette: [defaultColors('terranWet', 42).map((color) => hex(color).toUpperCase())] })
         same({}, { light: null, lights: [light([standing[0] / 1e4, standing[1] / 1e4], { color: '#FFFFFF' })] })

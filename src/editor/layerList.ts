@@ -12,6 +12,7 @@ export interface LayerListOptions {
     readonly onEdit: OnEdit
     /* Whether a locked card holds the colors */
     readonly colorsLocked: () => boolean
+    readonly atmosphereShown: () => boolean
 }
 
 export interface LayerList {
@@ -22,14 +23,19 @@ export interface LayerList {
 // GasLayers → Gas Layers, Cloud2 → Cloud 2
 const layerName = (node: string): string => node.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')
 
-export const createLayerList = ({ picker, planet, onEdit, colorsLocked }: LayerListOptions): LayerList => {
+export const createLayerList = ({ picker, planet, onEdit, colorsLocked, atmosphereShown }: LayerListOptions): LayerList => {
     const list = $('layer-options')
     const template = $<HTMLTemplateElement>('layer-row')
     const shown = $('layers-shown')
     let swatches: { readonly button: HTMLButtonElement, readonly name: string }[] = []
 
+    const activeColors = (): string[] => {
+        const all = planet().palette.colors().map((color) => color.toHex())
+        return atmosphereShown() ? all : all.slice(0, swatches.length)
+    }
+
     const showColors = (): void => {
-        const colors = planet().palette.colors().map((color) => color.toHex())
+        const colors = activeColors()
         paintStrip($('palette-strip'), colors)
         $('palette-count').textContent = `${colors.length} Colors`
         const locked = colorsLocked()
@@ -47,7 +53,7 @@ export const createLayerList = ({ picker, planet, onEdit, colorsLocked }: LayerL
         button.ariaExpanded = 'false'
         button.addEventListener('click', () => {
             const { palette } = planet()
-            const colors = palette.colors().map((color) => color.toHex())
+            const colors = activeColors()
             picker.open(button, {
                 title: name,
                 color: colors[index] ?? '#000000',
@@ -105,9 +111,8 @@ export const createLayerList = ({ picker, planet, onEdit, colorsLocked }: LayerL
         const rows = metadata.layers.map(({ node, colors, darkColors }, index) => createRow(
             layerName(node), colors.length + (darkColors?.length ?? 0), metadata.layerMenu?.includes(index) === false ? null : index,
             node === 'Pulsar' ? SLOTS : []))
-        // Only the Archipelago World has more: its atmosphere, which belongs to no layer.
         const extra = palette.colors().length - swatches.length
-        if (extra > 0) rows.push(createRow('Atmosphere', extra, null))
+        if (extra > 0 && atmosphereShown()) rows.push(createRow('Atmosphere', extra, null))
         list.replaceChildren(...rows)
         showCount()
         showColors()

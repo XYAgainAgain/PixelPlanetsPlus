@@ -10,7 +10,7 @@ import {
     coverThreshold, createPalette, createShadowMaterial, gridPoint, lightPoint, paletteAt, paletteIndex, writePalette, type SceneUniforms,
 } from './common'
 import { createFieldUniforms } from './noise'
-import { FULL_SPEED, halfHeight, innerEdge, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
+import { FULL_SPEED, halfHeight, innerEdge, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
 import { SHADER_STYLES, type Matter, type Style } from './styles'
 
 // Steps through both sides of a ring at most, against the style's count for one
@@ -123,10 +123,10 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
             const lift = height.add(slope.mul(walked)).toVar()
             const rise = lift.div(u.half).toVar()
             if (style.sheeted) If(sheeted.not().and(u.round.greaterThan(0.0)), () => { sheet.assign(floor(rise.mul(0.5).add(0.5).mul(style.steps))) })
-            // The ring's cut is an ellipse, so a thick one has round edges.
+            // Any thick ring uses the full ellipse so its rims taper instead of ending in a wall; flat rings keep the box.
             const brim = padded ? where.mul(2.0).sub(1.0).div(1 + 2 * style.pad!) : where.mul(2.0).sub(1.0)
-            const inBody = rise.mul(rise).add(brim.mul(brim).mul(u.round)).lessThan(1.0).and(abs(brim).lessThan(1.0))
-                .and(walked.greaterThanEqual(start))
+            const inBody = rise.mul(rise).add(brim.mul(brim).mul(select(u.round.greaterThan(0.0), 1.0, 0.0))).lessThan(1.0)
+                .and(abs(brim).lessThan(1.0)).and(walked.greaterThanEqual(start))
             If(inBody, () => {
                 // A thick ring seen face-on can put a step on the axis, where radius is 0.
                 const out = u.along.mul(plane.x).add(across.mul(plane.y)).div(max(radius, 1e-6)).toVar()
@@ -257,7 +257,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
             u.seed.value = deriveSeed(ring.seed, 11)
             u.inner.value = innerEdge(ring, host)
             u.width.value = ring.width
-            u.turns.value = ring.speed * FULL_SPEED * stretch
+            u.turns.value = (matchesPlanet(ring.speed) ? -1 : ring.speed * FULL_SPEED) * stretch
             u.density.value = ring.density
             u.scale.value = ring.scale
             u.detail.value = ring.detail

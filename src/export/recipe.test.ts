@@ -132,6 +132,18 @@ describe('scene recipe validation', () => {
             expect(validateSceneRecipe({ ...validRecipe(), knobs: DEFAULT_KNOBS })).not.toHaveProperty('knobs')
         })
 
+        it('keeps a non-default atmosphere only on eligible types', () => {
+            const wet = validRecipe()
+            expect(validateSceneRecipe({ ...wet, knobs: { ...DEFAULT_KNOBS, atmosphere: true } }).knobs?.atmosphere).toBe(true)
+            expect(validateSceneRecipe({ ...wet, knobs: { ...DEFAULT_KNOBS, atmosphere: false } })).not.toHaveProperty('knobs')
+            const islands = { ...wet, celestialType: 'islands' as const }
+            expect(validateSceneRecipe({ ...islands, knobs: { ...DEFAULT_KNOBS, atmosphere: false } }).knobs?.atmosphere).toBe(false)
+            expect(validateSceneRecipe({ ...islands, knobs: { ...DEFAULT_KNOBS, atmosphere: true } })).not.toHaveProperty('knobs')
+            const star = { ...wet, celestialType: 'star' as const }
+            expect(validateSceneRecipe({ ...star, knobs: { ...DEFAULT_KNOBS, atmosphere: true } })).not.toHaveProperty('knobs')
+            expectSceneRecipeError(() => validateSceneRecipe({ ...wet, knobs: { ...DEFAULT_KNOBS, atmosphere: 'on' as unknown as boolean } }))
+        })
+
         it('rounds every knob to the precision links carry', () => {
             const knobs = { scale: 1.21214, detail: 0, cover: 0.4567, ringRoll: 12.6, ringPitch: -0.4, tip: -0.4, pivot: 359.5 }
             expect(validateSceneRecipe({ ...validRecipe(), knobs }).knobs)

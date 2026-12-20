@@ -1,6 +1,7 @@
 import { Color } from '../palette'
 import { createPaletteController } from '../paletteSystem'
 import { createRng, deriveSeed } from '../rng'
+import { atmosphereColorsFor, canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
 import { SEEDED_COVERS } from '../tsl/covers'
 import { evaporitePalette } from '../tsl/planets/evaporitePalette'
 import { seededColors, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
@@ -38,15 +39,26 @@ const COVERS: Partial<Record<PlanetTypeId, (seed: number) => number>> = {
     ...SEEDED_COVERS,
 }
 
+const withAtmosphere = (type: PlanetTypeId, surface: readonly number[]): number[] => [
+    ...surface,
+    ...atmosphereColorsFor(type, surface.map((color) => `#${color.toString(16).padStart(6, '0')}`))
+        .map((color) => Number.parseInt(color.slice(1), 16)),
+]
+
 /* Types whose starting palette is more than their layers' colors, or follows the seed */
 const COLORS: Partial<Record<PlanetTypeId, (seed: number) => number[]>> = {
-    // Mirrors atmosphereLayer.ts
-    islands: () => [...layerColors('islands'), 0xadd8e6, 0x007fff, 0x000080],
+    islands: () => withAtmosphere('islands', layerColors('islands')),
+    terranWet: () => withAtmosphere('terranWet', layerColors('terranWet')),
+    terranDry: () => withAtmosphere('terranDry', layerColors('terranDry')),
+    iceWorld: () => withAtmosphere('iceWorld', layerColors('iceWorld')),
+    lavaWorld: () => withAtmosphere('lavaWorld', layerColors('lavaWorld')),
+    legacyGasGiant: () => withAtmosphere('legacyGasGiant', layerColors('legacyGasGiant')),
+    legacyRingedGasGiant: () => withAtmosphere('legacyRingedGasGiant', layerColors('legacyRingedGasGiant')),
     // Mirrors starPalette in star.ts
     star: (seed) => seed % 2 === 0 ? [0xffffe4, 0xf5ffe8, 0xffd832, 0xff823b, 0x7c191a, 0xffd832, 0xf5ffe8] : layerColors('star'),
-    evaporite: (seed) => evaporitePalette(seed).map(packed),
+    evaporite: (seed) => withAtmosphere('evaporite', evaporitePalette(seed).map(packed)),
     pulsar: (seed) => seededColors(seed).map((hex) => Number.parseInt(hex.slice(1), 16)),
-    gasGiant1: (seed) => seededGasColors(seed).map((hex) => Number.parseInt(hex.slice(1), 16)),
+    gasGiant1: (seed) => withAtmosphere('gasGiant1', seededGasColors(seed).map((hex) => Number.parseInt(hex.slice(1), 16))),
 }
 
 export const layerNames = (type: PlanetTypeId): string[] => valuesOf(type).layers.map(({ node }) => node)
@@ -93,6 +105,7 @@ export const randomPalettes = (type: PlanetTypeId, seed: number, presses: number
 /* By link version, newest last. When an app default here changes, keep the old value in version 0 and add a version. */
 const ringless = (_type: PlanetTypeId): boolean => false
 const ringHost = (type: PlanetTypeId): boolean => valuesOf(type).ringHost === true
+const atmosphereless = (_type: PlanetTypeId): boolean => false
 const upright = (_type: PlanetTypeId, _seed: number): number => 0
 const bare = (_type: PlanetTypeId, _seed: number): RingSpec | null => null
 const hex = (colors: readonly number[]): string[] => colors.map((color) => `#${color.toString(16).padStart(6, '0')}`)
@@ -108,25 +121,27 @@ export interface StartingKnobs {
     readonly pivot: number
     // The Rotation slider's value
     readonly speed: number
+    readonly atmosphere: boolean
     readonly gas: GasKnobs | null
     readonly pulsar: PulsarKnobs | null
 }
-const plain = (_type: PlanetTypeId, _seed: number): StartingKnobs => ({
-    scale: DEFAULT_KNOBS.scale, detail: DEFAULT_KNOBS.detail, tip: DEFAULT_KNOBS.tip, pivot: DEFAULT_KNOBS.pivot, speed: STANDING_SPEED, gas: null, pulsar: null,
+const plain = (type: PlanetTypeId, _seed: number): StartingKnobs => ({
+    scale: DEFAULT_KNOBS.scale, detail: DEFAULT_KNOBS.detail, tip: DEFAULT_KNOBS.tip, pivot: DEFAULT_KNOBS.pivot, speed: STANDING_SPEED,
+    atmosphere: defaultAtmosphere(type), gas: null, pulsar: null,
 })
 const seededKnobs = (type: PlanetTypeId, seed: number): StartingKnobs => {
-    const { scale, detail, tip, pivot, speed } = seededBody(type, seed)
+    const { scale, detail, tip, pivot, speed, atmosphere } = seededBody(type, seed)
     return {
-        scale, detail, tip, pivot, speed,
+        scale, detail, tip, pivot, speed, atmosphere,
         gas: type === 'gasGiant1' ? seededGiant(seed).gas : null,
         pulsar: type === 'pulsar' ? seededPulsar(seed) : null,
     }
 }
 
 export const FACTS = [
-    { layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost: ringless, standingTilt: upright, standingRing: bare, startingKnobs: plain },
+    { layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost: ringless, atmosphereHost: atmosphereless, standingTilt: upright, standingRing: bare, startingKnobs: plain },
     {
-        layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost,
+        layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost, atmosphereHost: canHaveAtmosphere,
         standingTilt: seededTilt, standingRing: seededRing, startingKnobs: seededKnobs,
     },
 ] as const

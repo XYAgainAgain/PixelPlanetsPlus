@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { Color } from '../palette'
+import { ATMOSPHERE_ALPHAS, ATMOSPHERE_ODDS, canHaveAtmosphere, seededAtmosphere } from './atmosphereSpec'
 import { DEFAULT_KNOBS, KNOB_LIMITS, coverThreshold, createLayerTuning, shownCover } from './knobs'
 import { createPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
+import { seededBody } from './seededBody'
 import { PLANETS, type LayerValues, type PlanetTypeId } from './values'
 import { BONE_DRY, brineLevel } from './layers/playaField'
 import { CLEAR } from './planets/terranDry'
@@ -17,13 +19,46 @@ import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } fro
 
 describe('planet runtime', () => {
     it('keeps translucent palette slots translucent when a hex palette is applied', () => {
-        const planet = createPlanet('Archipelago World', 1)
-        const alphas = planet.palette.colors().map((color) => color.a)
-        expect(alphas.some((alpha) => alpha < 1)).toBe(true)
-        planet.palette.setColors(planet.palette.colors().map((color) => Color.fromHex(color.toHex())))
-        expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
-        planet.palette.randomize()
-        expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+        for (const name of ['Archipelago World', 'Evaporite World', 'Gas Giant'] as const) {
+            const planet = createPlanet(name, 1)
+            const alphas = planet.palette.colors().map((color) => color.a)
+            expect(alphas.slice(-3)).toEqual([...ATMOSPHERE_ALPHAS])
+            planet.palette.setColors(planet.palette.colors().map((color) => Color.fromHex(color.toHex())))
+            expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+            planet.palette.randomize()
+            expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+            planet.reseed(2)
+            expect(planet.palette.colors().map((color) => color.a)).toEqual(alphas)
+            planet.dispose()
+        }
+    })
+
+    it('builds the atmosphere mesh only when on and draws presence from each type\'s odds', () => {
+        const wet = createPlanet('Temperate World', 1)
+        expect(wet.group.children.some((child) => child.name === 'Atmosphere')).toBe(false)
+        wet.setKnobs({ ...DEFAULT_KNOBS, atmosphere: true })
+        expect(wet.group.children.some((child) => child.name === 'Atmosphere')).toBe(true)
+        wet.setKnobs(DEFAULT_KNOBS)
+        expect(wet.group.children.some((child) => child.name === 'Atmosphere')).toBe(false)
+        wet.dispose()
+
+        const islands = createPlanet('Archipelago World', 1)
+        expect(islands.group.children.some((child) => child.name === 'Atmosphere')).toBe(true)
+        islands.setKnobs({ ...DEFAULT_KNOBS, atmosphere: false })
+        expect(islands.group.children.some((child) => child.name === 'Atmosphere')).toBe(false)
+        islands.dispose()
+
+        for (const type of Object.keys(PLANETS) as PlanetTypeId[]) {
+            let hits = 0
+            for (let seed = 1; seed <= 2000; seed += 1) {
+                const present = seededAtmosphere(type, seed)
+                if (seed <= 20) expect(seededBody(type, seed).atmosphere).toBe(present)
+                if (present) hits += 1
+            }
+            if (!canHaveAtmosphere(type)) expect(hits).toBe(0)
+            else if (type === 'islands') expect(hits).toBe(2000)
+            else expect(hits / 2000).toBeCloseTo(ATMOSPHERE_ODDS[type]!, 1)
+        }
     })
 
     it('keeps a pinned cover across rerolls and hands it back to the seed when released', () => {
@@ -44,12 +79,22 @@ describe('planet runtime', () => {
         planet.reseed(2)
         const second = colors()
         expect(second).not.toEqual(first)
+        // Editing only the rim keeps the edited rim while letting an untouched surface take the new seed's colors.
+        const rimEdited = [...planet.palette.colors().slice(0, -3), Color.fromHex('#ff00ff'), ...planet.palette.colors().slice(-2)]
+        planet.palette.setColors(rimEdited)
+        planet.reseed(1)
+        expect(colors().slice(0, -3)).toEqual(first.slice(0, -3))
+        expect(colors().slice(-3)).toEqual(['#ff00ff', ...second.slice(-2)])
+        planet.palette.reset()
+        expect(colors()).toEqual(first)
+        planet.reseed(2)
         planet.palette.setColors([Color.fromHex('#123456'), ...planet.palette.colors().slice(1)])
         const edited = colors()
         planet.reseed(1)
         expect(colors()).toEqual(edited)
         planet.palette.reset()
         expect(colors()).toEqual(first)
+        planet.dispose()
     })
 
     it('renders the seeded threshold exactly when its shown cover is pinned', () => {

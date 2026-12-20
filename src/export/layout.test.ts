@@ -10,14 +10,16 @@ import {
     canonicalFrameSize,
     createSpritesheetGrid,
     fitCanvasToArt,
+    framingScale,
     placeBody,
     nudgeNormalizedCenter,
     snapLight,
 } from './layout'
 import { composeBand } from './raster'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
-import { FRAME_MARGIN, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
+import { FRAME_MARGIN, STYLE_IDS, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
+import { PLANETS } from '../tsl/values'
 import { preflightRenderRequest } from './preflight'
 import type { RenderRequest, SceneRecipeV2 } from './types'
 
@@ -91,10 +93,16 @@ describe('export layout', () => {
         // The rim reaches 0.02 quad units past each edge, plus one cell for pixelize's floor
         expect(canonicalFrameSize('islands', 100)).toBe(106)
         expect(canonicalFrameSize('islands', 12)).toBe(16)
+        expect(canonicalFrameSize('islands', 100, { ...DEFAULT_KNOBS, atmosphere: false })).toBe(100)
+        expect(canonicalFrameSize('terranWet', 100)).toBe(100)
+        expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(106)
+        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(300)
+        expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(200)
         for (const pixels of [12, 100, 137, 2048]) {
             const margin = (canonicalFrameSize('islands', pixels) - pixels) / 2
             expect(Number.isInteger(margin)).toBe(true)
             expect(margin).toBeGreaterThanOrEqual(0.02 * pixels + 1)
+            expect(canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(canonicalFrameSize('islands', pixels))
         }
     })
 
@@ -114,6 +122,28 @@ describe('export layout', () => {
             recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 4 } } }),
         }
         expect(preflightRenderRequest(request, { maxTextureDimension2D: 8192 }).reasons.join()).toMatch(/With its ring/)
+    })
+
+    it('grows the frame for thick rings across every style', () => {
+        for (const style of STYLE_IDS) {
+            const flat = { ...standingRing(), style, thickness: 0 }
+            const flatSide = canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, ring: flat })
+            const flatScale = framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, ring: flat })
+            for (const thickness of [0.05, 0.5, 1]) {
+                const thick = { ...flat, thickness }
+                for (const pixels of [12, 100, 2048]) {
+                    const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, ring: thick })
+                    expect(Number.isInteger((side - pixels) / 2)).toBe(true)
+                    expect(side).toBeGreaterThanOrEqual(2 * FRAME_MARGIN * farthest(thick, { radius: 0.5, pixels }) * pixels)
+                    expect(ringsFit([thick], pixels, side)).toBe(true)
+                    expect(ringsFit([thick], pixels, side - 1)).toBe(false)
+                }
+                if (thickness >= 0.5) {
+                    expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, ring: thick })).toBeGreaterThan(flatSide)
+                    expect(framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, ring: thick })).toBeLessThan(flatScale)
+                }
+            }
+        }
     })
 
     it('agrees with preflight and the compositor on the body frame size', () => {

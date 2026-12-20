@@ -40,6 +40,13 @@
             </div>
             <p id="stage-placeholder" class="stage-placeholder">a tiny world will spin here soon</p>
             <p id="fps" class="stage-chip ui-frame">FPS: 0</p>
+            <div id="stage-zoom" class="stage-zoom ui-frame" role="group" aria-label="Stage zoom">
+                <button id="zoom-out" type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-tip="zoomOut" aria-label="Zoom out">−</button>
+                <output id="zoom-readout" class="stage-zoom-value" aria-live="off">100%</output>
+                <button id="zoom-in" type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-tip="zoomIn" aria-label="Zoom in">+</button>
+                <button id="zoom-fit" type="button" class="ui-btn ui-btn--sm" data-tip="zoomFit">Fit</button>
+                <button id="zoom-reset" type="button" class="ui-btn ui-btn--sm" data-tip="zoomReset" disabled>Reset</button>
+            </div>
             <div id="stage-notes" class="stage-notes">
                 <p id="build-note" class="stage-note ui-frame" role="status" hidden></p>
                 <div id="link-note" class="stage-note ui-frame" role="status" hidden>
@@ -449,6 +456,14 @@
                         </summary>
                         <div class="ui-body">
                             <p id="sec-terrain-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
+                            <div class="ui-field">
+                                <div class="ui-option">
+                                    <label class="ui-label" for="atmosphere">Atmosphere</label>
+                                    <button id="atmosphere-tip" type="button" class="ui-tip" data-tip="atmosphere" aria-label="About Atmosphere">?</button>
+                                    <input id="atmosphere" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
+                                </div>
+                                <p id="atmosphere-hint" class="ui-hint" hidden>This type has no atmosphere</p>
+                            </div>
                             <div class="ui-field">
                                 <div class="ui-row">
                                     <label class="ui-label" for="scale">Scale</label>
@@ -1036,14 +1051,13 @@
                                 </div>
                                 <div class="ui-field">
                                     <div class="ui-row">
-                                        <label class="ui-label" for="ring-speed" id="ring-speed-label">Speed</label>
-                                        <button type="button" class="ui-tip" data-tip="ringSpeed" aria-label="About Speed">?</button>
+                                        <label class="ui-label" for="ring-speed" id="ring-speed-label">Rotation</label>
+                                        <button type="button" class="ui-tip" data-tip="ringSpeed" aria-label="About Rotation">?</button>
                                         <output id="ring-speed-value" class="ui-readout" for="ring-speed"></output>
                                     </div>
                                     <div class="ui-slider" data-planet="tilt" data-center>
                                         <input id="ring-speed" type="range" min="-1000" max="1000" step="1" value="0" autocomplete="off">
                                     </div>
-                                    <div class="ui-ends" aria-hidden="true"><span>Backward</span><span>Forward</span></div>
                                 </div>
                             <div class="ui-option">
                                 <label class="ui-label" for="ring-equator">Lock to Equator</label>
@@ -1090,7 +1104,6 @@
                                     <option value="rose">Rose</option>
                                     <option value="lagoon">Lagoon</option>
                                     <option value="gold">Gold</option>
-                                    <option value="custom">Custom</option>
                                 </select>
                                 <div class="ui-swatches" role="group" aria-label="Ring 1 colors">
                                         <button type="button" class="ui-swatch" id="ring-color-0" aria-haspopup="dialog" aria-expanded="false"></button>
@@ -1100,9 +1113,6 @@
                                         <button type="button" class="ui-swatch" id="ring-color-4" aria-haspopup="dialog" aria-expanded="false"></button>
                                         <button type="button" class="ui-swatch" id="ring-color-5" aria-haspopup="dialog" aria-expanded="false"></button>
                                 </div>
-                            </div>
-                            <div class="ui-buttons">
-                                <button id="ring-standing" type="button" class="ui-btn ui-btn--sm">Standing Ring</button>
                             </div>
                             <p id="ring-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
                         </div>

@@ -1,5 +1,6 @@
 /* Free of three.js, so the link codec can share it. */
 import { createRng, deriveSeed } from '../rng'
+import { seededAtmosphere } from './atmosphereSpec'
 import { ringClearTip, seededGiant } from './planets/gasGiantSpec'
 import { seededPulsarLook } from './pulsar/spec'
 import { DEFAULT_KNOBS, KNOB_LIMITS, hundredths, tipLimits } from './settings'
@@ -15,6 +16,7 @@ export interface SeededBody {
     readonly detail: number
     // The Rotation slider's value; negative is the standing direction
     readonly speed: number
+    readonly atmosphere: boolean
 }
 
 export const STANDING_SPEED = -0.1
@@ -49,5 +51,6 @@ export const seededBody = (type: PlanetTypeId, seed: number, ringed = false): Se
     const [lowest, highest] = tipLimits(type)
     // The Asteroid reads Tip as Pitch, 0–360.
     tip = type === 'asteroid' ? wrap(tip) : Math.min(highest, Math.max(lowest, tip))
-    return { tilt, tip, pivot, scale, detail, speed }
+    const atmosphere = seededAtmosphere(type, seed)
+    return { tilt, tip, pivot, scale, detail, speed, atmosphere }
 }

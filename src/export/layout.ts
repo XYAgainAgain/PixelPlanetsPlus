@@ -1,3 +1,4 @@
+import { ATMOSPHERE_OVERHANG, atmosphereActive } from '../tsl/atmosphereSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { FRAME_MARGIN, HOST_RADIUS, outerEdge, ringFrameCells, type RingSpec } from '../tsl/ring/spec'
 import { SCENE_RANGES, type PlanetKnobs } from '../tsl/settings'
@@ -44,7 +45,7 @@ export const lightUvToBodyLocal = (uv: readonly [number, number]): [number, numb
 export const tiltRadians = (degrees: number): number => -degrees * Math.PI / 180
 
 // World units at the planet's distance, 75° camera
-const STAGE_HEIGHT = 2 * Math.tan((75 * Math.PI) / 360)
+export const STAGE_HEIGHT = 2 * Math.tan((75 * Math.PI) / 360)
 
 const reach = (knobs: PlanetKnobs | undefined): number => pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
 
@@ -56,18 +57,31 @@ export const ringOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): 
 const ringSpan = (ring: RingSpec): number =>
     2 * FRAME_MARGIN * Math.hypot(outerEdge(ring, { radius: HOST_RADIUS }), ring.thickness * ring.width / 2)
 
+const typeOf = (metadata: PlanetValues): PlanetTypeId | undefined =>
+    (Object.keys(PLANETS) as PlanetTypeId[]).find((type) => PLANETS[type] === metadata)
+
+export const atmosphereOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): boolean => {
+    const type = typeOf(metadata)
+    return type !== undefined && atmosphereActive(type, knobs)
+}
+
 /* World units. Only a reach-framed type reads the knobs. */
 export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number => {
     const displayScale = metadata.guiZoom === 2.5 ? 1.5 : metadata.guiZoom === 2 ? 1.25 : 1
     const requestedScale = displayScale / metadata.relativeScale
     const ring = ringOf(metadata, knobs)
+    const atmoSpan = atmosphereOf(metadata, knobs) ? 1 + 2 * ATMOSPHERE_OVERHANG : 0
     const largestLayer = metadata.reachFrame ? 2 * reach(knobs)
-        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), ring ? ringSpan(ring) : 0)
+        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ring ? ringSpan(ring) : 0)
     return Math.min(requestedScale, STAGE_HEIGHT / largestLayer) * Math.min(1, stageAspect)
 }
 
 export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number =>
     framingScale(metadata, stageAspect, knobs) / STAGE_HEIGHT
+
+/* World units for the live view: frames the body as ringless so Orbit rings spread outward instead of shrinking it. */
+export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number =>
+    framingScale(metadata, stageAspect, knobs ? { ...knobs, ring: undefined } : undefined)
 
 /* Square frame in art pixels: the largest layer's quad plus overhang, with one extra cell for pixelize's floor. */
 export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number => {
@@ -75,8 +89,9 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: P
     if (metadata.reachFrame) return 2 * Math.ceil(pixels * reach(knobs))
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
     const margin = metadata.frameOverhang ? Math.ceil(metadata.frameOverhang * pixels) + 1 : 0
+    const atmoCells = atmosphereOf(metadata, knobs) ? Math.round(pixels) + 2 * (Math.ceil(ATMOSPHERE_OVERHANG * pixels) + 1) : 0
     const ring = ringOf(metadata, knobs)
-    return Math.max(1, Math.round(pixels * largest) + 2 * margin, ring ? ringFrameCells(ring, pixels) : 0)
+    return Math.max(1, Math.round(pixels * largest) + 2 * margin, atmoCells, ring ? ringFrameCells(ring, pixels) : 0)
 }
 
 export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number =>

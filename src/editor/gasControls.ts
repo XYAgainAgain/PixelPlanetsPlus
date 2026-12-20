@@ -58,15 +58,17 @@ export const setupGasControls = (options: GasControlsOptions): GasControls => {
 
     const hex = (list: readonly string[] | readonly Color[]): string =>
         list.map((color) => typeof color === 'string' ? Color.fromHex(color).toHex() : color.toHex()).join()
+    // The trailing three palette slots belong to the atmosphere layer.
+    const gasColors = (): readonly Color[] => options.palette().colors().slice(0, GAS_PALETTES.sand.length)
     const colorsOf = (): string => {
-        const held = hex(options.palette().colors())
+        const held = hex(gasColors())
         const named = (Object.keys(GAS_PALETTES) as GasPaletteId[]).find((id) => hex(GAS_PALETTES[id]) === held)
         return named ?? (hex(seededGasColors(options.seed())) === held ? 'seeded' : 'custom')
     }
     // Seeded: everything matches but the seed, or colors the current seed picked.
     const presetOf = (): { name: GasPresetName, seeded: boolean } | null => {
         const knobs = options.knobs()
-        const held = hex(options.palette().colors())
+        const held = hex(gasColors())
         const seeded = hex(seededGasColors(options.seed())) === held
         const shaped = GAS_PRESET_NAMES.filter((name) => {
             const picked: GasPreset = GAS_PRESETS[name]

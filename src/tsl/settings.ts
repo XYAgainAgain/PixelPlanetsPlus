@@ -19,6 +19,8 @@ export interface PlanetKnobs {
     readonly tip: number
     // Degrees about the spin axis, 360 being one loop of every layer; the Asteroid's Yaw
     readonly pivot: number
+    // Absent means defaultAtmosphere(type)
+    readonly atmosphere?: boolean
     readonly pulsar?: PulsarKnobs
     // Absent means no ring, which draws nothing extra
     readonly ring?: RingSpec
@@ -48,7 +50,8 @@ export const RING_LIMITS = {
 
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
-    && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR) && knobs.ring === undefined && knobs.gas === undefined
+    && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
+    && knobs.ring === undefined && knobs.gas === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0

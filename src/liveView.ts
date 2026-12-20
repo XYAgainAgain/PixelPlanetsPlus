@@ -13,23 +13,37 @@ import {
     type WebGPURenderer,
 } from 'three/webgpu'
 import { texture, uv } from 'three/tsl'
-import { bodyFrameCells, bodyFrameExtent, framingScale } from './export/layout'
+import { bodyFrameCells, bodyFrameExtent, liveFramingScale } from './export/layout'
 import { buildFailed, lossWait } from './gpu'
 import { holdWhileBuilding, type PlanetRuntime } from './tsl/registry'
 import type { PlanetKnobs } from './tsl/settings'
 import type { PlanetValues } from './tsl/values'
 
+export interface PresentedView {
+    readonly planet: PlanetRuntime
+    readonly baseScale: number
+    readonly zoom: number
+    readonly aspect: number
+}
+
 /* The body renders into a square target at its art grid like an export frame, so live dither matches exported dither. */
 export interface LiveView {
+    /* Transfers disposal of the planet to the view. */
     show: (planet: PlanetRuntime) => void
     // Mirrors the export runtime's framing; maxSide caps the target side.
     syncBody: (maxSide: number) => void
+    /* Scales only the nearest-neighbor blit about the planet's center. */
+    setZoom: (zoom: number) => void
     /* Returns false while shaders build. A failed build also keeps the last picture. */
-    render: (renderer: WebGPURenderer) => boolean
+    render: (renderer: WebGPURenderer, redrawTarget?: boolean) => boolean
     /* Rejects when a shader fails or the device is lost. */
     build: (renderer: WebGPURenderer) => Promise<void>
-    /* Grows on a finished build or refit, which triggers a redraw. */
+    /* Grows on a finished build, refit, or zoom change, which triggers a redraw. */
     revision: () => number
+    /* Grows only when the planet target itself must re-render. */
+    bodyRevision: () => number
+    /* The planet and blit transform of the frame currently on the canvas. */
+    presented: () => PresentedView | null
     /* True from a failed build until a later planet draws */
     failed: () => boolean
     dispose: () => void
@@ -55,6 +69,7 @@ const createTarget = (depthBuffer: boolean): RenderTarget => {
 }
 
 interface Picture {
+    planet: PlanetRuntime
     target: RenderTarget
     metadata: PlanetValues
     extent: number
@@ -92,15 +107,24 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
 
     let planet: PlanetRuntime | null = null
     let maxTargetSide = 1
+    let zoom = 1
     let picture: Picture | null = null
-    let revision = 0
+    let shownView: PresentedView | null = null
+    let targetRevision = 0
+    let zoomRevision = 0
     let builds: { renderer: WebGPURenderer, byTarget: Map<RenderTarget, Builds> } | null = null
     let failureShown = false
+
+    const releasePicturePlanet = (): void => {
+        if (picture && picture.planet !== planet) picture.planet.dispose()
+    }
 
     const buildsOf = (renderer: WebGPURenderer): Builds => {
         if (builds?.renderer !== renderer) {
             builds = { renderer, byTarget: new Map() }
+            releasePicturePlanet()
             picture = null
+            shownView = null
             failureShown = false
         }
         const target = planet ? targetOf(planet) : flatTarget
@@ -121,7 +145,7 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             if (broken) console.error('A shader failed to build, so the live view keeps its last picture.')
             building.delete(layer)
             ;(broken ? failed : ready).add(layer)
-            revision += 1
+            targetRevision += 1
         })
         building.set(layer, build)
         holdWhileBuilding(mesh, build)
@@ -210,18 +234,21 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             renderer.setRenderTarget(null)
         }
         if (picture && picture.target !== target) picture.target.dispose()
-        picture = { target, metadata: shown.metadata, extent, knobs }
+        releasePicturePlanet()
+        picture = { planet: shown, target, metadata: shown.metadata, extent, knobs }
         failureShown = false
     }
 
     const fitBody = (): void => {
         planet?.group.scale.setScalar(cameraHeight / bodyFrameExtent(planet.metadata, planet.pixels.value, planet.knobs()))
-        revision += 1
+        targetRevision += 1
     }
 
     return {
         show: (next) => {
             planet?.group.removeFromParent()
+            // Keep the displayed planet's pipelines cached while the replacement builds.
+            if (planet && planet !== next && planet !== picture?.planet) planet.dispose()
             planet = next
             scene.add(next.group)
             fitBody()
@@ -230,27 +257,43 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             maxTargetSide = maxSide
             fitBody()
         },
-        render: (renderer) => {
+        setZoom: (next) => {
+            if (!(Number.isFinite(next) && next > 0) || next === zoom) return
+            zoom = next
+            zoomRevision += 1
+        },
+        render: (renderer, redrawTarget = true) => {
             const state = buildsOf(renderer)
             const settled = (state.ready.has(material) || state.failed.has(material)) && unsettledMeshes(state).length === 0
             const ready = settled && !anyFailed(state)
             // startBuild logs each failure, and the batch already has a catch.
             if (!settled) void build(renderer)
-            else if (ready && planet) draw(renderer, planet)
+            else if (ready && planet && (redrawTarget || !picture)) draw(renderer, planet)
             else if (!ready) failureShown = true
             // A resize clears the canvas, so the last picture is re-blitted while shaders build.
             if (picture) {
+                const baseScale = liveFramingScale(picture.metadata, camera.aspect, picture.knobs)
                 source.value = picture.target.texture
-                quad.scale.setScalar(picture.extent * framingScale(picture.metadata, camera.aspect, picture.knobs))
+                quad.scale.setScalar(picture.extent * baseScale * zoom)
                 renderer.setClearColor(0x000000, 0)
+                // Null across the blit: a throwing one must leave hit tests on neither a disposed planet nor an unseen one.
+                shownView = null
                 renderer.render(blitScene, camera)
+                shownView = { planet: picture.planet, baseScale, zoom, aspect: camera.aspect }
             }
             return settled
         },
         build,
-        revision: () => revision,
+        revision: () => targetRevision + zoomRevision,
+        bodyRevision: () => targetRevision,
+        presented: () => shownView,
         failed: () => failureShown,
         dispose: () => {
+            releasePicturePlanet()
+            planet?.dispose()
+            picture = null
+            planet = null
+            shownView = null
             flatTarget.dispose()
             solidTarget.dispose()
             material.dispose()

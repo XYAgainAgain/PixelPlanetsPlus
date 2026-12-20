@@ -130,9 +130,10 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
                 mesh.visible = false
                 return build
             })
-            const done = Promise.all(builds).then((failed) => {
-                bakeBuilds.set(renderer, failed.includes(true) ? 'failed' : 'ready')
-            }, () => { bakeBuilds.set(renderer, 'failed') })
+            // Not Promise.all: the shared hold must outlast every beam's compile, even after one rejects.
+            const done = Promise.allSettled(builds).then((results) => {
+                bakeBuilds.set(renderer, results.every((result) => result.status === 'fulfilled' && !result.value) ? 'ready' : 'failed')
+            })
             beams.forEach(({ bake: mesh }) => { hold(mesh, done) })
         } finally {
             renderer.depth = depth

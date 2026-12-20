@@ -1,5 +1,5 @@
 import {
-    CURVES, CURVED_KEYS, PALETTES, STYLES, standingRing, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
+    CURVES, CURVED_KEYS, MATCH_PLANET_SPEED, matchesPlanet, PALETTES, STYLES, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
 } from '../tsl/ring/spec'
 import type { ColorPicker } from '../ui/colorPicker'
 import { setupCard } from '../ui/sections'
@@ -16,6 +16,8 @@ export interface RingCardOptions {
     // Degrees. A locked ring's pitch slider moves the tip.
     readonly tip: () => number
     readonly setTip: (tip: number, settled: boolean) => void
+    readonly planetSpeed: () => number
+    readonly isSeeded: (colors: Swatches) => boolean
     readonly seededRing: () => RingSpec
     readonly seededColors: () => Swatches
     readonly onEdit: OnEdit
@@ -27,16 +29,16 @@ export interface RingCard {
     /* Editor-only: a locked ring keeps every value through a reroll, a type change, and a palette change. */
     locked: () => boolean
     unlock: () => void
+    clearCustom: (adoptNext?: boolean) => void
 }
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`
 const widths = (value: number): string => `${value} planet${value === 1 ? '' : 's'}`
-const SHOWN: Record<CurvedKey, (value: number) => string> = {
+const SHOWN: Record<Exclude<CurvedKey, 'speed'>, (value: number) => string> = {
     distance: widths, width: widths, thickness: (v) => (v ? percent(v) : 'Flat'), density: percent, scale: widths, detail: percent,
-    speed: (v) => (v ? `${v > 0 ? '+' : ''}${percent(v)}` : 'Still'),
 }
 
-export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seededRing, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
+export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, planetSpeed, isSeeded, seededRing, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
     const card = $('ring-card')
     const style = $<HTMLSelectElement>('ring-style')
     const palette = $<HTMLSelectElement>('ring-palette')
@@ -47,6 +49,10 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seed
     const pitch = $<HTMLInputElement>('ring-card-pitch')
     const curved = CURVED_KEYS.map((key) => ({ key, input: $<HTMLInputElement>(`ring-${key}`) }))
     const swatches = Array.from({ length: 6 }, (_, i) => $<HTMLButtonElement>(`ring-color-${i}`))
+    const customOption = new Option('Custom', 'custom')
+    let customColors: Swatches | null = null
+    // True at boot and after loading a link, so an unmatched ring palette becomes Custom once.
+    let adoptCustom = true
     setupCard(card)
     const lock = createSectionLock(card, (locking) => {
         if (locking) picker.close()
@@ -70,10 +76,37 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seed
     const tipped = (current: RingSpec): number | null => current.equatorial ? tip() : null
     const pitchOf = (current: RingSpec): number => tipped(current) ?? current.pitch
 
+    // At rising phase (planet speed <= 0), negative ring speed turns clockwise (↻), matching the planet.
+    const showRotation = (input: HTMLInputElement, value: number): void => {
+        if (matchesPlanet(value)) {
+            $(`${input.id}-value`).textContent = 'Matches planet'
+            input.setAttribute('aria-valuetext', 'Matches planet')
+            return
+        }
+        const effective = planetSpeed() > 0 ? -value : value
+        const amount = percent(Math.abs(value))
+        $(`${input.id}-value`).textContent = value === 0 ? '0' : `${effective < 0 ? '↻' : '↺'} ${amount}`
+        input.setAttribute('aria-valuetext', value === 0 ? '0, still' : `${amount}, ${effective < 0 ? 'clockwise' : 'counterclockwise'}`)
+    }
+
+    const showPalette = (colors: Swatches): void => {
+        const named = (Object.keys(PALETTES) as PaletteId[]).find((id) => PALETTES[id].join() === colors.join())
+        const match = seededColors().join() === colors.join() ? 'seeded' : named ?? (lock.locked() && isSeeded(colors) ? 'seeded' : null)
+        if (match === null && adoptCustom) customColors = colors
+        adoptCustom = false
+        const showCustom = customColors !== null || match === null
+        if (showCustom && !customOption.parentElement) palette.append(customOption)
+        else if (!showCustom && customOption.parentElement) customOption.remove()
+        palette.value = match ?? 'custom'
+    }
+
     const readouts = (): void => {
         const current = ring()
         if (!current) return
-        for (const { key, input } of curved) showReadout(input, SHOWN[key](current[key]))
+        for (const { key, input } of curved) {
+            if (key === 'speed') showRotation(input, current.speed)
+            else showReadout(input, SHOWN[key](current[key]))
+        }
         showReadout(roll, `${current.equatorial ? 0 : current.roll}°`)
         showReadout(pitch, `${pitchOf(current)}°`)
     }
@@ -97,8 +130,8 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seed
         moveSlider(roll, current.equatorial ? 0 : current.roll)
         moveSlider(pitch, pitchOf(current))
         roll.disabled = current.equatorial
-        const named = (Object.keys(PALETTES) as PaletteId[]).find((id) => PALETTES[id].join() === current.colors.join())
-        palette.value = seededColors().join() === current.colors.join() ? 'seeded' : named ?? 'custom'
+        pitch.disabled = current.equatorial
+        showPalette(current.colors)
         swatches.forEach((swatch, i) => {
             swatch.value = current.colors[i]!
             paintSwatch(swatch, `Ring 1 color ${i + 1}`, current.colors[i]!)
@@ -108,6 +141,7 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seed
     }
 
     $('ring-add').addEventListener('click', () => {
+        adoptCustom = false
         setRing(seededRing(), true)
         sync()
         onEdit(true)
@@ -115,29 +149,31 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seed
     })
     $('ring-remove').addEventListener('click', () => {
         picker.close()
+        customColors = null
+        adoptCustom = false
         setRing(undefined, true)
         sync()
         onEdit(true)
         $('ring-add').focus()
-    })
-    $('ring-standing').addEventListener('click', () => {
-        // On a leaning planet the preset locks to the equator, so the tilt and tip lean it; an upright one keeps Deep-Fold's tilt.
-        const leaning = tip()
-        const standing = Math.abs(leaning) < 8 ? standingRing() : { ...standingRing(), equatorial: true, roll: 0, pitch: leaning }
-        setRing({ ...standing, on: ring()?.on ?? true }, true)
-        sync()
-        onEdit(true)
     })
     on.addEventListener('change', () => { change({ on: on.checked }) })
     shadow.addEventListener('change', () => { change({ shadow: shadow.checked }) })
     // Unlocking leaves the ring where it is: a locked ring's roll is 0, and its pitch is the tip of a body that tips.
     equator.addEventListener('change', () => {
         const current = ring()
-        change({ equatorial: equator.checked, roll: 0, ...(current && { pitch: pitchOf(current) }) })
+        change({
+            equatorial: equator.checked, roll: 0,
+            ...(equator.checked && { speed: MATCH_PLANET_SPEED }),
+            ...(current && { pitch: pitchOf(current) }),
+        })
     })
     style.addEventListener('change', () => { change({ style: style.value as StyleId }) })
     palette.addEventListener('change', () => {
-        if (palette.value === 'custom') return sync()
+        if (palette.value === 'custom') {
+            if (customColors) change({ colors: customColors })
+            else sync()
+            return
+        }
         change({ colors: palette.value === 'seeded' ? seededColors() : PALETTES[palette.value as PaletteId] })
     })
     for (const { key, input } of curved) {
@@ -163,13 +199,24 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, seed
                 onChange: (color) => {
                     const current = ring()
                     if (!current) return
-                    change({ colors: current.colors.map((old, at) => at === i ? color : old) as unknown as Swatches }, false)
+                    const colors = current.colors.map((old, at) => at === i ? color : old) as unknown as Swatches
+                    customColors = colors
+                    change({ colors }, false)
                     paintSwatch(swatch, `Ring 1 color ${i + 1}`, color)
+                    showPalette(colors)
                 },
                 onCommit: () => { change({}) },
             })
         })
     })
 
-    return { sync, locked: () => lock.locked(), unlock: () => { lock.set(false) } }
+    return {
+        sync,
+        locked: () => lock.locked(),
+        unlock: () => { lock.set(false) },
+        clearCustom: (adoptNext = false) => {
+            customColors = null
+            adoptCustom = adoptNext
+        },
+    }
 }

@@ -1,3 +1,4 @@
+import { canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
 import {
     DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook,
     wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
@@ -206,6 +207,10 @@ const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefi
     const pulsar = type === 'pulsar' ? validatePulsar(source.pulsar) : undefined
     const ring = (PLANETS[type] as PlanetValues).ringHost === true ? validateRing(source.ring) : undefined
     const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
+    const rawAtmosphere = source.atmosphere === undefined ? undefined : boolean(source.atmosphere, 'knobs.atmosphere')
+    const atmosphere = canHaveAtmosphere(type) && rawAtmosphere !== undefined && rawAtmosphere !== defaultAtmosphere(type)
+        ? rawAtmosphere
+        : undefined
     const knobs = {
         scale: inRange(hundredths(finite(source.scale, 'knobs.scale')), KNOB_LIMITS.scale, 'knobs.scale'),
         detail: integer(source.detail, 'knobs.detail', ...KNOB_LIMITS.detail),
@@ -214,6 +219,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefi
         ringPitch: degrees('ringPitch'),
         tip: degrees('tip', tipLimits(type)),
         pivot: degrees('pivot'),
+        ...(atmosphere !== undefined && { atmosphere }),
         ...(pulsar && { pulsar }),
         ...(ring && { ring }),
         ...(gas && { gas }),
