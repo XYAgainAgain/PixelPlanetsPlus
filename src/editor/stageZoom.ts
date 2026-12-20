@@ -1,8 +1,14 @@
-import { STAGE_HEIGHT } from '../export/layout'
+import { STAGE_HEIGHT, atmosphereOf, ringOf } from '../export/layout'
+import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
+import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
+import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
+import type { PlanetKnobs } from '../tsl/settings'
+import type { PlanetValues } from '../tsl/values'
 
 export const DEFAULT_ZOOM = 1
 export const MIN_ZOOM_FLOOR = 0.25
 export const MAX_ZOOM = 8
+export const FIT_STAGE_FILL = 0.85
 export const PIXEL_SNAP_TOLERANCE = 0.08
 export const BUTTON_ZOOM_STEP = Math.SQRT2
 export const ZOOM_EASE_TAU = 0.06
@@ -28,12 +34,18 @@ export interface StageScale {
     readonly y: number
 }
 
+export interface SceneHalfExtents {
+    readonly x: number
+    readonly y: number
+}
+
 export interface StageZoomMetrics {
     readonly extent: number
     readonly baseScale: number
     readonly stageAspect: number
-    readonly targetSide: number
+    readonly frameCells: number
     readonly bufferHeight: number
+    readonly fitHalf?: SceneHalfExtents
 }
 
 /* Fit and Reset follow the mode, not the zoom value, since the two zooms can coincide (a Black Hole's do). */
@@ -41,6 +53,8 @@ export interface ZoomMode {
     readonly fitZoom: number
     readonly fitted: boolean
     readonly atDefault: boolean
+    /* False while an ease, a wheel settle, or a pinch is pending. */
+    readonly resting: boolean
 }
 
 export interface StageZoomOptions {
@@ -52,6 +66,7 @@ export interface StageZoomOptions {
 export interface StageZoom {
     readonly current: () => number
     readonly target: () => number
+    readonly resting: () => boolean
     readonly bounds: () => readonly [number, number]
     readonly fitZoom: () => number
     readonly syncMetrics: () => void
@@ -76,15 +91,72 @@ export const fitTargetZoom = (
     return (stageHeight * Math.min(1, stageAspect)) / (extent * baseScale)
 }
 
+/* On-screen half-width and half-height of the visible scene around the planet's center, in planet widths. */
+export const visibleSceneHalfExtents = (
+    metadata: PlanetValues,
+    pixels: number,
+    knobs?: PlanetKnobs,
+    tiltDegrees = 0,
+    layerVisible: (index: number) => boolean = () => true,
+): SceneHalfExtents => {
+    let layerHalf = metadata.layers.reduce(
+        (largest, layer, index) => layerVisible(index) ? Math.max(largest, layer.quadScale / 2) : largest,
+        0,
+    )
+    if (layerHalf > 0) {
+        layerHalf = metadata.reachFrame
+            ? pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
+            : layerHalf + (metadata.frameOverhang ?? 0)
+    }
+    const atmosphereHalf = atmosphereOf(metadata, knobs) ? HOST_RADIUS + ATMOSPHERE_OVERHANG : 0
+    const baseHalf = Math.max(layerHalf, atmosphereHalf)
+    const ring = ringOf(metadata, knobs)
+    if (!ring || !ring.on) {
+        const half = baseHalf || HOST_RADIUS
+        return { x: half, y: half }
+    }
+    const host = {
+        radius: HOST_RADIUS,
+        tilt: tiltDegrees,
+        pixels: Math.max(1, pixels),
+        tip: knobs?.tip ?? 0,
+    }
+    const { along, pole } = tiltOf(ring, host)
+    const outer = outerEdge(ring, host)
+    const half = halfHeight(ring, host)
+    // cross(pole, along) projects the ring's minor axis into screen XY since along[2] is 0.
+    const ringX = outer * Math.hypot(along[0], -pole[2] * along[1]) + half * Math.abs(pole[0])
+    const ringY = outer * Math.hypot(along[1], pole[2] * along[0]) + half * Math.abs(pole[1])
+    return {
+        x: Math.max(baseHalf, ringX),
+        y: Math.max(baseHalf, ringY),
+    }
+}
+
+export const fitSceneZoom = (
+    halfExtents: SceneHalfExtents,
+    baseScale: number,
+    stageAspect: number,
+    fill = FIT_STAGE_FILL,
+    stageHeight = STAGE_HEIGHT,
+): number => {
+    if (!(halfExtents.x > 0 && halfExtents.y > 0 && baseScale > 0 && stageAspect > 0 && fill > 0 && stageHeight > 0)) {
+        return DEFAULT_ZOOM
+    }
+    const byWidth = (fill * stageHeight * stageAspect) / (2 * halfExtents.x * baseScale)
+    const byHeight = (fill * stageHeight) / (2 * halfExtents.y * baseScale)
+    return Math.min(byWidth, byHeight)
+}
+
 export const devicePxPerTexel = (
     extent: number,
     baseScale: number,
-    targetSide: number,
+    frameCells: number,
     bufferHeight: number,
     stageHeight = STAGE_HEIGHT,
 ): number => {
-    if (!(extent > 0 && baseScale > 0 && targetSide > 0 && bufferHeight > 0 && stageHeight > 0)) return 0
-    return (extent * baseScale / stageHeight) * bufferHeight / targetSide
+    if (!(extent > 0 && baseScale > 0 && frameCells > 0 && bufferHeight > 0 && stageHeight > 0)) return 0
+    return (extent * baseScale / stageHeight) * bufferHeight / frameCells
 }
 
 // Snap the upper ceiling itself when an integer texel scale sits near MAX_ZOOM, avoiding rubber-band bounces at the stop.
@@ -255,8 +327,10 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
 
     const settledTarget = (): number => atFit ? fitZoom : resnapSettledZoom(anchor, bounds, basePx, atDefault)
 
+    const resting = (): boolean => current === target && settleTimer === null && !pinching
+
     const notify = (): void => {
-        options.onChange(current, target, bounds, { fitZoom, fitted: atFit, atDefault })
+        options.onChange(current, target, bounds, { fitZoom, fitted: atFit, atDefault, resting: resting() })
     }
 
     const settle = (): void => {
@@ -275,13 +349,17 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
     return {
         current: () => current,
         target: () => target,
+        resting,
         bounds: () => bounds,
         fitZoom: () => fitZoom,
         syncMetrics: () => {
-            const { extent, baseScale, stageAspect, targetSide, bufferHeight } = options.metrics()
-            basePx = devicePxPerTexel(extent, baseScale, targetSide, bufferHeight)
+            const { extent, baseScale, stageAspect, frameCells, bufferHeight, fitHalf } = options.metrics()
+            basePx = devicePxPerTexel(extent, baseScale, frameCells, bufferHeight)
             bounds = zoomBounds(extent, baseScale, stageAspect, basePx)
-            fitZoom = clampZoom(fitTargetZoom(extent, baseScale, stageAspect), bounds)
+            fitZoom = clampZoom(
+                fitHalf ? fitSceneZoom(fitHalf, baseScale, stageAspect) : fitTargetZoom(extent, baseScale, stageAspect),
+                bounds,
+            )
             anchor = atFit ? fitZoom : clampZoom(anchor, bounds)
             if (settleTimer === null && !pinching) {
                 const settledVisually = current === target
@@ -302,8 +380,8 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
             anchor = clampZoom(target * factor, bounds)
             target = anchor
             if (options.reducedMotion()) current = target
-            notify()
             scheduleSettle()
+            notify()
         },
         pinch: (factor) => {
             if (!(Number.isFinite(factor) && factor > 0) || factor === 1) return

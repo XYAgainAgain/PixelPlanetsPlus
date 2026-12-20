@@ -1,7 +1,7 @@
 import { LinearSRGBColorSpace, PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
 import { createBackground, type BackgroundMode } from './background'
 import { completePipelines, createGpuContext, deviceLoss, onDeviceLoss, type GpuHost } from './gpu'
-import { createLiveView, liveTargetSide, type LiveView } from './liveView'
+import { createLiveView, type LiveView } from './liveView'
 import { Color } from './palette'
 import { createThrottle } from './throttle'
 import { $, moveSlider, showReadout, signed, type OnEdit } from './editor/controls'
@@ -20,6 +20,7 @@ import {
     isDuplicateGestureWheel,
     planetScaleOnStage,
     pointerToBodyUv,
+    visibleSceneHalfExtents,
     type StageScale,
 } from './editor/stageZoom'
 import { setupPaletteDialog } from './editor/paletteDialog'
@@ -203,8 +204,6 @@ async function init(): Promise<LinkSource> {
         bufferHeight = 0
         applyCanvasSize()
     }
-    const liveTargetCap = (): number => Math.min(LIVE_TARGET_CAP, gpu.current().textureLimit)
-
     const camera = new PerspectiveCamera(75, 1, 0.1, 100000)
     camera.position.z = 1
     let liveView: LiveView = createLiveView(camera)
@@ -273,18 +272,24 @@ async function init(): Promise<LinkSource> {
     const stageZoom = createStageZoom({
         metrics: () => {
             const currentKnobs = planet.knobs()
-            const cells = bodyFrameCells(planet.metadata, planet.pixels.value, currentKnobs)
+            const pixels = planet.pixels.value
+            const cells = bodyFrameCells(planet.metadata, pixels, currentKnobs)
+            const tiltDegrees = -planet.rotation.value * 180 / Math.PI
             return {
-                extent: bodyFrameExtent(planet.metadata, planet.pixels.value, currentKnobs),
+                extent: bodyFrameExtent(planet.metadata, pixels, currentKnobs),
                 baseScale: liveFramingScale(planet.metadata, camera.aspect, currentKnobs),
                 stageAspect: camera.aspect,
-                targetSide: liveTargetSide(cells, liveTargetCap()),
+                frameCells: cells,
                 bufferHeight,
+                fitHalf: visibleSceneHalfExtents(
+                    planet.metadata, pixels, currentKnobs, tiltDegrees,
+                    (index) => planet.group.children[index]?.visible ?? true,
+                ),
             }
         },
         reducedMotion: () => stillMotion.matches,
-        onChange: (zoom, target, [min, max], { fitted: atFit, atDefault }) => {
-            liveView.setZoom(zoom)
+        onChange: (zoom, target, [min, max], { fitted: atFit, atDefault, resting }) => {
+            liveView.setZoom(zoom, target, resting)
             const text = formatZoom(zoom)
             if (zoomReadout.textContent !== text) zoomReadout.textContent = text
             const atMin = target <= min + 1e-4
@@ -311,7 +316,8 @@ async function init(): Promise<LinkSource> {
     syncZoomOverlay()
 
     const syncBody = (): void => {
-        liveView.syncBody(liveTargetCap())
+        const limit = gpu.current().textureLimit
+        liveView.syncBody(Math.min(LIVE_TARGET_CAP, limit), bufferWidth, bufferHeight, limit)
         stageZoom.syncMetrics()
     }
     const applyCanvasSize = (): void => {
@@ -392,7 +398,7 @@ async function init(): Promise<LinkSource> {
     await presentOrFallBack(() => {
         liveView.dispose()
         liveView = createLiveView(camera)
-        liveView.setZoom(stageZoom.current())
+        liveView.setZoom(stageZoom.current(), stageZoom.target(), stageZoom.resting())
         planet = createStartPlanet()
         liveView.show(planet)
     })
@@ -497,11 +503,14 @@ async function init(): Promise<LinkSource> {
         turnPhase: (delta) => { phase = (phase + delta + PHASE_WRAP) % PHASE_WRAP },
         turnSolid,
         setPose: (next) => {
-            if (next.tilt !== tilt) {
+            const tiltChanged = next.tilt !== tilt
+            const tipChanged = next.tip !== knobs.tip
+            if (tiltChanged) {
                 tilt = next.tilt
                 syncTilt()
             }
-            if (next.tip !== knobs.tip) setKnobs({ tip: next.tip }, false)
+            if (tipChanged) setKnobs({ tip: next.tip }, false)
+            else if (tiltChanged) stageZoom.syncMetrics()
             syncPose()
             ringCard.sync()
         },
@@ -813,6 +822,7 @@ async function init(): Promise<LinkSource> {
     const picker = setupColorPicker($('color-picker'))
     const layerList = createLayerList({
         picker, planet: () => planet, onEdit,
+        onVisibilityChange: stageZoom.syncMetrics,
         colorsLocked: () => colorsLocked(planetId(planet)),
         atmosphereShown: () => atmosphereActive(planetId(planet), knobs),
     })
@@ -831,9 +841,8 @@ async function init(): Promise<LinkSource> {
         setRing: (ring, settled) => {
             // A new ring locked to the equator of an untipped planet would be a hairline, so the planet takes the ring's lean.
             const flat = !knobs.ring && ring?.equatorial && Math.abs(knobs.tip) < 8 && !poseLock.locked() && planet.solid === undefined
-            setKnobs({ ring, ...(flat && { tip: ring.pitch }) }, settled)
+            setKnobs({ ring, ...(flat && { tip: ring.pitch }) }, settled, syncBody)
             if (flat) syncPose()
-            syncBody()
         },
         hosts: () => planet.ring !== undefined,
         tip: () => knobs.tip,
@@ -1049,11 +1058,11 @@ async function init(): Promise<LinkSource> {
         syncKnobReadouts()
     }
 
-    const setKnobs = (change: Partial<PlanetKnobs>, settled = true): void => {
+    const setKnobs = (change: Partial<PlanetKnobs>, settled = true, refresh = stageZoom.syncMetrics): void => {
         knobs = { ...knobs, ...change }
         planet.setKnobs(knobs, settled)
         syncKnobReadouts()
-        stageZoom.syncMetrics()
+        refresh()
     }
 
     // The caller has applied Pixels and Tilt to the planet.
@@ -1073,6 +1082,7 @@ async function init(): Promise<LinkSource> {
         tilt = next
         syncTilt()
         syncPose()
+        stageZoom.syncMetrics()
     }
     // A locked card keeps its type's colors while another type is up.
     const heldColors: Partial<Record<PlanetTypeId, Color[]>> = {}
@@ -1279,6 +1289,7 @@ async function init(): Promise<LinkSource> {
         syncTilt()
         // A solid body drops the turn a drag left it holding.
         if (planet.solid) setKnobs({})
+        else stageZoom.syncMetrics()
         syncPose()
     }
     tiltInput.addEventListener('input', () => { tiltFrom(tiltInput) })

@@ -35,11 +35,13 @@ export const bayer2 = (p: NV2): NF => {
 
 /* x: texel rank 0–1 (0.5 with dither off); y: the rank squeezed for rounding colors. raw is the uv before pixelize.
    One texel per fragment must read the art grid: a fragment grid shifts with the frame margin. */
-const ditherThreshold = (raw: NV2, pixels: NF, mode: DitherModeUniform) => Fn(() => {
+const ditherThreshold = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffset?: NF) => Fn(() => {
     const texelsPerFragment = pixels.div(quadFragments())
     // The star's disc sits half a texel off its frame at odd Pixels; the nudge keeps fragments off a cell edge
     const texel = floor(raw.mul(pixels).add(0.01))
-    const cell = mod(select(texelsPerFragment.greaterThan(1.25), floor(screenCoordinate.xy), texel), 8.0).toVar()
+    const fragment = floor(screenCoordinate.xy)
+    const screenCell = cropOffset ? fragment.add(cropOffset) : fragment
+    const cell = mod(select(texelsPerFragment.greaterThan(1.25), screenCell, texel), 8.0).toVar()
     const checker = select(mod(cell.x.add(cell.y), 2.0).lessThan(0.5), float(1.0), float(0.0))
     const b4 = bayer2(cell).add(bayer2(cell.mul(0.5)).mul(0.25)).toVar()
     const b8 = b4.add(bayer2(cell.mul(0.25)).mul(1 / 16))
@@ -48,7 +50,8 @@ const ditherThreshold = (raw: NV2, pixels: NF, mode: DitherModeUniform) => Fn(()
     return vec2(rank, rank.sub(0.5).mul(STEP_DITHER).add(0.5))
 })()
 
-export const ditherRank = (raw: NV2, pixels: NF, mode: DitherModeUniform): NF => ditherThreshold(raw, pixels, mode).x
+export const ditherRank = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffset?: NF): NF =>
+    ditherThreshold(raw, pixels, mode, cropOffset).x
 
 /* 'seam' dithers one side of a border across two pixels; 'plain' centers one pixel on it. 'soft' dithers only past
    the default focus and 'none' never, for layers that dither something other than distance. */

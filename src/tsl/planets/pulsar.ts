@@ -2,7 +2,7 @@ import {
     Group, FloatType, LinearSRGBColorSpace, NearestFilter, RenderTarget, type Camera, type Mesh, type Object3D, type Scene,
     type WebGPURenderer,
 } from 'three/webgpu'
-import { bodyFrameCells, bodyFrameExtent } from '../../export/layout'
+import { bodyFrameCells } from '../../export/layout'
 import { buildFailed } from '../../gpu'
 import { Color } from '../../palette'
 import { DEFAULT_KNOBS, type LayerTuning, type PlanetKnobs } from '../knobs'
@@ -142,11 +142,16 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         return false
     }
 
-    const prepareFrame = (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming): void => {
+    const prepareFrame = (
+        renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, _live?: boolean, windowCells?: number,
+    ): void => {
         const pixels = u.pixels.value
-        const frame = bodyFrameExtent(pulsarMetadata, pixels, planetKnobs)
+        const fullCells = bodyFrameCells(pulsarMetadata, pixels, planetKnobs)
+        const frame = fullCells / Math.max(1, pixels)
         u.frame.value = frame
-        u.texelArt.value = bodyFrameCells(pulsarMetadata, pixels, planetKnobs) / side
+        const cells = windowCells ?? fullCells
+        u.texelArt.value = cells / side
+        u.ditherCropOffset.value = Math.round((fullCells - cells) * (side / cells) / 2)
         const spec = shown()
         const { exposure, phase } = moment(timing)
         writePulsar(u, spec, seed, exposure, phase)
@@ -175,7 +180,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         }
         const magnetic = u.magneticY.values.slice(0, exposure.samples + 1).flatMap(({ x, y, z }) => [x, y, z])
         const bakeKey = [
-            side, frame, pixels, u.ditherMode.value, u.samples.value, u.beamPoses.value, u.beamSteps.value, u.star.value, u.beamLength.value,
+            side, cells, frame, pixels, u.ditherMode.value, u.samples.value, u.beamPoses.value, u.beamSteps.value, u.star.value, u.beamLength.value,
             u.beamFoot.value, u.beamSpread.value, u.flare.value, ...magnetic,
         ].join()
         // An export bake is judged only by its frame's error scopes, so it is never reused.

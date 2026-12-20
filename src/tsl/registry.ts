@@ -95,7 +95,7 @@ export interface PlanetRuntime {
     // Only on a body that turns in 3D under a drag, where dragPhase and phasePerQuad don't apply
     solid?: SolidBody
     /* Runs before each render into a side×side target, after time, tilt, and pixels are set; no timing means a still */
-    prepareFrame?: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live?: boolean) => void
+    prepareFrame?: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live?: boolean, windowCells?: number) => void
     /* The frame needs a depth buffer: a solid body, or a ring, shown or not */
     depthBuffer: () => boolean
     // Only on a ring host
@@ -400,9 +400,9 @@ const runtime = <U extends CommonUniforms>(
         revision: () => revision + (created.solid?.revision() ?? 0) + (created.revision?.() ?? 0) + (ring?.revision() ?? 0),
         ...(created.solid && { solid: created.solid }),
         ...((created.prepareFrame || ring) && {
-            prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live = false) => {
-                created.prepareFrame?.(renderer, camera, side, timing)
-                ring?.prepareFrame(renderer, camera, side, live)
+            prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live = false, windowCells?: number) => {
+                created.prepareFrame?.(renderer, camera, side, timing, live, windowCells)
+                ring?.prepareFrame(renderer, camera, side, live, windowCells)
             },
         }),
         depthBuffer: () => metadata.solid === true || metadata.depthBuffer === true || ring?.present() === true,

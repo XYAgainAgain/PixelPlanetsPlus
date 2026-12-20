@@ -10,6 +10,7 @@ export interface LayerListOptions {
     readonly picker: ColorPicker
     readonly planet: () => PlanetRuntime
     readonly onEdit: OnEdit
+    readonly onVisibilityChange: () => void
     /* Whether a locked card holds the colors */
     readonly colorsLocked: () => boolean
     readonly atmosphereShown: () => boolean
@@ -23,7 +24,9 @@ export interface LayerList {
 // GasLayers → Gas Layers, Cloud2 → Cloud 2
 const layerName = (node: string): string => node.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')
 
-export const createLayerList = ({ picker, planet, onEdit, colorsLocked, atmosphereShown }: LayerListOptions): LayerList => {
+export const createLayerList = ({
+    picker, planet, onEdit, onVisibilityChange, colorsLocked, atmosphereShown,
+}: LayerListOptions): LayerList => {
     const list = $('layer-options')
     const template = $<HTMLTemplateElement>('layer-row')
     const shown = $('layers-shown')
@@ -98,6 +101,7 @@ export const createLayerList = ({ picker, planet, onEdit, colorsLocked, atmosphe
             eye.ariaPressed = String(visible)
             planet().setLayerVisible(layer, visible)
             showCount()
+            onVisibilityChange()
             onEdit(true)
         })
         return row

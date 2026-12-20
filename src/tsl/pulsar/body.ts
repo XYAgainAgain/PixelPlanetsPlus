@@ -40,6 +40,7 @@ export const createPulsarUniforms = () => ({
     pixels: uniform(100.0),
     // Art px per target texel; above 1 where the live view caps its size
     texelArt: uniform(1.0),
+    ditherCropOffset: uniform(0.0),
     beamsBaked: uniform(0.0),
     ditherMode: createDitherMode(),
     salt: uniform(1, 'uint'),
@@ -237,7 +238,7 @@ const pixelAt = (u: PulsarUniforms, world: NV2) => {
     const spot = vec2(texel.x.sub(across.mul(0.5)), across.mul(0.5).sub(texel.y)).div(u.pixels).toVar()
     const away = sqrt(dot(spot, spot)).toVar()
     // Ranked on the target's grid, so a capped live view dithers every texel
-    const rank = ditherRank(raw, across.div(u.texelArt), u.ditherMode).toVar()
+    const rank = ditherRank(raw, across.div(u.texelArt), u.ditherMode, u.ditherCropOffset).toVar()
     const spread = rank.mul(0.999).mul(float(u.samples)).toVar()
     const pick = int(floor(spread)).toVar()
     const share = spread.sub(floor(spread)).toVar()

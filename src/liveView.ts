@@ -1,4 +1,5 @@
 import {
+    LinearMipmapLinearFilter,
     LinearSRGBColorSpace,
     Mesh,
     MeshBasicNodeMaterial,
@@ -12,9 +13,10 @@ import {
     type Material,
     type WebGPURenderer,
 } from 'three/webgpu'
-import { texture, uv } from 'three/tsl'
-import { bodyFrameCells, bodyFrameExtent, liveFramingScale } from './export/layout'
+import { Fn, If, dFdx, dFdy, int, mix, screenSize, select, texture, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { STAGE_HEIGHT, bodyFrameCells, bodyFrameExtent, liveFramingScale } from './export/layout'
 import { buildFailed, lossWait } from './gpu'
+import { chooseLiveWindow, chooseScreenWindow, coveredZoom, visibleCellsAtUnitZoom, type LiveWindow } from './liveWindow'
 import { holdWhileBuilding, type PlanetRuntime } from './tsl/registry'
 import type { PlanetKnobs } from './tsl/settings'
 import type { PlanetValues } from './tsl/values'
@@ -26,14 +28,11 @@ export interface PresentedView {
     readonly aspect: number
 }
 
-/* The body renders into a square target at its art grid like an export frame, so live dither matches exported dither. */
 export interface LiveView {
     /* Transfers disposal of the planet to the view. */
     show: (planet: PlanetRuntime) => void
-    // Mirrors the export runtime's framing; maxSide caps the target side.
-    syncBody: (maxSide: number) => void
-    /* Scales only the nearest-neighbor blit about the planet's center. */
-    setZoom: (zoom: number) => void
+    syncBody: (maxSide: number, bufferWidth: number, bufferHeight: number, textureLimit: number) => void
+    setZoom: (zoom: number, destination: number, resting: boolean) => void
     /* Returns false while shaders build. A failed build also keeps the last picture. */
     render: (renderer: WebGPURenderer, redrawTarget?: boolean) => boolean
     /* Rejects when a shader fails or the device is lost. */
@@ -49,32 +48,33 @@ export interface LiveView {
     dispose: () => void
 }
 
-// Past the cap the frame keeps its extent and just gets fewer texels; the dither falls back to fragment parity.
-export const liveTargetSide = (frameCells: number, maxSide: number): number =>
-    Math.max(1, Math.min(maxSide, frameCells))
-
-
 const SLOW_BUILD = 3000
+const SNAP_EPSILON = 0.000001
 
 const createTarget = (depthBuffer: boolean): RenderTarget => {
     const target = new RenderTarget(1, 1, {
         depthBuffer,
         stencilBuffer: false,
-        minFilter: NearestFilter,
+        minFilter: LinearMipmapLinearFilter,
         magFilter: NearestFilter,
-        generateMipmaps: false,
+        generateMipmaps: true,
     })
     target.texture.colorSpace = LinearSRGBColorSpace
     return target
 }
 
-interface Picture {
+interface Picture extends LiveWindow {
     planet: PlanetRuntime
     target: RenderTarget
     metadata: PlanetValues
     extent: number
+    pixels: number
+    cap: number
     knobs: PlanetKnobs
 }
+
+const sameWindow = (a: LiveWindow, b: LiveWindow | null): boolean =>
+    b !== null && a.frameCells === b.frameCells && a.windowCells === b.windowCells && a.side === b.side && a.screenResolution === b.screenResolution
 
 /* Per target, since a pipeline built for one depth setting doesn't draw into the other. */
 interface Builds {
@@ -95,10 +95,40 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
     const solidTarget = createTarget(true)
     const targetOf = (shown: PlanetRuntime): RenderTarget => shown.depthBuffer() ? solidTarget : flatTarget
 
-    // Render-target UVs are y-down in three on both backends, and the plane's are y-up, hence the flip.
     const material = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false })
-    const source = texture(flatTarget.texture, uv().flipY())
-    material.fragmentNode = source
+    // The render-target orientation requires the plane's Y flip on both backends.
+    const blitUv = uv().flipY()
+    const source = texture(flatTarget.texture, blitUv)
+    const stageFraction = uniform(0)
+    const targetSide = uniform(1)
+    const zoomResting = uniform(1)
+    material.fragmentNode = Fn(() => {
+        const texel = blitUv.mul(targetSide).toVar()
+        const dx = dFdx(blitUv).toVar()
+        const dy = dFdy(blitUv).toVar()
+        const footprint = dx.abs().add(dy.abs()).mul(targetSide).max(0.000001).toVar()
+        // Match zoom snapping against buffer height, without relying on interpolated derivatives.
+        const scale = stageFraction.mul(screenSize.y).div(targetSide).toVar()
+        const wholeScale = scale.round().toVar()
+        const snapped = zoomResting.greaterThan(0.5).and(wholeScale.greaterThanEqual(1)).and(scale.sub(wholeScale).abs().lessThan(scale.mul(SNAP_EPSILON)))
+        const color = vec4().toVar()
+
+        If(snapped.or(footprint.x.max(footprint.y).greaterThan(1)), () => {
+            // Zero gradients force native nearest at snapped scales, including half-pixel alignment.
+            color.assign(source.grad(select(snapped, vec2(0), dx), select(snapped, vec2(0), dy)))
+        }).Else(() => {
+            // A ramp one device pixel wide around each texel edge leaves solid texel interiors.
+            const edge = texel.add(0.5).floor().toVar()
+            const weight = texel.sub(edge).div(footprint).add(0.5).clamp(0, 1).toVar()
+            const first = edge.sub(0.5).toVar()
+            const tap = (x: number, y: number) => source.sample(first.add(vec2(x, y)).div(targetSide)).level(int(0))
+            const top = mix(tap(0, 0), tap(1, 0), weight.x)
+            const bottom = mix(tap(0, 1), tap(1, 1), weight.x)
+            color.assign(mix(top, bottom, weight.y))
+        })
+
+        return color
+    })()
     material.blending = NoBlending
     const geometry = new PlaneGeometry(1, 1)
     const quad = new Mesh(geometry, material)
@@ -107,7 +137,15 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
 
     let planet: PlanetRuntime | null = null
     let maxTargetSide = 1
+    let bufferWidth = 0
+    let bufferHeight = 0
+    let screenCap = 0
     let zoom = 1
+    let destination = 1
+    let resting = true
+    // Skip duplicate revision bumps while a picture is waiting to draw.
+    let requestedWindow: LiveWindow | null = null
+    let wasScreenResolution = false
     let picture: Picture | null = null
     let shownView: PresentedView | null = null
     let targetRevision = 0
@@ -217,25 +255,59 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
         }
     }
 
+    const windowFor = (shown: PlanetRuntime, knobs: PlanetKnobs): LiveWindow => {
+        const pixels = shown.pixels.value
+        const frame = bodyFrameCells(shown.metadata, pixels, knobs)
+        const baseScale = liveFramingScale(shown.metadata, camera.aspect, knobs)
+        const requiredZoom = resting ? zoom : Math.min(zoom, destination)
+        const visible = visibleCellsAtUnitZoom(pixels, baseScale, camera.aspect) / requiredZoom
+        const pxPerCell = baseScale * bufferHeight / (STAGE_HEIGHT * Math.max(1, pixels)) * requiredZoom
+        const cached = picture?.planet === shown && picture.pixels === pixels && picture.cap === maxTargetSide ? picture : undefined
+        if (!resting && cached?.screenResolution && cached.frameCells === frame) {
+            const required = Math.min(frame, Math.max(bufferWidth, bufferHeight) / pxPerCell)
+            if (cached.windowCells >= required) return cached
+        }
+        const art = chooseLiveWindow(frame, visible, maxTargetSide, resting, cached?.screenResolution ? undefined : cached)
+        return resting ? chooseScreenWindow(art, pxPerCell, screenCap, wasScreenResolution) : art
+    }
+
     const draw = (renderer: WebGPURenderer, shown: PlanetRuntime): void => {
         const target = targetOf(shown)
         const knobs = shown.knobs()
-        const side = liveTargetSide(bodyFrameCells(shown.metadata, shown.pixels.value, knobs), maxTargetSide)
-        const extent = bodyFrameExtent(shown.metadata, shown.pixels.value, knobs)
+        const pixels = shown.pixels.value
+        const window = windowFor(shown, knobs)
+        const { frameCells, windowCells, side } = window
+        const extent = frameCells / Math.max(1, pixels)
+        const offset = (frameCells - windowCells) / 2
         // A pulsar's frame follows its knobs, so it is fitted on every draw.
         shown.group.scale.setScalar(cameraHeight / extent)
-        target.setSize(side, side)
-        shown.prepareFrame?.(renderer, bodyCamera, side, undefined, true)
-        renderer.setClearColor(0x000000, 0)
-        renderer.setRenderTarget(target)
+        let touchedPicture = false
         try {
+            if (offset !== 0) bodyCamera.setViewOffset(frameCells, frameCells, offset, offset, windowCells, windowCells)
+            else bodyCamera.clearViewOffset()
+            shown.prepareFrame?.(renderer, bodyCamera, side, undefined, true, windowCells)
+            touchedPicture = picture?.target === target && (target.width !== side || target.height !== side)
+            target.setSize(side, side)
+            renderer.setClearColor(0x000000, 0)
+            renderer.setRenderTarget(target)
+            touchedPicture = picture?.target === target
             renderer.render(scene, bodyCamera)
+        } catch (error) {
+            if (touchedPicture) {
+                releasePicturePlanet()
+                picture = null
+                shownView = null
+            }
+            throw error
         } finally {
+            if (offset !== 0) bodyCamera.clearViewOffset()
             renderer.setRenderTarget(null)
         }
         if (picture && picture.target !== target) picture.target.dispose()
         releasePicturePlanet()
-        picture = { planet: shown, target, metadata: shown.metadata, extent, knobs }
+        picture = { ...window, planet: shown, target, metadata: shown.metadata, extent, pixels, cap: maxTargetSide, knobs }
+        requestedWindow = window
+        if (resting) wasScreenResolution = window.screenResolution === true
         failureShown = false
     }
 
@@ -249,18 +321,31 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             planet?.group.removeFromParent()
             // Keep the displayed planet's pipelines cached while the replacement builds.
             if (planet && planet !== next && planet !== picture?.planet) planet.dispose()
+            if (planet !== next) wasScreenResolution = false
             planet = next
             scene.add(next.group)
             fitBody()
         },
-        syncBody: (maxSide) => {
+        syncBody: (maxSide, width, height, textureLimit) => {
             maxTargetSide = maxSide
+            bufferWidth = width
+            bufferHeight = height
+            screenCap = Math.min(textureLimit, Math.max(width, height))
             fitBody()
         },
-        setZoom: (next) => {
-            if (!(Number.isFinite(next) && next > 0) || next === zoom) return
+        setZoom: (next, nextDestination, nextResting) => {
+            if (!(Number.isFinite(next) && next > 0 && Number.isFinite(nextDestination) && nextDestination > 0)) return
+            if (next === zoom && nextDestination === destination && nextResting === resting) return
             zoom = next
+            destination = nextDestination
+            resting = nextResting
             zoomRevision += 1
+            if (planet) {
+                const window = windowFor(planet, planet.knobs())
+                const regimeChanged = resting && wasScreenResolution !== (window.screenResolution === true)
+                if (regimeChanged || (!sameWindow(window, requestedWindow) && !sameWindow(window, picture))) targetRevision += 1
+                requestedWindow = window
+            }
         },
         render: (renderer, redrawTarget = true) => {
             const state = buildsOf(renderer)
@@ -273,13 +358,33 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             // A resize clears the canvas, so the last picture is re-blitted while shaders build.
             if (picture) {
                 const baseScale = liveFramingScale(picture.metadata, camera.aspect, picture.knobs)
+                const screenResolution = picture.screenResolution && bufferWidth > 0 && bufferHeight > 0
+                const pixelHeight = STAGE_HEIGHT / bufferHeight
+                const visible = screenResolution
+                    ? Math.max(bufferWidth, bufferHeight) * pixelHeight * picture.pixels / baseScale
+                    : visibleCellsAtUnitZoom(picture.pixels, baseScale, camera.aspect)
+                const displayedZoom = coveredZoom(picture, visible, zoom)
                 source.value = picture.target.texture
-                quad.scale.setScalar(picture.extent * baseScale * zoom)
+                quad.scale.setScalar(picture.extent * baseScale * displayedZoom * picture.windowCells / picture.frameCells)
+                quad.position.set(0, 0, 0)
+                if (screenResolution) {
+                    const pixelWidth = STAGE_HEIGHT * camera.aspect / bufferWidth
+                    // A square cannot match both viewport parities when one axis is odd and the other even.
+                    if (resting && Math.abs(quad.scale.y / pixelHeight - picture.side) < picture.side * SNAP_EPSILON) {
+                        quad.scale.y = picture.side * pixelHeight
+                        quad.position.x = ((bufferWidth - picture.side) % 2) * pixelWidth / 2
+                        quad.position.y = ((bufferHeight - picture.side) % 2) * pixelHeight / 2
+                    }
+                    quad.scale.x = quad.scale.y * pixelWidth / pixelHeight
+                }
+                stageFraction.value = quad.scale.y / STAGE_HEIGHT
+                targetSide.value = picture.side
+                zoomResting.value = resting ? 1 : 0
                 renderer.setClearColor(0x000000, 0)
                 // Null across the blit: a throwing one must leave hit tests on neither a disposed planet nor an unseen one.
                 shownView = null
                 renderer.render(blitScene, camera)
-                shownView = { planet: picture.planet, baseScale, zoom, aspect: camera.aspect }
+                shownView = { planet: picture.planet, baseScale, zoom: displayedZoom, aspect: camera.aspect }
             }
             return settled
         },

@@ -87,7 +87,7 @@ export const createStrokes = (u: PulsarUniforms, most: number, moving: boolean) 
         If(cover.greaterThan(0.0).and(z.lessThan(sqrt(max(cover, 0.0)))), () => { Discard() })
 
         // Mirrors the body's rank and pose pick
-        const rank = ditherRank(raw, grid.div(u.texelArt), u.ditherMode).toVar()
+        const rank = ditherRank(raw, grid.div(u.texelArt), u.ditherMode, u.ditherCropOffset).toVar()
         If(int(floor(rank.mul(0.999).mul(float(copies)))).notEqual(copy), () => { Discard() })
         const spent = fract(mix(a.w, b.w, t).sub(run).sub(style.z))
         const comet = max(spent.mul(tail).add(float(1.0).sub(tail)), 0.0)

@@ -1,20 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { STAGE_HEIGHT, bodyFrameCells, bodyFrameExtent, framingScale, liveFramingScale } from '../export/layout'
-import { liveTargetSide } from '../liveView'
-import { standingRing } from '../tsl/ring/spec'
+import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
+import { HOST_RADIUS, defaultRing, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS, RING_LIMITS, type PlanetKnobs } from '../tsl/settings'
 import type { PlanetRuntime } from '../tsl/registry'
 import { PLANETS } from '../tsl/values'
 import { TOUCH_GRACE_MS, setupStageGestures, touchDragReady, type StageGestureHost } from './stageGestures'
 import {
     DEFAULT_ZOOM,
+    FIT_STAGE_FILL,
     MAX_ZOOM,
     MIN_ZOOM_FLOOR,
     clampBodyLocalToStage,
+    clampZoom,
     createStageZoom,
     devicePxPerTexel,
     easeZoom,
     effectiveMaxZoom,
+    fitSceneZoom,
     fitTargetZoom,
     formatZoom,
     isDuplicateGestureWheel,
@@ -25,6 +28,7 @@ import {
     resnapSettledZoom,
     snapZoomToDevicePixels,
     stepZoom,
+    visibleSceneHalfExtents,
     wheelZoomFactor,
     zoomBounds,
 } from './stageZoom'
@@ -274,23 +278,24 @@ describe('stage zoom math', () => {
     it('snaps settled zoom to whole device pixels when close without clipping the lower stop', () => {
         const extent = bodyFrameExtent(PLANETS.islands, 100, DEFAULT_KNOBS)
         const baseScale = liveFramingScale(PLANETS.islands, 1.25, DEFAULT_KNOBS)
-        const targetSide = liveTargetSide(bodyFrameCells(PLANETS.islands, 100, DEFAULT_KNOBS), 2048)
-        const basePx = devicePxPerTexel(extent, baseScale, targetSide, 800)
+        const frameCells = bodyFrameCells(PLANETS.islands, 100, DEFAULT_KNOBS)
+        const basePx = devicePxPerTexel(extent, baseScale, frameCells, 800)
         const bounds = zoomBounds(extent, baseScale, 1.25, basePx)
         const nearSix = 6.12 / basePx
         const snapped = snapZoomToDevicePixels(nearSix, bounds, basePx)
         expect(snapped * basePx).toBeCloseTo(6, 6)
         expect(Math.abs(effectiveMaxZoom(MAX_ZOOM, basePx) / MAX_ZOOM - 1)).toBeLessThanOrEqual(0.08)
         expect(bounds[1] * basePx).toBeCloseTo(Math.round(bounds[1] * basePx), 6)
-        // High-res target where no integer is close does not jump.
-        const denseSide = liveTargetSide(bodyFrameCells(PLANETS.islands, 1024, DEFAULT_KNOBS), 2048)
-        const denseBasePx = devicePxPerTexel(bodyFrameExtent(PLANETS.islands, 1024, DEFAULT_KNOBS), baseScale, denseSide, 800)
+        // A dense art grid where no integer is close does not jump.
+        const denseCells = bodyFrameCells(PLANETS.islands, 1024, DEFAULT_KNOBS)
+        const denseBasePx = devicePxPerTexel(bodyFrameExtent(PLANETS.islands, 1024, DEFAULT_KNOBS), baseScale, denseCells, 800)
         expect(snapZoomToDevicePixels(1, [MIN_ZOOM_FLOOR, MAX_ZOOM], denseBasePx)).toBe(1)
         expect(snapZoomToDevicePixels(bounds[0], bounds, basePx)).toBe(bounds[0])
         // Re-snapping preserves exact 1× at default and re-snaps non-default zoom when metrics change.
         expect(resnapSettledZoom(DEFAULT_ZOOM, bounds, basePx, true)).toBe(DEFAULT_ZOOM)
         let bufferHeight = 800
         let pixels = 100
+        let resting = true
         const controller = createStageZoom({
             metrics: () => {
                 const cells = bodyFrameCells(PLANETS.islands, pixels, DEFAULT_KNOBS)
@@ -298,12 +303,12 @@ describe('stage zoom math', () => {
                     extent: bodyFrameExtent(PLANETS.islands, pixels, DEFAULT_KNOBS),
                     baseScale: liveFramingScale(PLANETS.islands, 1.25, DEFAULT_KNOBS),
                     stageAspect: 1.25,
-                    targetSide: liveTargetSide(cells, 2048),
+                    frameCells: cells,
                     bufferHeight,
                 }
             },
             reducedMotion: () => true,
-            onChange: () => {},
+            onChange: (_zoom, _target, _bounds, mode) => { resting = mode.resting },
         })
         controller.syncMetrics()
         expect(controller.current()).toBe(DEFAULT_ZOOM)
@@ -313,21 +318,36 @@ describe('stage zoom math', () => {
         controller.step(1)
         bufferHeight = 777
         controller.syncMetrics()
-        const resizedBasePx = devicePxPerTexel(bodyFrameExtent(PLANETS.islands, pixels, DEFAULT_KNOBS), baseScale, targetSide, bufferHeight)
+        const resizedBasePx = devicePxPerTexel(bodyFrameExtent(PLANETS.islands, pixels, DEFAULT_KNOBS), baseScale, frameCells, bufferHeight)
         expect(controller.current() * resizedBasePx).toBeCloseTo(Math.round(controller.current() * resizedBasePx), 6)
         pixels = 128
         controller.syncMetrics()
-        const editedSide = liveTargetSide(bodyFrameCells(PLANETS.islands, pixels, DEFAULT_KNOBS), 2048)
-        const editedBasePx = devicePxPerTexel(bodyFrameExtent(PLANETS.islands, pixels, DEFAULT_KNOBS), baseScale, editedSide, bufferHeight)
+        const editedCells = bodyFrameCells(PLANETS.islands, pixels, DEFAULT_KNOBS)
+        const editedBasePx = devicePxPerTexel(bodyFrameExtent(PLANETS.islands, pixels, DEFAULT_KNOBS), baseScale, editedCells, bufferHeight)
         expect(controller.current() * editedBasePx).toBeCloseTo(Math.round(controller.current() * editedBasePx), 6)
+        controller.wheel(-100, 0, false)
+        expect(controller.current()).toBe(controller.target())
+        expect(resting).toBe(false)
+        controller.pause()
+        expect(resting).toBe(true)
         controller.dispose()
     })
 
-    it('fits the full scene extent and resets back to default zoom', () => {
+    it('fits the visible scene outline in its current pose and resets back to default zoom', () => {
         const wideRing = { ...standingRing(), style: 'dust' as const, distance: RING_LIMITS.distance[1], width: RING_LIMITS.width[1], thickness: 1 }
         let knobs: PlanetKnobs = { ...DEFAULT_KNOBS, ring: wideRing }
         let stageAspect = 1.5
+        let tilt = 0
         let lastFitZoom = 0
+        const expectedFit = (): number => {
+            const extent = bodyFrameExtent(PLANETS.terranWet, 100, knobs)
+            const baseScale = liveFramingScale(PLANETS.terranWet, stageAspect, knobs)
+            const frameCells = bodyFrameCells(PLANETS.terranWet, 100, knobs)
+            const basePx = devicePxPerTexel(extent, baseScale, frameCells, 800)
+            const bounds = zoomBounds(extent, baseScale, stageAspect, basePx)
+            const half = visibleSceneHalfExtents(PLANETS.terranWet, 100, knobs, tilt)
+            return clampZoom(fitSceneZoom(half, baseScale, stageAspect), bounds)
+        }
         const controller = createStageZoom({
             metrics: () => {
                 const cells = bodyFrameCells(PLANETS.terranWet, 100, knobs)
@@ -335,43 +355,64 @@ describe('stage zoom math', () => {
                     extent: bodyFrameExtent(PLANETS.terranWet, 100, knobs),
                     baseScale: liveFramingScale(PLANETS.terranWet, stageAspect, knobs),
                     stageAspect,
-                    targetSide: liveTargetSide(cells, 2048),
+                    frameCells: cells,
                     bufferHeight: 800,
+                    fitHalf: visibleSceneHalfExtents(PLANETS.terranWet, 100, knobs, tilt),
                 }
             },
             reducedMotion: () => true,
             onChange: (_zoom, _target, _bounds, { fitZoom }) => { lastFitZoom = fitZoom },
         })
         controller.syncMetrics()
-        const wideFit = fitTargetZoom(
-            bodyFrameExtent(PLANETS.terranWet, 100, knobs),
-            liveFramingScale(PLANETS.terranWet, stageAspect, knobs),
-            stageAspect,
-        )
+        const wideFit = expectedFit()
         expect(controller.current()).toBe(DEFAULT_ZOOM)
         expect(controller.fitZoom()).toBeCloseTo(wideFit, 6)
         expect(lastFitZoom).toBeCloseTo(wideFit, 6)
+        expect(wideFit).toBeGreaterThanOrEqual(controller.bounds()[0])
         controller.fit()
         expect(controller.current()).toBeCloseTo(wideFit, 6)
         stageAspect = 0.75
         controller.syncMetrics()
-        const portraitFit = fitTargetZoom(
-            bodyFrameExtent(PLANETS.terranWet, 100, knobs),
-            liveFramingScale(PLANETS.terranWet, stageAspect, knobs),
-            stageAspect,
-        )
-        expect(controller.current()).toBeCloseTo(portraitFit, 6)
+        expect(controller.current()).toBeCloseTo(expectedFit(), 6)
+        tilt = 40
+        controller.syncMetrics()
+        expect(controller.current()).toBeCloseTo(expectedFit(), 6)
+        // A hidden ring does not count for Fit, matching a ringless planet.
+        knobs = { ...DEFAULT_KNOBS, ring: { ...wideRing, on: false } }
+        controller.syncMetrics()
+        const hiddenRingFit = controller.current()
         knobs = DEFAULT_KNOBS
         controller.syncMetrics()
-        const plainFit = fitTargetZoom(
-            bodyFrameExtent(PLANETS.terranWet, 100, knobs),
-            liveFramingScale(PLANETS.terranWet, stageAspect, knobs),
-            stageAspect,
-        )
-        expect(controller.current()).toBeCloseTo(plainFit, 6)
+        expect(hiddenRingFit).toBeCloseTo(controller.current(), 6)
+        expect(controller.current()).toBeCloseTo(expectedFit(), 6)
         controller.reset()
         expect(controller.current()).toBe(DEFAULT_ZOOM)
         controller.dispose()
+
+        // A flat, tilted ring fits closer than the square frame and respects atmosphere overhang.
+        const flatRing = { ...defaultRing(), equatorial: true, thickness: 0, distance: 0.3, width: 1.0 }
+        const flatKnobs: PlanetKnobs = { ...DEFAULT_KNOBS, tip: 17, ring: flatRing }
+        const aspect = 1680 / 1125
+        const flatExtent = bodyFrameExtent(PLANETS.islands, 100, flatKnobs)
+        const flatBase = liveFramingScale(PLANETS.islands, aspect, flatKnobs)
+        const flatHalf = visibleSceneHalfExtents(PLANETS.islands, 100, flatKnobs, 20)
+        const flatFit = fitSceneZoom(flatHalf, flatBase, aspect, FIT_STAGE_FILL)
+        const squareFit = fitTargetZoom(flatExtent, flatBase, aspect)
+        expect(flatHalf.y).toBeLessThan(flatHalf.x)
+        expect(flatFit).toBeGreaterThan(squareFit)
+        expect(visibleSceneHalfExtents(PLANETS.islands, 100, DEFAULT_KNOBS)).toEqual({
+            x: HOST_RADIUS + ATMOSPHERE_OVERHANG,
+            y: HOST_RADIUS + ATMOSPHERE_OVERHANG,
+        })
+        expect(visibleSceneHalfExtents(PLANETS.islands, 100, { ...DEFAULT_KNOBS, atmosphere: false })).toEqual({
+            x: HOST_RADIUS,
+            y: HOST_RADIUS,
+        })
+        const legacy = PLANETS.legacyRingedGasGiant
+        expect(visibleSceneHalfExtents(legacy, 100, DEFAULT_KNOBS)).toEqual({ x: 1.5, y: 1.5 })
+        const ringHidden = visibleSceneHalfExtents(legacy, 100, DEFAULT_KNOBS, 0, (index) => legacy.layers[index]?.node !== 'Ring')
+        expect(ringHidden).toEqual({ x: HOST_RADIUS, y: HOST_RADIUS })
+        expect(visibleSceneHalfExtents(legacy, 100, DEFAULT_KNOBS, 0, () => false)).toEqual(ringHidden)
     })
 
     it('steps wheel, pinch, and button zoom multiplicatively, deduplicates Safari gesture wheels, and skips easing under reduced motion', () => {

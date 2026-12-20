@@ -47,7 +47,7 @@ export interface RingSystem {
     present: () => boolean
     shown: () => boolean
     /* A live frame never waits on a shadow build: it draws without the shadow until the build lands. */
-    prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, live: boolean) => void
+    prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, live: boolean, windowCells?: number) => void
     revision: () => number
     dispose: () => void
 }
@@ -187,13 +187,13 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, hold
         },
         present: () => ring !== undefined,
         shown,
-        prepareFrame: (renderer, camera, side, live) => {
+        prepareFrame: (renderer, camera, side, live, windowCells) => {
             const pair = meshesNow()
             rig.ringShadowSide.value = 0
             if (!ring || !pair) return
             const art = pixels()
             const cells = frameCells()
-            const fragments = art * side / cells
+            const fragments = windowCells === undefined ? art * side / cells : art * (side / windowCells)
             const origin = (side - fragments) / 2
             const host: Host = { radius: HOST_RADIUS, tilt: -rotation() * 180 / Math.PI, pixels: art, tip: tip() }
             scene.pixels.value = fragments
