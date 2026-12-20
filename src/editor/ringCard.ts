@@ -1,5 +1,5 @@
 import {
-    CURVES, CURVED_KEYS, MATCH_PLANET_SPEED, matchesPlanet, PALETTES, STYLES, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
+    CURVES, CURVED_KEYS, MATCH_PLANET_SPEED, braidStrands, matchesPlanet, PALETTES, STYLES, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
 } from '../tsl/ring/spec'
 import type { ColorPicker } from '../ui/colorPicker'
 import { setupCard } from '../ui/sections'
@@ -105,6 +105,7 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
         if (!current) return
         for (const { key, input } of curved) {
             if (key === 'speed') showRotation(input, current.speed)
+            else if (key === 'detail' && current.style === 'braid') showReadout(input, String(braidStrands(current.detail)))
             else showReadout(input, SHOWN[key](current[key]))
         }
         showReadout(roll, `${current.equatorial ? 0 : current.roll}°`)
@@ -123,6 +124,13 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
         $('ring-style-about').textContent = info.about
         $('ring-scale-label').textContent = info.scaleIs
         $('ring-detail-label').textContent = info.detailIs
+        const braided = current.style === 'braid'
+        const scaleTip = $('ring-scale-tip')
+        const detailTip = $('ring-detail-tip')
+        scaleTip.dataset['tip'] = braided ? 'braidScale' : 'ringScale'
+        detailTip.dataset['tip'] = braided ? 'braidDetail' : 'ringDetail'
+        scaleTip.setAttribute('aria-label', braided ? 'About Strand Width' : 'About Scale')
+        detailTip.setAttribute('aria-label', braided ? 'About Strands' : 'About Detail')
         on.checked = current.on
         equator.checked = current.equatorial
         shadow.checked = current.shadow

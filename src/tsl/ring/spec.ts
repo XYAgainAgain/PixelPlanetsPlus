@@ -4,8 +4,11 @@ import { toHex, toLch } from '../oklch'
 import { RING_LIMITS } from '../settings'
 
 // Links store a style by its place here: add new ones at the end and never reorder.
-export const STYLE_IDS = ['classic', 'bands', 'dust'] as const
+export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid'] as const
 export type StyleId = typeof STYLE_IDS[number]
+
+export const STRANDS = 5
+export const braidStrands = (detail: number): number => 2 + Math.round(detail * (STRANDS - 2))
 
 export type Swatches = readonly [string, string, string, string, string, string]
 
@@ -222,4 +225,5 @@ export const STYLES: Record<StyleId, StyleInfo> = {
     classic: { label: 'Classic', about: 'The original gas giant ring', scaleIs: 'Swirl Size', detailIs: 'Rough Edges' },
     bands: { label: 'Bands', about: 'Crisp ringlets with real gaps', scaleIs: 'Ringlet Width', detailIs: 'Fine Ringlets' },
     dust: { label: 'Dust', about: 'A haze that fades through the dither', scaleIs: 'Wisp Size', detailIs: 'Wispiness' },
+    braid: { label: 'Braid', about: 'Strands that wind around each other', scaleIs: 'Strand Width', detailIs: 'Strands' },
 }

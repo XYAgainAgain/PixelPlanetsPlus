@@ -1,17 +1,17 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector3 } from 'three/webgpu'
+import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector3, Vector4 } from 'three/webgpu'
 import {
     Break, Discard, Fn, If, Loop, abs, atan, cameraProjectionMatrix, ceil, clamp, cross, depth, dot, exp, float, floor, fract, int, length, log,
     max, min, mix, modelViewMatrix, positionGeometry, screenCoordinate, select, smoothstep, sqrt, step, uniform, vec2,
     vec3, vec4,
 } from 'three/tsl'
-import { deriveSeed } from '../../rng'
+import { createRng, deriveSeed } from '../../rng'
 import type { NF, NV2, NV3 } from '../common'
 import {
     coverThreshold, createPalette, createShadowMaterial, gridPoint, lightPoint, paletteAt, paletteIndex, writePalette, type SceneUniforms,
 } from './common'
 import { createFieldUniforms } from './noise'
-import { FULL_SPEED, halfHeight, innerEdge, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
-import { SHADER_STYLES, type Matter, type Style } from './styles'
+import { FULL_SPEED, STRANDS, braidStrands, halfHeight, innerEdge, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
+import { SHADER_STYLES, braidFit, type Matter, type Style } from './styles'
 
 // Steps through both sides of a ring at most, against the style's count for one
 const MOST_STEPS = 1.3
@@ -30,6 +30,11 @@ const FACE_EASE = 0.1
 const createUniforms = () => ({
     ...createFieldUniforms(),
     width: uniform(1), density: uniform(0.5), scale: uniform(0.1), detail: uniform(0.5), texel: uniform(0.01),
+    braidBeats: uniform(0),
+    winds: Array.from({ length: STRANDS }, () => uniform(new Vector4())),
+    starts: Array.from({ length: STRANDS }, () => uniform(new Vector4())),
+    churns: Array.from({ length: STRANDS }, () => uniform(new Vector4())),
+    fit: uniform(1),
     // Half the ring's height, in planet widths
     half: uniform(0.01),
     round: uniform(0),
@@ -240,6 +245,8 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
     const u = createUniforms()
     const styles = Object.fromEntries(Object.entries(SHADER_STYLES).map(([id, create]) => [id, create(u)])) as Record<StyleId, Style>
     const built = new Map<StyleId, { view: Mesh, shadow: Mesh }>()
+    let lastBraid = ''
+    let lastFit = ''
     return {
         meshes: (style: StyleId): { view: Mesh, shadow: Mesh } => {
             let meshes = built.get(style)
@@ -286,6 +293,32 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
                 u.stride.value = side / u.most.value * 1.001
             }
             writePalette(u.colors, ring.colors)
+            if (ring.style === 'braid') {
+                // Whole beats keep the churn periodic in both the live clock and exports.
+                u.braidBeats.value = ring.speed === 0 ? 0 : Math.round(stretch)
+                const strandCount = braidStrands(ring.detail)
+                const turns = u.turns.value
+                const braidKey = `${ring.seed}/${strandCount}/${turns}`
+                if (braidKey !== lastBraid) {
+                    const { next } = createRng(deriveSeed(ring.seed, 12))
+                    const churn = createRng(deriveSeed(ring.seed, 13)).next
+                    const waves = [3, 5, 4, 7, 2, 6].map((wave) => ({ wave, rank: next() })).sort((a, b) => a.rank - b.rank)
+                    for (let i = 0; i < STRANDS; i += 1) {
+                        const wind = waves[i]!.wave
+                        const wander = 1 + Math.floor(next() * 3)
+                        u.winds[i]!.value.set(wind, Math.round(turns * wind), wander, Math.round(turns * wander))
+                        u.starts[i]!.value.set(next(), next(), i < strandCount ? 1 : 0, 0)
+                        u.churns[i]!.value.set(churn(), churn(), churn(), 0)
+                    }
+                    lastBraid = braidKey
+                }
+                const thickRing = ring.thickness > 0
+                const fitKey = `${ring.scale}/${ring.width}/${half}/${thickRing}/${fragments}`
+                if (fitKey !== lastFit) {
+                    u.fit.value = braidFit(ring.scale, ring.width, half, thickRing, u.texel.value)
+                    lastFit = fitKey
+                }
+            }
         },
         setPhase: (phase: number): void => { u.phase.value = phase },
         dispose: (): void => {

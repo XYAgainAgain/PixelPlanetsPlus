@@ -1,8 +1,9 @@
-import { If, abs, clamp, float, floor, fract, length, mix, pow, select, smoothstep, step, vec2 } from 'three/tsl'
+import type { UniformNode, Vector4 } from 'three/webgpu'
+import { If, abs, clamp, cos, float, floor, fract, length, max, min, mix, pow, select, sin, smoothstep, sqrt, step, vec2 } from 'three/tsl'
 import type { NF, NV2, UF } from '../common'
 import type { RingLook } from './common'
 import { createField, type Field, type FieldUniforms } from './noise'
-import { RIM_PADS, type StyleId } from './spec'
+import { RIM_PADS, STRANDS, type StyleId } from './spec'
 
 export interface StyleUniforms extends FieldUniforms {
     width: UF
@@ -11,6 +12,13 @@ export interface StyleUniforms extends FieldUniforms {
     detail: UF
     // How far it is from flat to a torus, 0–1
     round: UF
+    half: UF
+    texel: UF
+    braidBeats: UF
+    winds: UniformNode<'vec4', Vector4>[]
+    starts: UniformNode<'vec4', Vector4>[]
+    churns: UniformNode<'vec4', Vector4>[]
+    fit: UF
 }
 
 /* A point inside the ring. */
@@ -175,4 +183,93 @@ const dust = (u: StyleUniforms): Style => ({
     },
 })
 
-export const SHADER_STYLES: Record<StyleId, (u: StyleUniforms) => Style> = { classic, bands, dust }
+const TAU = 2 * Math.PI
+const KINKS = 19
+const DISTURBED = 3
+const CROSS_WAVES = [2, 3, 1, 4, 2] as const
+const BREATH_WAVES = [2, 3, 2, 1, 3] as const
+const SWAY = 0.2
+const BREATH = 0.1
+const WANDER = 0.065
+const KINK = 0.035
+const SWELL = 0.3
+const MIN_STRAND_PIXELS = 0.6
+
+/* Shrink the winding until even its widest waist stays within the ring. */
+export const braidFit = (scale: number, width: number, half: number, thickRing: boolean, texel: number): number => {
+    const thick = Math.min(scale * 0.5 / width, 0.2)
+    const climb = half / width
+    const minWide = texel * MIN_STRAND_PIXELS / width
+    const fits = (fit: number): boolean => [1 - SWELL, 1, 1 + SWELL].every((swell) => {
+        const wide = Math.max(thick * swell, minWide)
+        for (let i = 0; i <= 32; i += 1) {
+            const angle = i / 32 * Math.PI / 2
+            const brim = 2 * (fit * (SWAY * (1 + BREATH) * Math.sin(angle) + WANDER + KINK) + wide)
+            const level = fit * Math.cos(angle) * Math.max(climb - wide, 0) / climb
+            if (brim > 1 || (thickRing && brim * brim + level * level > 1)) return false
+        }
+        return true
+    })
+    if (fits(1)) return 1
+    let [low, high] = [0, 1]
+    for (let i = 0; i < 14; i += 1) {
+        const middle = (low + high) / 2
+        if (fits(middle)) low = middle
+        else high = middle
+    }
+    return low
+}
+
+const braid = (u: StyleUniforms): Style => ({
+    steps: 7,
+    matter: (place) => {
+        const field = createField(u, place.turn)
+        const beat = u.phase.mul(u.braidBeats).toVar()
+        const travel = (waves: number): NF => float(waves).mul(place.turn).sub(floor(u.turns.mul(waves).add(0.5)).mul(u.phase))
+        const disturbed = pow(max(cos(travel(DISTURBED).sub(beat).mul(TAU)).mul(0.5).add(0.5), 0.0), 4.0).toVar()
+        const kinks = travel(KINKS).toVar()
+        const top = float(-9.0).toVar()
+        const solid = float(0.0).toVar()
+        const edge = float(1.0).toVar()
+        const thick = min(u.scale.mul(0.5).div(u.width), 0.2).toVar()
+        const climb = u.half.div(u.width).toVar()
+        const minWide = u.texel.mul(MIN_STRAND_PIXELS).div(u.width).toVar()
+        for (let i = 0; i < STRANDS; i += 1) {
+            const [wind, start, churn] = [u.winds[i]!, u.starts[i]!, u.churns[i]!]
+            If(start.z.greaterThan(0.5), () => {
+                const slip = sin(float(CROSS_WAVES[i]!).mul(place.turn).sub(beat).add(churn.x).mul(TAU)).mul(0.09)
+                const winding = wind.x.mul(place.turn).sub(wind.y.mul(u.phase)).add(start.x).add(slip).mul(TAU).toVar()
+                const wander = wind.z.mul(place.turn).sub(wind.w.mul(u.phase)).add(start.y).mul(TAU).toVar()
+                const breath = sin(float(BREATH_WAVES[i]!).mul(place.turn).add(beat).add(churn.z).mul(TAU)).mul(BREATH).add(1.0)
+                const wobble = sin(beat.mul(2.0).add(churn.y).mul(TAU)).mul(0.15)
+                const kink = sin(kinks.add(churn.y).add(wobble).mul(TAU)).mul(disturbed).mul(KINK)
+                const way = sin(winding).mul(breath).mul(SWAY).add(sin(wander).mul(WANDER)).add(kink).mul(u.fit).add(0.5)
+                const rise = cos(winding).toVar()
+                const girth = thick.mul(sin(wander.add(winding)).mul(SWELL).add(1.0))
+                const wide = max(girth, minWide).toVar()
+                const above = place.height.mul(climb).sub(rise.mul(u.fit).mul(max(climb.sub(wide), 0.0)))
+                const off = length(vec2(place.across.sub(way), above)).div(wide).toVar()
+                If(off.lessThan(1.0).and(rise.greaterThan(top)), () => {
+                    top.assign(rise)
+                    edge.assign(off.mul(off))
+                })
+            })
+        }
+        const grain = vec2(0.0).toVar()
+        If(top.greaterThan(-2.0), () => {
+            grain.assign(field.smooth(place.radius, max(u.scale.mul(0.35), u.texel), 7.0, 600).sub(0.5))
+            const body = mix(0.3, 2.4, u.density).mul(sqrt(float(1.0).sub(edge))).add(grain.x.mul(mix(1.4, 0.2, u.density)))
+            solid.assign(clamp(body, 0.0, 1.0))
+        })
+        const bell = sqrt(max(float(1.0).sub(pow(abs(place.across.mul(2.0).sub(1.0)), 2.0)), 0.0))
+        const haze = bell.mul(pow(u.density, 1.5)).mul(0.26).toVar()
+        const hazy = haze.greaterThan(solid)
+        return {
+            solid: max(solid, haze),
+            dark: () => select(hazy, float(0.85), edge.mul(0.45).add(0.36).sub(top.mul(0.3)).add(grain.y.mul(0.6))),
+            packed: select(hazy, 1.0, max(climb.div(thick).mul(2.0), 1.0)),
+        }
+    },
+})
+
+export const SHADER_STYLES: Record<StyleId, (u: StyleUniforms) => Style> = { classic, bands, dust, braid }

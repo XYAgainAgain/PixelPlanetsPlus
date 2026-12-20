@@ -109,6 +109,9 @@ describe('share payloads', () => {
         const ring = { ...standingRing(), roll: 33, pitch: -12, speed: -0.4, colors: PALETTES.ice }
         const ringed = world('legacyRingedGasGiant', 149804, { knobs: { ...DEFAULT_KNOBS, ring } })
         roundTrip(ringed)
+        roundTrip(world('legacyRingedGasGiant', 149804, {
+            knobs: { ...DEFAULT_KNOBS, ring: { ...ring, style: 'braid', thickness: 0.3 } },
+        }))
         const read = decodeShare(encodeShare(ringed)).recipe.knobs!.ring!
         expect([read.distance, read.width, read.scale]).toEqual([0.238, 0.843, 0.0714])
         expect(decodeShare(encodeShare(world('star', 5, { knobs: { ...DEFAULT_KNOBS, ring } }))).recipe.knobs).toBeUndefined()
