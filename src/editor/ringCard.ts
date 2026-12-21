@@ -37,6 +37,8 @@ const widths = (value: number): string => `${value} planet${value === 1 ? '' : '
 const SHOWN: Record<Exclude<CurvedKey, 'speed'>, (value: number) => string> = {
     distance: widths, width: widths, thickness: (v) => (v ? percent(v) : 'Flat'), density: percent, scale: widths, detail: percent,
 }
+const SCALE_TIPS: Partial<Record<StyleId, string>> = { braid: 'braidScale', ice: 'iceScale' }
+const DETAIL_TIPS: Partial<Record<StyleId, string>> = { braid: 'braidDetail', ice: 'iceDetail' }
 
 export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, planetSpeed, isSeeded, seededRing, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
     const card = $('ring-card')
@@ -126,13 +128,14 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
         $('ring-style-about').textContent = info.about
         $('ring-scale-label').textContent = info.scaleIs
         $('ring-detail-label').textContent = info.detailIs
-        const braided = current.style === 'braid'
         const scaleTip = $('ring-scale-tip')
         const detailTip = $('ring-detail-tip')
-        scaleTip.dataset['tip'] = braided ? 'braidScale' : 'ringScale'
-        detailTip.dataset['tip'] = braided ? 'braidDetail' : 'ringDetail'
-        scaleTip.setAttribute('aria-label', braided ? 'About Strand Width' : 'About Scale')
-        detailTip.setAttribute('aria-label', braided ? 'About Strands' : 'About Detail')
+        const customScale = SCALE_TIPS[current.style]
+        const customDetail = DETAIL_TIPS[current.style]
+        scaleTip.dataset['tip'] = customScale ?? 'ringScale'
+        detailTip.dataset['tip'] = customDetail ?? 'ringDetail'
+        scaleTip.setAttribute('aria-label', customScale ? `About ${info.scaleIs}` : 'About Scale')
+        detailTip.setAttribute('aria-label', customDetail ? `About ${info.detailIs}` : 'About Detail')
         on.checked = current.on
         equator.checked = current.equatorial
         shadow.checked = current.shadow

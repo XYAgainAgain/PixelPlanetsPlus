@@ -71,7 +71,7 @@ export const coverThreshold = (cell: NV2, mode: DitherModeUniform, ring: number)
 }
 
 /* Art pixels inside the planet's shadow cone from a light at `reach` along `toLight`, negative outside. `slope` is dz per planet width across the picture on the ring's surface. */
-const umbraDepth = (point: NV3, toLight: NV3, reach: NF, radius: NF, slope: NV2, texel: NF): NF => {
+export const umbraDepth = (point: NV3, toLight: NV3, reach: NF, radius: NF, slope: NV2, texel: NF): NF => {
     const behind = dot(point, toLight).negate().toVar()
     const off = point.add(toLight.mul(behind)).toVar()
     const aside = length(off).toVar()
@@ -86,7 +86,7 @@ const umbraDepth = (point: NV3, toLight: NV3, reach: NF, radius: NF, slope: NV2,
 export const PALETTE_STEPS = 6
 const DITHERED = 0.5
 // Art pixels the shadow's edge dithers across
-const SHADOW_SEAM = 4
+export const SHADOW_SEAM = 4
 // The shadow sits a step past the lit ring and never under the floor; a flat push would clamp it to the darkest swatch.
 const UMBRA_STEP = 0.12
 const UMBRA_FLOOR = 0.75

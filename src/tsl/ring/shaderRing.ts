@@ -30,6 +30,9 @@ const FACE_EASE = 0.1
 const createUniforms = () => ({
     ...createFieldUniforms(),
     width: uniform(1), density: uniform(0.5), scale: uniform(0.1), detail: uniform(0.5), texel: uniform(0.01),
+    // Planet widths per art pixel (1 / host.pixels), independent of a capped live target
+    artTexel: uniform(0.01),
+    tiledGlints: uniform(0),
     braidBeats: uniform(0),
     winds: Array.from({ length: STRANDS }, () => uniform(new Vector4())),
     starts: Array.from({ length: STRANDS }, () => uniform(new Vector4())),
@@ -106,7 +109,16 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
         const count = select(sheeted, most, clamp(ceil(path.div(wanted)), 1.0, most)).toVar()
         const stride = path.div(count).toVar()
         const place = select(count.lessThan(1.5), 0.5, offset).toVar()
-        const share = sheeted.select(1.0, stride.div(u.half.mul(2.0).div(max(abs(steep), THIN_VIEW)))).toVar()
+        // Ice blends its stacked-sheet weight into the chord-normalized walk across SHEET_TIP so thick rings never pop near edge-on.
+        const share = (style.sheeted
+            ? (() => {
+                const chord = min(u.half.mul(2.0).div(max(abs(steep), THIN_VIEW)), u.width.div(sqrt(max(float(1.0).sub(steep.mul(steep)), 1e-4))))
+                const walkShare = stride.div(chord).toVar()
+                const raySettled = clamp(abs(slope).sub(SHEET_TIP).div(0.15), 0.0, 1.0)
+                return sheeted.select(mix(walkShare, float(1.0).div(count), raySettled), walkShare)
+            })()
+            : sheeted.select(1.0, stride.div(u.half.mul(2.0).div(max(abs(steep), THIN_VIEW))))
+        ).toVar()
         const lean = surfaceSlope(u)
         Loop({ start: int(0), end: int(count), type: 'int', condition: '<' }, ({ i }) => {
             const walked = first.add(float(i).add(place).mul(stride)).toVar()
@@ -139,7 +151,7 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
                 const change = vec2(out.x.add(out.z.mul(lean.x)), out.y.add(out.z.mul(lean.y)))
                 const blur = max(length(change), 0.6).mul(u.texel).toVar()
                 const turn = fract(select(radius.greaterThan(1e-6), atan(plane.y, plane.x), 0.0).div(2 * Math.PI).add(1.0)).toVar()
-                const matter: Matter = style.matter({ radius, turn, across: where, height: rise, sheet, blur, lift, plane })
+                const matter: Matter = style.matter({ radius, turn, across: where, height: rise, sheet, blur, lift, plane, shadow: !needed })
                 built.addAssign(log(float(1.0).sub(clamp(matter.solid, 0.0, 0.985))).negate().mul(share).mul(matter.packed ?? 1.0))
                 if (!needed) return
                 If(built.greaterThanEqual(needed), () => {
@@ -189,13 +201,17 @@ const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring:
         const flatAt = u.along.mul(dot(at, u.along)).add(across.mul(dot(at, across))).toVar()
         const flat = flatAt.div(max(length(flatAt), 1e-6))
         const shell = at.sub(flat.mul(u.inner.add(u.width.mul(0.5)))).div(u.width.mul(0.5)).toVar()
-        const lit = lightPoint(cell, at, scene, surfaceSlope(u), (toLight, toHandle) => {
+        const lean = surfaceSlope(u)
+        const lit = lightPoint(cell, at, scene, lean, (toLight, toHandle) => {
             // Positive on the face the viewer sees. The handle's side, not the light's, so dragging through the plane never snaps.
             const above = dot(toHandle, u.pole).mul(select(u.pole.z.lessThan(0.0), -1.0, 1.0))
             const farSide = float(1.0).sub(smoothstep(-FACE_EASE, FACE_EASE, above))
             return float(0.34).sub(dot(out, toLight).mul(0.2)).add(farSide.mul(0.1)).sub(dot(shell, toLight).mul(u.round).mul(0.3))
         }, style)
-        const index = style.pick?.(dark, lit.distance) ?? paletteIndex(lit.distance.add(dark.sub(0.5).mul(0.62)))
+        const rawIndex = style.pick?.(dark, lit.distance) ?? paletteIndex(lit.distance.add(dark.sub(0.5).mul(0.62)))
+        const index = style.glint
+            ? select(style.glint({ at, across, cell, frag: floor(screenCoordinate.xy), tiled: u.tiledGlints, dark, lean, rank: lit.rank, scene }).greaterThan(0.5), float(0.0), rawIndex)
+            : rawIndex
         return vec4(lit.shade(paletteAt(u.colors, clamp(index, 0.0, 5.0)).xyz), 1.0)
     })()
     const mesh = new Mesh(new PlaneGeometry(1, 1), material)
@@ -258,8 +274,9 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
         },
         all: (): { view: Mesh, shadow: Mesh }[] => [...built.values()],
         /* `fragments` is the frame's fragments across the planet, which a capped live target makes fewer than its art pixels. */
-        write: (ring: RingSpec, host: Host, stretch: number, fragments: number): void => {
+        write: (ring: RingSpec, host: Host, stretch: number, fragments: number, tiled = false): void => {
             if (isRocky(ring.style)) return
+            u.tiledGlints.value = Number(tiled)
             const { along, pole } = tiltOf(ring, host)
             const half = halfHeight(ring, host)
             u.seed.value = deriveSeed(ring.seed, 11)
@@ -270,6 +287,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
             u.scale.value = ring.scale
             u.detail.value = ring.detail
             u.texel.value = 1 / fragments
+            u.artTexel.value = 1 / host.pixels
             u.half.value = half
             u.round.value = Math.min(1, ring.thickness * 4)
             u.along.value.set(...along)

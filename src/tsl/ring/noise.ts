@@ -1,5 +1,5 @@
 import type { Node } from 'three/webgpu'
-import { Fn, abs, float, floor, fract, int, max, mix, uint, uniform, vec2 } from 'three/tsl'
+import { Fn, abs, float, floor, fract, int, log, max, mix, uint, uniform, vec2 } from 'three/tsl'
 import type { NF, NV2 } from '../common'
 
 type NU = Node<'uint'>
@@ -63,7 +63,7 @@ export const createField = (u: FieldUniforms, turn: NF, rigid: NF | null = null)
     const rate = (radius: NF): NF => rigid ?? u.turns.mul(u.inner).div(radius)
 
     // Rows that share a radius can carry different indexes by passing where they are.
-    const row = (index: NF, cell: NF, aspect: number, salt: number, at?: NF): Row => {
+    const row = (index: NF, cell: NF, aspect: number | NF, salt: number, at?: NF): Row => {
         const line = at ? floor(at.sub(u.inner).div(cell)) : index
         const radius = max(u.inner.add(line.add(0.5).mul(cell)), 0.05).toVar()
         const count = max(floor(radius.mul(2 * Math.PI).div(cell.mul(aspect)).add(0.5)), 3.0).toVar()
@@ -76,7 +76,7 @@ export const createField = (u: FieldUniforms, turn: NF, rigid: NF | null = null)
         driftPair(index, column, count, shift, u.phase, salted(salt))
 
     /* Two smooth noises, 0–1. Cells are `cell` planet widths across and `aspect` times as long. */
-    const smooth = (from: NF, cell: NF, aspect: number, salt: number, lift: NF | null = null): NV2 => {
+    const smooth = (from: NF, cell: NF, aspect: number | NF, salt: number, lift: NF | null = null): NV2 => {
         // A slant through the ring's height, or a thick ring would show the pattern as upright columns.
         const way = salt % 20 === 0 ? 1 : -1
         const radius = lift ? from.add(lift.mul(way * 0.8)).toVar() : from
@@ -102,9 +102,27 @@ export const createField = (u: FieldUniforms, turn: NF, rigid: NF | null = null)
         return mix(bounce(cellOf(circle, column, salt).x), bounce(cellOf(circle, column.add(1.0), salt).x), ease(fract(along))).toVar()
     }
 
+    /* Two smooth noises, 0–1, aligned to a trailing spiral with a fixed azimuthal count so streaks stay unbroken across radius. */
+    const spiral = (radius: NF, slant: NF, acrossCell: NF, alongCell: NF, midRadius: NF, salt: number, lift: NF | null = null): NV2 => {
+        const r = lift ? max(radius.add(lift.mul(0.35)), 0.05).toVar() : radius
+        const count = max(floor(midRadius.mul(2 * Math.PI).div(acrossCell).add(0.5)), 6.0).toVar()
+        const shift = floor(rate(midRadius).mul(count).add(0.5)).toVar()
+        const colF = turn.add(slant.mul(log(max(r, 0.05).div(max(u.inner, 0.05))))).mul(count).sub(shift.mul(u.phase)).sub(0.5).toVar()
+        const rowF = r.sub(u.inner).div(alongCell).sub(0.5).toVar()
+        const col = floor(colF).toVar()
+        const rowIdx = floor(rowF).toVar()
+        const fc = ease(fract(colF)).toVar()
+        const fr = ease(fract(rowF)).toVar()
+        const s = salted(salt)
+        const sample = (ri: NF, ci: NF): NV2 => bouncePair(driftPair(ri, ci, count, shift, u.phase, s))
+        const low = mix(sample(rowIdx, col), sample(rowIdx, col.add(1.0)), fc)
+        const high = mix(sample(rowIdx.add(1.0), col), sample(rowIdx.add(1.0), col.add(1.0)), fc)
+        return mix(low, high, fr).toVar()
+    }
+
     /* Two values that only change from ringlet to ringlet. */
     const ringlet = (index: NF, salt: number): NV2 => hashPair(index, float(-3.0), salted(salt))
 
-    return { row, cellOf, smooth, around, ringlet }
+    return { row, cellOf, smooth, around, spiral, ringlet }
 }
 export type Field = ReturnType<typeof createField>

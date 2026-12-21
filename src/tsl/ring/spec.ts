@@ -4,7 +4,7 @@ import { toHex, toLch } from '../oklch'
 import { RING_LIMITS } from '../settings'
 
 // Links store a style by its place here: add new ones at the end and never reorder.
-export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid', 'rubble', 'broken'] as const
+export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid', 'rubble', 'broken', 'ice'] as const
 export type StyleId = typeof STYLE_IDS[number]
 
 type RockyStyle = 'rubble' | 'broken'
@@ -251,4 +251,5 @@ export const STYLES: Record<StyleId, StyleInfo> = {
     braid: { label: 'Braid', about: 'Strands that wind around each other', scaleIs: 'Strand Width', detailIs: 'Strands' },
     rubble: { label: 'Rubble', about: 'An asteroid belt', scaleIs: 'Largest Rock', detailIs: 'Size Variety' },
     broken: { label: 'Broken', about: 'Clumps of chunks with tails of smaller bits', scaleIs: 'Largest Chunk', detailIs: 'Size Variety' },
+    ice: { label: 'Ice', about: 'Slanted wakes of frost with sparkling glints', scaleIs: 'Wake Size', detailIs: 'Glints' },
 }

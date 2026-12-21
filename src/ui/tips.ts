@@ -89,7 +89,7 @@ export const TIPS: Readonly<Record<string, string>> = {
 
     addRing: 'Gives this planet a ring. Any planet can wear one.',
     ringShown: 'Hides the ring without losing it. The picture keeps room for it.',
-    ringStyle: 'Choose swirls, crisp ringlets, dithered haze, winding strands, or separate rocks.',
+    ringStyle: 'Choose swirls, crisp ringlets, dithered haze, winding strands, separate rocks, or glittering frost.',
     ringDistance: 'The gap between the planet and the inner edge, in planet widths.',
     ringWidth: 'From a thread to a disc eight planets wide.',
     ringThickness: 'Flat as paper, up to a round, puffy torus.',
@@ -99,6 +99,8 @@ export const TIPS: Readonly<Record<string, string>> = {
     braidScale: 'Width of each strand.',
     ringShape: 'Turn rounded rocks into elongated shards with sharp faces.',
     braidDetail: 'How many strands wind around each other, from two to five.',
+    iceScale: 'Length and spacing of the slanted frost wakes, from fine powder to bold streaks.',
+    iceDetail: 'How many icy grains catch a light and glint. Backlight makes them sparkle more.',
     ringSpeed: 'How fast the ring turns relative to the planet, and which way. The inner edge laps the outer.',
     ringEquator: "A spinning planet pulls its rings into its equator. Locked, the ring follows the planet's tilt and tip, and starts matching its rotation.",
     ringCardRoll: "Turns the ring away from the planet's tilt, clockwise.",

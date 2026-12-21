@@ -112,6 +112,12 @@ describe('share payloads', () => {
         roundTrip(world('legacyRingedGasGiant', 149804, {
             knobs: { ...DEFAULT_KNOBS, ring: { ...ring, style: 'braid', thickness: 0.3 } },
         }))
+        roundTrip(world('legacyRingedGasGiant', 149804, {
+            knobs: { ...DEFAULT_KNOBS, ring: { ...ring, style: 'ice', detail: 0.75, thickness: 0 } },
+        }))
+        roundTrip(world('legacyRingedGasGiant', 149804, {
+            knobs: { ...DEFAULT_KNOBS, ring: { ...ring, style: 'ice', detail: 0.75, thickness: 0.35, pitch: 4 } },
+        }))
         const read = decodeShare(encodeShare(ringed)).recipe.knobs!.ring!
         expect([read.distance, read.width, read.scale]).toEqual([0.238, 0.843, 0.0714])
         expect(decodeShare(encodeShare(world('star', 5, { knobs: { ...DEFAULT_KNOBS, ring } }))).recipe.knobs).toBeUndefined()

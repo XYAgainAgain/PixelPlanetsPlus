@@ -69,6 +69,7 @@ describe('scene recipe validation', () => {
         const withRing = (ring: unknown) => validateSceneRecipe({ ...validRecipe(), knobs: { ...DEFAULT_KNOBS, ring } })
         expect(withRing(oldRing).knobs?.ring?.shape).toBe(0)
         expect(withRing({ ...oldRing, style: 'broken', shape: 0.85 }).knobs?.ring?.shape).toBe(0.85)
+        expect(withRing({ ...oldRing, style: 'ice' }).knobs?.ring?.style).toBe('ice')
         expectSceneRecipeError(() => withRing({ ...oldRing, style: 'rubble', shape: 1.01 }))
     })
 
