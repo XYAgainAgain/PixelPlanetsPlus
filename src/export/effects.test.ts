@@ -14,10 +14,10 @@ import {
 } from './effects'
 import { validateSceneRecipe } from './recipe'
 import { composeBand } from './raster'
-import type { SceneRecipeV2 } from './types'
+import type { SceneRecipeV3 } from './types'
 
-const recipe = (overrides: Partial<SceneRecipeV2> = {}): SceneRecipeV2 => ({
-    schema: 'pixelplanetsplus-scene@2',
+const recipe = (overrides: Partial<SceneRecipeV3> = {}): SceneRecipeV3 => ({
+    schema: 'pixelplanetsplus-scene@3',
     celestialType: 'islands',
     canvas: { width: 1920, height: 1080 },
     body: { center: [0.5, 0.5], phase: 0, rotation: 0, light: [0.1, -0.2] },

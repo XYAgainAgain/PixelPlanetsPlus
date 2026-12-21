@@ -1,6 +1,6 @@
 import { canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
 import {
-    DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook,
+    DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook,
     wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
 } from '../tsl/settings'
 import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
@@ -9,9 +9,9 @@ import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, typ
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { withDither, withLights } from './sceneLook'
 import { EXPORT_SCALES } from './types'
-import type { BackdropBaseV2, BackdropStarsV2, BackdropV2, ExportEffectV1, ExportScale, PlaybackDirection, SceneRecipeV2, Vec2 } from './types'
+import type { BackdropBaseV2, BackdropStarsV2, BackdropV2, ExportEffectV1, ExportScale, PlaybackDirection, SceneRecipeV3, Vec2 } from './types'
 
-export const SCENE_SCHEMA = 'pixelplanetsplus-scene@2' as const
+export const SCENE_SCHEMA = 'pixelplanetsplus-scene@3' as const
 export const MAX_EXPORT_DIMENSION = 32_768
 export const MAX_EXPORT_PIXELS = 268_435_456
 // Matches the controls' range
@@ -176,9 +176,7 @@ const validateGas = (value: unknown): GasKnobs | undefined => {
     return sameGas(gas, DEFAULT_GAS) ? undefined : gas
 }
 
-const validateRing = (value: unknown): RingSpec | undefined => {
-    if (value === undefined) return undefined
-    const path = 'knobs.ring'
+const validateRing = (value: unknown, path: string): RingSpec => {
     const source = object(value, path)
     if (!RING_STYLES.includes(source.style as RingStyle)) throw new SceneRecipeError(`expected one of ${RING_STYLES.join(', ')}`, `${path}.style`)
     const curved = Object.fromEntries(CURVED_KEYS.map((key) => {
@@ -192,8 +190,7 @@ const validateRing = (value: unknown): RingSpec | undefined => {
         style: source.style as RingStyle,
         on: boolean(source.on, `${path}.on`), shadow: boolean(source.shadow, `${path}.shadow`), equatorial: boolean(source.equatorial, `${path}.equatorial`),
         ...curved as Record<typeof CURVED_KEYS[number], number>,
-        shape: source.shape === undefined ? 0
-            : Math.round(inRange(finite(source.shape, `${path}.shape`), RING_LIMITS.shape, `${path}.shape`) * RING_UNITS) / RING_UNITS + 0,
+        shape: Math.round(inRange(finite(source.shape, `${path}.shape`), RING_LIMITS.shape, `${path}.shape`) * RING_UNITS) / RING_UNITS + 0,
         roll: degrees('roll') % 360, pitch: degrees('pitch'),
         seed: integer(source.seed, `${path}.seed`, ...RING_LIMITS.seed),
         colors: colors as unknown as Swatches,
@@ -207,7 +204,8 @@ const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefi
     const degrees = (key: 'ringRoll' | 'ringPitch' | 'tip' | 'pivot', limits: readonly [number, number] = KNOB_LIMITS[key]): number =>
         inRange(wholeDegrees(finite(source[key], `knobs.${key}`)), limits, `knobs.${key}`)
     const pulsar = type === 'pulsar' ? validatePulsar(source.pulsar) : undefined
-    const ring = (PLANETS[type] as PlanetValues).ringHost === true ? validateRing(source.ring) : undefined
+    const rings = (PLANETS[type] as PlanetValues).ringHost === true && source.rings !== undefined
+        ? list(source.rings, 'knobs.rings', MAX_RINGS).map((ring, index) => validateRing(ring, `knobs.rings[${index}]`)) : []
     const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
     const rawAtmosphere = source.atmosphere === undefined ? undefined : boolean(source.atmosphere, 'knobs.atmosphere')
     const atmosphere = canHaveAtmosphere(type) && rawAtmosphere !== undefined && rawAtmosphere !== defaultAtmosphere(type)
@@ -223,7 +221,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefi
         pivot: degrees('pivot'),
         ...(atmosphere !== undefined && { atmosphere }),
         ...(pulsar && { pulsar }),
-        ...(ring && { ring }),
+        ...(rings.length && { rings }),
         ...(gas && { gas }),
     }
     return isDefaultKnobs(knobs) ? undefined : knobs
@@ -252,7 +250,7 @@ const validateLook = (value: unknown): PlanetLook | undefined => {
     return isDefaultLook(look) ? undefined : look
 }
 
-export const validateSceneRecipe = (value: unknown): SceneRecipeV2 => {
+export const validateSceneRecipe = (value: unknown): SceneRecipeV3 => {
     const source = object(value, 'scene')
     if (source.schema !== SCENE_SCHEMA) throw new SceneRecipeError(`unsupported schema ${String(source.schema)}`, 'schema')
     const celestialType = oneOf(source.celestialType, Object.keys(PLANETS) as PlanetTypeId[], 'celestialType')
@@ -291,7 +289,7 @@ export const validateSceneRecipe = (value: unknown): SceneRecipeV2 => {
         return scale
     }
     const animationScale = exportSource.animationScale === undefined ? 1 : zoom(exportSource.animationScale, 'export.animationScale')
-    const recipe: SceneRecipeV2 = {
+    const recipe: SceneRecipeV3 = {
         schema: SCENE_SCHEMA,
         celestialType,
         canvas: { width, height },

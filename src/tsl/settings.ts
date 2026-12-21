@@ -4,6 +4,8 @@ import type { RingSpec } from './ring/spec'
 import type { GasKnobs } from './planets/gasGiantSpec'
 import type { PlanetTypeId } from './values'
 
+export const MAX_RINGS = 3
+
 export interface PlanetKnobs {
     // Divides Godot's noise size (a frequency), so 2 doubles features
     readonly scale: number
@@ -23,7 +25,7 @@ export interface PlanetKnobs {
     readonly atmosphere?: boolean
     readonly pulsar?: PulsarKnobs
     // Absent means no ring, which draws nothing extra
-    readonly ring?: RingSpec
+    readonly rings?: readonly RingSpec[]
     // Absent means DEFAULT_GAS
     readonly gas?: GasKnobs
 }
@@ -52,7 +54,7 @@ export const RING_LIMITS = {
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
     && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
-    && knobs.ring === undefined && knobs.gas === undefined
+    && !knobs.rings?.length && knobs.gas === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0

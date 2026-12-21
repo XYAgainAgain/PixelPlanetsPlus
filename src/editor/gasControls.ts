@@ -74,7 +74,7 @@ export const setupGasControls = (options: GasControlsOptions): GasControls => {
             const picked: GasPreset = GAS_PRESETS[name]
             return sameGas(picked.gas, gas()) && picked.scale === knobs.scale && picked.detail === knobs.detail
                 && picked.cover === options.cover() && picked.tilt === options.tilt() && picked.tip === options.tip()
-                && sameRing(picked.ring, knobs.ring ?? null, { tip: options.tip() })
+                && (knobs.rings?.length ?? 0) <= 1 && sameRing(picked.ring, knobs.rings?.[0] ?? null, { tip: options.tip() })
                 && sameLights(presetLights(picked, options.standingLight()), options.lights())
         })
         const named = (name: GasPresetName): string => hex(GAS_PALETTES[GAS_PRESETS[name].colors])

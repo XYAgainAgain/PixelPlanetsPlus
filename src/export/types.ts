@@ -33,8 +33,8 @@ export interface BackdropV2 {
 }
 
 // Planet-first sizing: the body renders at its canonical frame (layout.ts), enlarged by a whole-number zoom.
-export interface SceneRecipeV2 {
-    schema: 'pixelplanetsplus-scene@2'
+export interface SceneRecipeV3 {
+    schema: 'pixelplanetsplus-scene@3'
     celestialType: PlanetTypeId
     canvas: { width: number, height: number }
     body: {
@@ -81,7 +81,7 @@ export type ExportFormat = 'png' | 'gif' | 'spritesheet' | 'png-sequence' | 'sce
 
 export interface RenderRequest {
     id: string
-    recipe: SceneRecipeV2
+    recipe: SceneRecipeV3
     format: ExportFormat
     includeMetadata: boolean
     includeLayers: boolean

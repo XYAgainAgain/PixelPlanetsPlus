@@ -7,7 +7,7 @@ import {
     select, smoothstep, sqrt, step, texture, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { buildFailed } from '../../gpu'
-import type { NV3 } from '../common'
+import type { NF, NV2, NV3 } from '../common'
 import { coverThreshold, createShadowMaterial, gridPoint, type SceneUniforms } from './common'
 
 const MIN_MAP_SIDE = 64
@@ -36,6 +36,7 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
     const maps = scene.handles.map(createLightMap)
     const mapSide = uniform(MIN_MAP_SIDE)
     const lights = uniform(0)
+    const diameter = uniform(1)
     const drawDirection = uniform(new Vector3(0, 0, 1))
 
     const material = new MeshBasicNodeMaterial({ toneMapped: false })
@@ -49,6 +50,30 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
         return vec4(high.div(255), packed.sub(high.mul(256)).div(255), 1, 1)
     })()
 
+    const sample = (receiver: NV3, light: number, facingOnly: boolean): NF => {
+        const { map, direction, right, up } = maps[light]!
+        const coverage = float(0).toVar()
+        const toward = dot(receiver, direction).toVar()
+        const where = vec2(dot(receiver, right), dot(receiver, up).negate()).toVar()
+        const inside = max(where.x.abs(), where.y.abs()).lessThan(diameter.mul(0.5))
+        If(lights.greaterThan(light).and(facingOnly ? toward.greaterThan(0) : inside), () => {
+            const center = where.div(diameter).add(0.5).mul(mapSide).sub(0.5).toVar()
+            const base = floor(center).toVar()
+            const fraction = fract(center).toVar()
+            const bias = max(diameter.div(mapSide).mul(0.5), scene.depth.mul(2 / DEPTH_STEPS))
+            const test = (x: number, y: number) => {
+                const texel = ivec2(base.add(vec2(x, y)).clamp(0, mapSide.sub(1)))
+                const pixel = map.load(texel).toVar()
+                const depth = pixel.r.mul(256).add(pixel.g).mul(255 / DEPTH_STEPS).sub(0.5).mul(scene.depth.mul(2))
+                return select(pixel.b.greaterThan(0.5).and(depth.greaterThan(toward.add(bias))), 1, 0)
+            }
+            const upper = mix(test(0, 0), test(1, 0), fraction.x)
+            const lower = mix(test(0, 1), test(1, 1), fraction.x)
+            coverage.assign(mix(upper, lower, fraction.y).mul(facingOnly ? smoothstep(0.0, 0.12, toward) : 1))
+        })
+        return coverage
+    }
+
     const resolveMaterial = createShadowMaterial()
     resolveMaterial.toneMapped = false
     resolveMaterial.fragmentNode = Fn(() => {
@@ -57,31 +82,8 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
         const bulge = scene.radius.mul(scene.radius).sub(dot(spot, spot)).toVar()
         If(bulge.lessThanEqual(0), () => { Discard() })
         const receiver = vec3(spot, sqrt(max(bulge, 0))).toVar()
-        const diameter = scene.radius.mul(2).toVar()
-        const bias = max(diameter.div(mapSide).mul(0.5), scene.depth.mul(2 / DEPTH_STEPS))
         const threshold = coverThreshold(cell, scene.rig.ditherMode, slot).toVar()
-        const shadows = maps.map(({ map, direction, right, up }, i) => {
-            const shade = float(0).toVar()
-            const toward = dot(receiver, direction).toVar()
-            If(lights.greaterThan(i).and(toward.greaterThan(0)), () => {
-                const where = vec2(dot(receiver, right), dot(receiver, up).negate())
-                const center = where.div(diameter).add(0.5).mul(mapSide).sub(0.5).toVar()
-                const base = floor(center).toVar()
-                const fraction = fract(center).toVar()
-                const test = (x: number, y: number) => {
-                    const texel = ivec2(base.add(vec2(x, y)).clamp(0, mapSide.sub(1)))
-                    const sample = map.load(texel).toVar()
-                    const depth = sample.r.mul(256).add(sample.g).mul(255 / DEPTH_STEPS)
-                        .sub(0.5).mul(scene.depth.mul(2))
-                    return select(sample.b.greaterThan(0.5).and(depth.greaterThan(toward.add(bias))), 1, 0)
-                }
-                const upper = mix(test(0, 0), test(1, 0), fraction.x)
-                const lower = mix(test(0, 1), test(1, 1), fraction.x)
-                const coverage = mix(upper, lower, fraction.y).mul(smoothstep(0.0, 0.12, toward))
-                shade.assign(step(threshold, coverage))
-            })
-            return shade
-        })
+        const shadows = maps.map((_, i) => step(threshold, sample(receiver, i, true)))
         return vec4(shadows[0]!, shadows[1]!, shadows[2]!, 1)
     })()
     const resolve = new Mesh(new PlaneGeometry(1, 1), resolveMaterial)
@@ -95,7 +97,7 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
         right.value.crossVectors(camera.up, direction.value).normalize()
         up.value.crossVectors(direction.value, right.value)
         drawDirection.value.copy(direction.value)
-        const radius = scene.radius.value
+        const radius = diameter.value / 2
         camera.left = camera.bottom = -radius
         camera.right = camera.top = radius
         camera.far = scene.depth.value * 2
@@ -106,6 +108,9 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
 
     return {
         casters, camera, material, resolve,
+        setExtent: (radius: number): void => { diameter.value = radius * 2 },
+        shadePeer: (cell: NV2, point: NV3, light: number): NF =>
+            step(coverThreshold(cell, scene.rig.ditherMode, slot), sample(point, light, false)),
         target: maps[0]!.target,
         pointCamera,
         shrink: (from: number): void => {
@@ -113,7 +118,7 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
         },
         draw: (renderer: WebGPURenderer, count: number, art: number, live: boolean): void => {
             lights.value = count
-            mapSide.value = Math.min(MAX_MAP_SIDE, Math.max(MIN_MAP_SIDE, 2 ** Math.ceil(Math.log2(art))))
+            mapSide.value = Math.min(MAX_MAP_SIDE, Math.max(MIN_MAP_SIDE, 2 ** Math.ceil(Math.log2(art * diameter.value))))
             const prior = renderer.getRenderTarget()
             const depth = renderer.depth
             try {

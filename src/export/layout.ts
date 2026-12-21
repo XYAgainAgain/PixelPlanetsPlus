@@ -49,9 +49,9 @@ export const STAGE_HEIGHT = 2 * Math.tan((75 * Math.PI) / 360)
 
 const reach = (knobs: PlanetKnobs | undefined): number => pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
 
-/* A host's ring, shown or hidden; the frame holds it either way, so showing it never moves the planet. */
-export const ringOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): RingSpec | null =>
-    metadata.ringHost === true ? knobs?.ring ?? null : null
+/* Includes hidden rings, so toggling one never moves the planet. */
+export const ringsOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): readonly RingSpec[] =>
+    metadata.ringHost === true ? knobs?.rings ?? [] : []
 
 // Planet widths across the ring's frame, before whole-cell rounding
 const ringSpan = (ring: RingSpec, pixels: number): number =>
@@ -71,10 +71,10 @@ export const atmosphereOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefi
 export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs, pixels = 12): number => {
     const displayScale = metadata.guiZoom === 2.5 ? 1.5 : metadata.guiZoom === 2 ? 1.25 : 1
     const requestedScale = displayScale / metadata.relativeScale
-    const ring = ringOf(metadata, knobs)
+    const rings = ringsOf(metadata, knobs)
     const atmoSpan = atmosphereOf(metadata, knobs) ? 1 + 2 * ATMOSPHERE_OVERHANG : 0
     const largestLayer = metadata.reachFrame ? 2 * reach(knobs)
-        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ring ? ringSpan(ring, pixels) : 0)
+        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ...rings.map((ring) => ringSpan(ring, pixels)))
     return Math.min(requestedScale, STAGE_HEIGHT / largestLayer) * Math.min(1, stageAspect)
 }
 
@@ -83,7 +83,7 @@ export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs?: 
 
 /* World units for the live view: frames the body as ringless so Orbit rings spread outward instead of shrinking it. */
 export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number =>
-    framingScale(metadata, stageAspect, knobs ? { ...knobs, ring: undefined } : undefined)
+    framingScale(metadata, stageAspect, knobs ? { ...knobs, rings: undefined } : undefined)
 
 /* Square frame in art pixels: the largest layer's quad plus overhang, with one extra cell for pixelize's floor. */
 export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number => {
@@ -92,8 +92,8 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: P
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
     const margin = metadata.frameOverhang ? Math.ceil(metadata.frameOverhang * pixels) + 1 : 0
     const atmoCells = atmosphereOf(metadata, knobs) ? Math.round(pixels) + 2 * (Math.ceil(ATMOSPHERE_OVERHANG * pixels) + 1) : 0
-    const ring = ringOf(metadata, knobs)
-    return Math.max(1, Math.round(pixels * largest) + 2 * margin, atmoCells, ring ? ringFrameCells(ring, pixels) : 0)
+    const rings = ringsOf(metadata, knobs)
+    return Math.max(1, Math.round(pixels * largest) + 2 * margin, atmoCells, ...rings.map((ring) => ringFrameCells(ring, pixels)))
 }
 
 export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number =>

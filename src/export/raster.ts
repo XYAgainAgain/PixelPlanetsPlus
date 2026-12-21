@@ -1,7 +1,7 @@
 import { alphaBounds, placeBody, type BodyPlacement } from './layout'
 import { applyChromaticAberration, effectiveChromaticAberration } from './effects'
 import type { ExportFrame } from './runtime'
-import type { RenderProgress, SceneRecipeV2 } from './types'
+import type { RenderProgress, SceneRecipeV3 } from './types'
 import type { BackdropRasterizer } from './backdrop'
 import type { PngRequest, PngResponse } from './workerProtocol'
 
@@ -40,13 +40,13 @@ export const blendOver = (
 }
 
 // Placed by the full body's art box, so isolated layer passes stay registered to the composite.
-export const placeRenderedBody = (recipe: SceneRecipeV2, body: ExportFrame): BodyPlacement => placeBody(
+export const placeRenderedBody = (recipe: SceneRecipeV3, body: ExportFrame): BodyPlacement => placeBody(
     recipe.body.center, recipe.canvas.width, recipe.canvas.height, body.width, recipe.export.scale,
     alphaBounds(body.pixels, body.width, body.height),
 )
 
 export const composeBand = (
-    recipe: SceneRecipeV2,
+    recipe: SceneRecipeV3,
     body: ExportFrame | null,
     startY: number,
     rowCount: number,

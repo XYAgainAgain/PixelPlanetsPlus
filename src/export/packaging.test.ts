@@ -14,10 +14,10 @@ import { HISTOGRAM_SIZE, buildGifPalette, countGifColors, createGifColorCounts, 
 import { createSpritesheetGrid } from './layout'
 import { bodyLocalToLightUv, lightUvToBodyLocal } from './runtime'
 import { exportFilename, sequenceFrameFilename } from './filenames'
-import type { ExportFormat, RenderRequest, SceneRecipeV2, SequenceMetadataV2, SpritesheetMetadataV2 } from './types'
+import type { ExportFormat, RenderRequest, SceneRecipeV3, SequenceMetadataV2, SpritesheetMetadataV2 } from './types'
 
-const recipe = (overrides: Partial<SceneRecipeV2['export']> = {}): SceneRecipeV2 => ({
-    schema: 'pixelplanetsplus-scene@2',
+const recipe = (overrides: Partial<SceneRecipeV3['export']> = {}): SceneRecipeV3 => ({
+    schema: 'pixelplanetsplus-scene@3',
     celestialType: 'terranWet',
     canvas: { width: 32, height: 24 },
     body: { center: [0.5, 0.5], phase: 0, rotation: 0, light: [0.39, 0.39] },
@@ -41,7 +41,7 @@ const recipe = (overrides: Partial<SceneRecipeV2['export']> = {}): SceneRecipeV2
     effects: [],
 })
 
-const request = (overrides: Partial<SceneRecipeV2['export']> = {}): RenderRequest => ({
+const request = (overrides: Partial<SceneRecipeV3['export']> = {}): RenderRequest => ({
     id: 'packaging-test',
     recipe: recipe(overrides),
     format: 'png-sequence',
@@ -115,7 +115,7 @@ describe('export packaging', () => {
     })
 
     it('keeps v2 spritesheet metadata compact and states playback order only when it is not identity', () => {
-        const sheetMetadata = (overrides: Partial<SceneRecipeV2['export']>, size = 8) =>
+        const sheetMetadata = (overrides: Partial<SceneRecipeV3['export']>, size = 8) =>
             spritesheetMetadata(request(overrides), animationPlan(request(overrides), size, size))
         const pingPong = sheetMetadata({ direction: 'ping-pong', frameCount: 6, columns: 2, margin: 1, framesPerSecond: 10 })
         expect(pingPong.playback.order).toEqual([0, 1, 2, 3, 2, 1])

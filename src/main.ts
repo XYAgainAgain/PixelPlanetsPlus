@@ -3,11 +3,13 @@ import { createBackground, type BackgroundMode } from './background'
 import { completePipelines, createGpuContext, deviceLoss, onDeviceLoss, type GpuHost } from './gpu'
 import { createLiveView, type LiveView } from './liveView'
 import { Color } from './palette'
+import { deriveSeed } from './rng'
+import { BROWSER_STILL_LIMIT } from './export/preflight'
 import { createThrottle } from './throttle'
 import { $, moveSlider, showReadout, signed, type OnEdit } from './editor/controls'
 import { createLayerList } from './editor/layerList'
 import { createLightCards, type EditorLight } from './editor/lightCards'
-import { createRingCard } from './editor/ringCard'
+import { createRingCards } from './editor/ringCard'
 import { createSectionLock } from './editor/sectionLock'
 import { setupPulsarControls } from './editor/pulsarControls'
 import { setupGasControls } from './editor/gasControls'
@@ -29,7 +31,7 @@ import type { ComposerFormat, SceneComposer } from './export/composer'
 import { bodyFrameCells, bodyFrameExtent, lightUvToBodyLocal, liveFramingScale, snapLight, tiltRadians } from './export/layout'
 import { ditherModeOf, lightsOf, sameLights, withDither, withLights } from './export/sceneLook'
 import { openingCanvas, openingZoom } from './export/openingZoom'
-import type { BackdropV2, ExportScale, SceneRecipeV2 } from './export/types'
+import type { BackdropV2, ExportScale, SceneRecipeV3 } from './export/types'
 import { chromaticAberrationSetting, withChromaticAberration } from './export/effects'
 import { ShareLinkError, decodeShare, defaultWorld, encodeShare, type SharedWorld } from './share/codec'
 import { createLinkActions, lookupCode, openingMessage, shortCodesOn } from './share/linkActions'
@@ -210,7 +212,7 @@ async function init(): Promise<LinkSource> {
 
     let world = START_WORLD
     // The frame and backdrop a composer session or its link left behind; null while the live ones say it all.
-    let loadedScene: SceneRecipeV2 | null = null
+    let loadedScene: SceneRecipeV3 | null = null
     let seed = world.recipe.seed
     let backgroundSeed = seed
     let knobs = DEFAULT_KNOBS
@@ -835,15 +837,18 @@ async function init(): Promise<LinkSource> {
         ditherOff: () => ditherInput.value === 'off',
     })
 
-    const ringCard = createRingCard({
+    const ringSeed = (index: number): number => index === 0 ? seed : deriveSeed(seed, 81 + index)
+    const ringCard = createRingCards({
         picker, onEdit,
-        ring: () => knobs.ring,
-        setRing: (ring, settled) => {
-            // A new ring locked to the equator of an untipped planet would be a hairline, so the planet takes the ring's lean.
-            const flat = !knobs.ring && ring?.equatorial && Math.abs(knobs.tip) < 8 && !poseLock.locked() && planet.solid === undefined
-            setKnobs({ ring, ...(flat && { tip: ring.pitch }) }, settled, syncBody)
+        rings: () => knobs.rings ?? [],
+        setRings: (rings, settled) => {
+            const first = rings[0]
+            const flat = !knobs.rings?.length && first?.equatorial && Math.abs(knobs.tip) < 8 && !poseLock.locked() && planet.solid === undefined
+            setKnobs({ rings: rings.length ? rings : undefined, ...(flat && { tip: first.pitch }) }, settled, syncBody)
             if (flat) syncPose()
         },
+        pixels: () => planet.pixels.value,
+        limit: BROWSER_STILL_LIMIT,
         hosts: () => planet.ring !== undefined,
         tip: () => knobs.tip,
         setTip: (tip, settled) => {
@@ -855,8 +860,8 @@ async function init(): Promise<LinkSource> {
             onEdit(settled)
         },
         planetSpeed: () => speed,
-        isSeeded: (colors) => colors.join() === seededRingColors(ringBasis.seed, ringBasis.palette).join(),
-        seededRing: () => seededRing(seed, paletteHex()),
+        isSeeded: (ring) => seededRingMatches.has(ring) || ring.colors.join() === seededRingColors(ringBasis.seed, ringBasis.palette).join(),
+        newRing: (index) => ({ ...seededRing(ringSeed(index), paletteHex()), colors: seededRingColors(seed, paletteHex()) }),
         seededColors: () => seededRingColors(seed, paletteHex()),
         // A Seeded ring catches up on the palette it missed while locked.
         onLock: (locked) => { if (!locked && followRing()) commitAddress() },
@@ -914,20 +919,26 @@ async function init(): Promise<LinkSource> {
     }
     // The seed and palette a Seeded ring last matched, since a palette change ends the match
     let ringBasis = { seed, palette: [] as string[] }
-    /* A ring whose colors were the seed's takes the new palette's. Returns whether the ring changed. */
+    let seededRingMatches = new WeakSet<RingSpec>()
     const followRing = (): boolean => {
-        // Locked, the basis waits, so the ring still reads as Seeded when it unlocks.
-        if (ringCard.locked()) return false
-        const ring = knobs.ring
-        const colors = seededRingColors(seed, paletteHex())
-        const follows = !!ring && ring.colors.join() !== colors.join()
-            && ring.colors.join() === seededRingColors(ringBasis.seed, ringBasis.palette).join()
-        if (ring && follows) {
-            setKnobs({ ring: { ...ring, colors } })
-            ringCard.sync()
-        }
-        ringBasis = { seed, palette: paletteHex() }
-        return follows
+        const palette = paletteHex()
+        const colors = seededRingColors(seed, palette)
+        const previous = seededRingColors(ringBasis.seed, ringBasis.palette).join()
+        const worn = knobs.rings ?? []
+        const rings = worn.map((ring, index) => {
+            const key = ring.colors.join()
+            if (ringCard.locked(index)) {
+                if (key === previous) seededRingMatches.add(ring)
+                return ring
+            }
+            if (key === colors.join() || (key !== previous && !seededRingMatches.has(ring))) return ring
+            return { ...ring, colors }
+        })
+        ringBasis = { seed, palette }
+        if (rings.every((ring, index) => ring === worn[index])) return false
+        setKnobs({ rings })
+        ringCard.sync()
+        return true
     }
 
     const syncDither = (): void => {
@@ -1076,8 +1087,6 @@ async function init(): Promise<LinkSource> {
         background.resize(stage.clientWidth, stage.clientHeight, planet.pixels.value)
     }
 
-    // The ring the Gas Giant's seeded ring replaced, given back on leaving it while that ring stays untouched
-    let beforeGas: { ring: RingSpec | undefined } | null = null
     const moveTilt = (next: number): void => {
         tilt = next
         syncTilt()
@@ -1099,20 +1108,26 @@ async function init(): Promise<LinkSource> {
     }
 
     /* The seed's values for every unlocked card of `type`, given the palette it will wear. Lights never change. */
-    const rollKnobs = (type: PlanetTypeId, palette: readonly string[], move: 'stay' | 'enter' | 'leave'): { change: Partial<PlanetKnobs>, tilt: number | null, speed: number | null } => {
+    const rollKnobs = (type: PlanetTypeId, palette: readonly string[], move: 'stay' | 'enter' | 'leave' | 'seeded', previousSeed = seed, previousPalette = paletteHex()): { change: Partial<PlanetKnobs>, tilt: number | null, speed: number | null, removeFirst: boolean } => {
         const change: { -readonly [K in keyof PlanetKnobs]?: PlanetKnobs[K] } = {}
         if (type === 'gasGiant1') change.gas = keepLocked(seededGiant(seed).gas, knobs.gas, gasControls.locked)
         if (type === 'pulsar' && (!pulsarControls.locked() || !knobs.pulsar)) change.pulsar = seededPulsar(seed)
-        if (!ringCard.locked()) {
-            const untouched = move === 'leave' && beforeGas && sameRing(knobs.ring ?? null, seededGiantRing(seed, paletteHex()))
-            const worn = untouched ? beforeGas!.ring : knobs.ring
-            // A Gas Giant wears a ring exactly when its seed does; elsewhere a ring the user added stays.
-            const giantRing = (): RingSpec | undefined => seededGiant(seed).ringed ? seededRing(seed, palette, worn) : undefined
-            change.ring = move === 'enter' ? seededGiantRing(seed, palette) ?? undefined
-                : type === 'gasGiant1' ? giantRing() : worn && seededRing(seed, palette, worn)
+        const worn = knobs.rings ?? []
+        const standing = seededGiantRing(previousSeed, previousPalette)
+        const firstIsStanding = standing !== null && sameRing(worn[0] ?? null, standing, { tip: knobs.tip })
+        const reroll = (ring: RingSpec, index: number): RingSpec => ringCard.locked(index) ? ring : {
+            ...seededRing(ringSeed(index), palette, ring), colors: seededRingColors(seed, palette),
         }
-        const ring = 'ring' in change ? change.ring : knobs.ring
-        const rolled = seededBody(type, seed, ring?.equatorial === true)
+        const reseedFirst = !ringCard.locked(0)
+            && (move === 'seeded' || (move === 'stay' && type === 'gasGiant1' && firstIsStanding) || (move === 'leave' && firstIsStanding))
+        const first = type === 'gasGiant1' ? seededGiantRing(seed, palette) : null
+        const rest = move === 'seeded' ? worn.slice(1) : worn.slice(1).map((ring, index) => reroll(ring, index + 1))
+        const next = reseedFirst ? [...(first ? [first] : []), ...rest]
+            : worn[0] ? [move === 'seeded' ? worn[0] : reroll(worn[0], 0), ...rest]
+                : type === 'gasGiant1' && first ? [first] : []
+        const removeFirst = reseedFirst && first === null && worn.length > 0
+        change.rings = next.length ? next : undefined
+        const rolled = seededBody(type, seed, next.some((ring) => ring.equatorial))
         let rolledTilt: number | null = null
         if (poseLock.locked()) change.tip = tipFor(type, knobs.tip)
         else {
@@ -1125,7 +1140,7 @@ async function init(): Promise<LinkSource> {
             change.detail = rolled.detail
             if (!atmosphereHeld) change.atmosphere = atmosphereKnob(type, rolled.atmosphere)
         }
-        return { change, tilt: rolledTilt, speed: motionLock.locked() || stillMotion.matches ? null : rolled.speed }
+        return { change, tilt: rolledTilt, speed: motionLock.locked() || stillMotion.matches ? null : rolled.speed, removeFirst }
     }
 
     typeSelect.addEventListener('change', () => {
@@ -1137,11 +1152,10 @@ async function init(): Promise<LinkSource> {
         // A pinned cover belongs to the type it was set on, like the palette, unless the Terrain card is locked.
         knobs = { ...knobs, cover: terrainLock.locked() ? knobs.cover ?? outgoing.cover() : null }
         const move = type === 'gasGiant1' ? 'enter' : leaving === 'gasGiant1' ? 'leave' : 'stay'
-        if (move === 'enter') beforeGas = { ring: knobs.ring }
         paletteLock.set(paletteLocked.has(type))
         const held = colorsLocked(type) ? heldColors[type] : undefined
         const palette = held?.map((color) => color.toHex()) ?? defaultColors(type, seed).map((color) => `#${color.toString(16).padStart(6, '0')}`)
-        const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs(type, palette, move)
+        const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst } = rollKnobs(type, palette, move)
         let lockedAtmo: Partial<PlanetKnobs> = {}
         if (terrainLock.locked()) {
             if (canHaveAtmosphere(type)) {
@@ -1150,16 +1164,16 @@ async function init(): Promise<LinkSource> {
                 lockedAtmo = { atmosphere: atmosphereKnob(type, lockedOn) }
             } else lockedAtmo = { atmosphere: undefined }
         }
+        if (removeFirst) ringCard.removeAt(0)
         knobs = { ...knobs, ...change, ...lockedAtmo }
         if (rolledTilt !== null) tilt = rolledTilt
-        if (move === 'leave') beforeGas = null
         gestures.cancel()
         planet = createPlanet(typeSelect.value, seed, knobs)
         if (held) planet.palette.setColors(held)
         syncAtmoBasis()
         planet.pixels.value = Number(pixelsNumber.value)
         planet.rotation.value = tiltRadians(tilt)
-        if (!ringCard.locked()) ringCard.clearCustom()
+        ringCard.clearCustom()
         if (rolledSpeed !== null) moveSpeed(rolledSpeed)
         const leavingLight = standingLights?.[0]?.position
         standingLights = planet.lights?.get() ?? null
@@ -1199,7 +1213,7 @@ async function init(): Promise<LinkSource> {
 
     // What sizes the frame besides the type and Pixels
     const framing = (): string => JSON.stringify([
-        knobs.ring ?? null,
+        knobs.rings ?? null,
         planet.metadata === PLANETS.pulsar ? knobs.pulsar : null,
         atmosphereActive(planetId(planet), knobs),
     ])
@@ -1214,7 +1228,9 @@ async function init(): Promise<LinkSource> {
             : null
         // A locked Terrain card keeps the cover the old seed gave.
         if (terrainLock.locked() && knobs.cover === null) setKnobs({ cover: planet.cover() })
-        if (!ringCard.locked()) ringCard.clearCustom()
+        ringCard.clearCustom()
+        const previousSeed = seed
+        const previousPalette = paletteHex()
         reseed(next)
         if (held) planet.palette.setColors(held)
         else if (type === 'gasGiant1' || type === 'pulsar') {
@@ -1222,8 +1238,9 @@ async function init(): Promise<LinkSource> {
             planet.palette.setColors(keepAtmo ? [...defaults.slice(0, surfaceCount(type)), ...keepAtmo] : defaults)
         }
         if (!colorsLocked(type)) syncAtmoBasis()
-        const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs(type, paletteHex(), 'stay')
+        const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst } = rollKnobs(type, paletteHex(), 'stay', previousSeed, previousPalette)
         if (rolledTilt !== null) moveTilt(rolledTilt)
+        if (removeFirst) ringCard.removeAt(0)
         setKnobs(change)
         if (rolledSpeed !== null) moveSpeed(rolledSpeed)
         if (atmosphereActive(type, knobs) !== wasAtmo) layerList.rebuild()
@@ -1247,6 +1264,7 @@ async function init(): Promise<LinkSource> {
         pixelsNumber.value = String(pixels)
         pressSegment(pixelPresets, String(pixels))
         planet.pixels.value = pixels
+        ringCard.sync()
         syncBody()
         background.resize(stage.clientWidth, stage.clientHeight, pixels)
     }
@@ -1411,7 +1429,7 @@ async function init(): Promise<LinkSource> {
         applyPreset: (preset) => { applyGasPreset(preset) },
         seededDiffers: () => {
             const defaults = planet.palette.defaults().map((color) => color.toHex())
-            const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs('gasGiant1', defaults, 'enter')
+            const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs('gasGiant1', defaults, 'seeded')
             const moved = (Object.keys(change) as (keyof PlanetKnobs)[]).some((key) => JSON.stringify(change[key]) !== JSON.stringify(knobs[key]))
             return moved || (rolledTilt !== null && rolledTilt !== tilt) || (rolledSpeed !== null && rolledSpeed !== speed)
                 || (!terrainLock.locked() && knobs.cover !== null) || paletteHex().join() !== defaults.join()
@@ -1419,9 +1437,10 @@ async function init(): Promise<LinkSource> {
         applySeeded: () => {
             picker.close()
             const framed = framing()
-            const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs('gasGiant1', planet.palette.defaults().map((color) => color.toHex()), 'enter')
-            if (!ringCard.locked()) ringCard.clearCustom()
+            const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst } = rollKnobs('gasGiant1', planet.palette.defaults().map((color) => color.toHex()), 'seeded')
             if (rolledTilt !== null) moveTilt(rolledTilt)
+            if (removeFirst) ringCard.removeAt(0)
+            else if (!ringCard.locked(0)) ringCard.clearCustomAt(0)
             setKnobs({ ...change, ...(!terrainLock.locked() && { cover: null }) })
             if (rolledSpeed !== null) moveSpeed(rolledSpeed)
             planet.palette.setColors(planet.palette.defaults())
@@ -1446,17 +1465,22 @@ async function init(): Promise<LinkSource> {
     const applyGasPreset = (preset: GasPreset): void => {
         const framed = framing()
         if (terrainLock.locked() && knobs.cover === null) setKnobs({ cover: planet.cover() })
-        if (!ringCard.locked()) ringCard.clearCustom()
-        reseed(preset.seed)
         const { gas, scale, detail, cover, ring, tilt: presetTilt, tip } = preset
+        const worn = knobs.rings ?? []
+        const ringLocked = ringCard.locked(0)
+        const rings = ringLocked ? worn : [...(ring ? [ring] : []), ...worn.slice(1)]
+        reseed(preset.seed)
         if (!poseLock.locked()) moveTilt(presetTilt)
+        if (!ringLocked && !ring && worn.length) ringCard.removeAt(0)
+        else if (!ringLocked) ringCard.clearCustomAt(0)
         setKnobs({
             gas: keepLocked(gas, knobs.gas, gasControls.locked),
             ...(!terrainLock.locked() && {
                 scale, detail, cover,
                 ...(!atmosphereHeld && { atmosphere: atmosphereKnob('gasGiant1', seededBody('gasGiant1', preset.seed).atmosphere) }),
             }),
-            ...(!poseLock.locked() && { tip }), ...(!ringCard.locked() && { ring: ring ?? undefined }),
+            ...(!poseLock.locked() && { tip }),
+            rings: rings.length ? rings : undefined,
         })
         // A locked light stays where it is; the preset fills the other places.
         const given = presetLights(preset, standingLights?.[0]?.position ?? [0, 0])
@@ -1494,6 +1518,7 @@ async function init(): Promise<LinkSource> {
         tilt = recipe.body.rotation
         syncTilt()
         ringBasis = { seed, palette: paletteHex() }
+        seededRingMatches = new WeakSet()
         moveSpeed(world.speed)
         phase = ((startPhase(world) % PHASE_WRAP) + PHASE_WRAP) % PHASE_WRAP
         sharedPhase = world.framed ? recipe.body.phase : linkPhase()
@@ -1514,18 +1539,18 @@ async function init(): Promise<LinkSource> {
             ? { width: 1920, height: Math.max(1, Math.round(1920 / aspect)) }
             : { width: Math.max(1, Math.round(1920 * aspect)), height: 1920 }
     }
-    const autoCanvas = (type: PlanetTypeId, pixels: number, frameKnobs?: PlanetKnobs): SceneRecipeV2['canvas'] =>
+    const autoCanvas = (type: PlanetTypeId, pixels: number, frameKnobs?: PlanetKnobs): SceneRecipeV3['canvas'] =>
         openingCanvas(type, pixels, liveExportCanvasSize(), frameKnobs)
-    const frameZoom = (canvasSize: SceneRecipeV2['canvas']): ExportScale => loadedScene?.export.zoomPicked
+    const frameZoom = (canvasSize: SceneRecipeV3['canvas']): ExportScale => loadedScene?.export.zoomPicked
         ? loadedScene.export.scale
         : openingZoom(planetId(planet), planet.pixels.value, canvasSize, knobs)
-    const makeCurrentRecipe = (): SceneRecipeV2 => {
+    const makeCurrentRecipe = (): SceneRecipeV3 => {
         // Behind a closed workspace the composer still holds an older scene.
         const source = isComposing() ? composer?.recipe() ?? null : null
         const frame = source ?? loadedScene
         const canvasSize = frame?.canvas ?? autoCanvas(planetId(planet), planet.pixels.value, knobs)
-        const recipe: SceneRecipeV2 = {
-            schema: 'pixelplanetsplus-scene@2',
+        const recipe: SceneRecipeV3 = {
+            schema: 'pixelplanetsplus-scene@3',
             celestialType: planetId(planet),
             canvas: canvasSize,
             body: withLights({
@@ -1626,9 +1651,9 @@ async function init(): Promise<LinkSource> {
         keepEdits()
         writeAddress()
     }
-    let beforeComposing: { recipe: SceneRecipeV2, scene: SceneRecipeV2 | null, phase: number } = { recipe: START_WORLD.recipe, scene: loadedScene, phase: sharedPhase }
+    let beforeComposing: { recipe: SceneRecipeV3, scene: SceneRecipeV3 | null, phase: number } = { recipe: START_WORLD.recipe, scene: loadedScene, phase: sharedPhase }
     // A frame the live view would give anyway needs no longer link; livePhase is the phase the composer didn't choose.
-    const customFrame = (recipe: SceneRecipeV2, livePhase: number): boolean => {
+    const customFrame = (recipe: SceneRecipeV3, livePhase: number): boolean => {
         const { canvas: size, body, backdrop: { base, stars }, export: settings, effects } = recipe
         const live = autoCanvas(recipe.celestialType, recipe.pixels, recipe.knobs)
         const aberration = chromaticAberrationSetting(effects)
@@ -1649,7 +1674,7 @@ async function init(): Promise<LinkSource> {
         if (!customFrame(recipe, plainPhase(recipe.body.phase))) loadedScene = null
     }
     // Composer edits write through to the live lights, phase, and backdrop, so the latest edit on either side wins.
-    const adoptComposerRecipe = (recipe: SceneRecipeV2): void => {
+    const adoptComposerRecipe = (recipe: SceneRecipeV3): void => {
         // Opening and closing the composer, or undoing every edit in it, leaves the link as it was.
         const untouched = JSON.stringify(recipe) === JSON.stringify(beforeComposing.recipe)
         // The stage holds still while composing, so plainPhase reads it as it stood at opening.
@@ -1775,7 +1800,6 @@ async function init(): Promise<LinkSource> {
         if (tabs.current === 'export') tabs.select(tabBeforeExport)
         addressHeld = false
         gestures.cancel()
-        beforeGas = null
         atmosphereHeld = false
         lockedAtmosphere = null
         // A link brings its own values, as it does for lights.

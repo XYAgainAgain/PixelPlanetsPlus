@@ -1,4 +1,4 @@
-import type { ExportEffectV1, SceneRecipeV2 } from './types'
+import type { ExportEffectV1, SceneRecipeV3 } from './types'
 
 export const CHROMATIC_ABERRATION_ID = 'chromaticAberration'
 export const CHROMATIC_ABERRATION_VERSION = 1
@@ -34,7 +34,7 @@ export const withChromaticAberration = (effects: readonly ExportEffectV1[], enab
 export const chromaticAberrationOffset = (width: number): number =>
     Math.round(width * CHROMATIC_ABERRATION_FRACTION)
 
-export const effectiveChromaticAberration = (recipe: SceneRecipeV2, width: number): number =>
+export const effectiveChromaticAberration = (recipe: SceneRecipeV3, width: number): number =>
     chromaticAberrationSetting(recipe.effects) === true ? chromaticAberrationOffset(width) : 0
 
 /* Red left, blue right, like the live SVG filter; alpha is untouched, borrowed channels fade by the alpha ratio, and edge samples clamp. */

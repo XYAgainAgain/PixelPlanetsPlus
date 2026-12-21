@@ -4,6 +4,8 @@ import type { NF, NV2, NV3 } from '../common'
 import { MAX_LIGHTS, createLightRig, type DitherModeUniform, type LightSource } from '../lightRig'
 import { bayer2, createLighting, ditherRank, type Lighting } from '../lighting'
 
+type PeerShadow = (cell: NV2, point: NV3, toLight: NV3, reach: NF, light: number) => NF
+
 /* What the ring's shaders share with the frame. One fragment is one art pixel unless the live view caps its target. */
 export const createScene = () => ({
     // Fragments across the planet's quad
@@ -16,7 +18,7 @@ export const createScene = () => ({
     solid: uniform(1),
     // Half the depth the picture holds, in quad widths
     depth: uniform(10),
-    // The ring never shades itself, so its rig has no shadow texture.
+    peerShadows: [] as PeerShadow[],
     rig: createLightRig(),
     // Each light's real position, in planet widths from the planet's center: x right, y up, z toward the viewer
     lights: Array.from({ length: MAX_LIGHTS }, () => uniform(new Vector3(0, 0, 1))),
@@ -94,6 +96,12 @@ const UMBRA_FLOOR = 0.75
 /* `umbra` replaces UMBRA_FLOOR for a style whose palette ramp differs. */
 export interface RingLook { dithered?: number, umbra?: number }
 
+export const peerCoverage = (scene: SceneUniforms, cell: NV2, point: NV3, toLight: NV3, reach: NF, light: number): NF => {
+    const covered = float(0).toVar()
+    for (const shadow of scene.peerShadows) covered.addAssign(shadow(cell, point, toLight, reach, light))
+    return covered
+}
+
 /* Lighting for a point of a ring. `turned` is how far it faces away from a light, 0–1 or a little past it; `toHandle` points at the light before its standoffs. */
 export const lightPoint = (
     cell: NV2, point: NV3, scene: SceneUniforms, slope: NV2, turned: (toLight: NV3, toHandle: NV3) => NF, look: RingLook,
@@ -110,7 +118,8 @@ export const lightPoint = (
         const handle = scene.handles[slot]!.sub(point).toVar()
         const lit = max(turned(toLight, handle.div(max(length(handle), 1e-4))), 0.0).toVar()
         const shaded = umbraDepth(point, toLight, reach, scene.radius, slope, texel).greaterThanEqual(rank.sub(0.5).mul(SHADOW_SEAM))
-        return select(shaded, max(lit.add(UMBRA_STEP), umbra), lit)
+        const covered = peerCoverage(scene, cell, point, toLight, reach, slot)
+        return select(shaded.or(covered.greaterThan(0)), max(lit.add(UMBRA_STEP), umbra), lit)
     }
     return createLighting(raw, raw, scene.pixels, scene.rig, 'plain', false, { away, seam: 2 * dithered / PALETTE_STEPS, softest: 0.7 })
 }

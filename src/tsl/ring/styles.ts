@@ -3,7 +3,7 @@ import {
     If, abs, atan, clamp, cos, cross, dot, float, floor, fract, length, max, min, mix, normalize, pow, select, sin, smoothstep, sqrt, step, vec2, vec3,
 } from 'three/tsl'
 import type { NF, NV2, NV3, UF, UV3 } from '../common'
-import { SHADOW_SEAM, paletteIndex, umbraDepth, type RingLook, type SceneUniforms } from './common'
+import { SHADOW_SEAM, paletteIndex, peerCoverage, umbraDepth, type RingLook, type SceneUniforms } from './common'
 import { bounce, createField, type Field, type FieldUniforms } from './noise'
 import { RIM_PADS, STRANDS, type SheetStyle } from './spec'
 
@@ -455,7 +455,8 @@ const ice = (u: StyleUniforms): Style => ({
                         const toward = light.sub(at).toVar()
                         const reach = max(length(toward), 1e-4).toVar()
                         const toLight = toward.div(reach).toVar()
-                        If(umbraDepth(at, toLight, reach, scene.radius, lean, texel).lessThan(shadowCut), () => {
+                        const clear = peerCoverage(scene, cell, at, toLight, reach, i).lessThan(0.5)
+                        If(clear.and(umbraDepth(at, toLight, reach, scene.radius, lean, texel).lessThan(shadowCut)), () => {
                             const handle = scene.handles[i]!.sub(at).toVar()
                             const toHandle = handle.div(max(length(handle), 1e-4)).toVar()
                             const above = dot(toHandle, viewPole).toVar()

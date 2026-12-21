@@ -1,5 +1,5 @@
 import type { PlanetTypeId } from '../tsl/values'
-import type { ExportFormat, SceneRecipeV2 } from './types'
+import type { ExportFormat, SceneRecipeV3 } from './types'
 
 const TYPE_SLUGS = {
     terranWet: 'temperate',
@@ -20,7 +20,7 @@ const TYPE_SLUGS = {
     pulsar: 'pulsar',
 } as const satisfies Record<PlanetTypeId, string>
 
-type NamedRecipe = Pick<SceneRecipeV2, 'celestialType' | 'seed'>
+type NamedRecipe = Pick<SceneRecipeV3, 'celestialType' | 'seed'>
 
 export const SEQUENCE_FRAME_DIGITS = 4
 

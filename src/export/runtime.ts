@@ -14,14 +14,14 @@ import { PLANETS } from '../tsl/values'
 import { bodyFrameExtent, canonicalFrameSize, tiltRadians } from './layout'
 import { ditherModeOf, lightsOf } from './sceneLook'
 import { abortable, submitWhilePending } from './serialQueue'
-import type { RenderProgress, SceneRecipeV2 } from './types'
+import type { RenderProgress, SceneRecipeV3 } from './types'
 
 export { bodyLocalToLightUv, lightUvToBodyLocal } from './layout'
 
 export type ExportBackend = GpuBackend
 
 // Not a layer id of any type, so a Scene Package can isolate the ring beside them
-export const RING_LAYER_ID = 'Ring 1'
+const ringLayerId = (index: number): string => `Ring ${index + 1}`
 export type RenderProgressListener = (progress: RenderProgress) => void
 
 const exportRenderError = (details: string, technical?: string): Error => Object.assign(
@@ -45,7 +45,7 @@ export interface RenderFrameOptions {
 }
 
 export interface ExportSession {
-    readonly recipe: SceneRecipeV2
+    readonly recipe: SceneRecipeV3
     readonly backend: ExportBackend
     readonly generation: number
     readonly width: number
@@ -69,12 +69,12 @@ const throwIfAborted = (signal?: AbortSignal): void => {
     if (signal?.aborted) throw signal.reason ?? new DOMException('The export was canceled.', 'AbortError')
 }
 
-const applyLights = (runtime: PlanetRuntime, recipe: SceneRecipeV2): void => {
+const applyLights = (runtime: PlanetRuntime, recipe: SceneRecipeV3): void => {
     const lights = lightsOf(recipe)
     if (lights) runtime.lights?.set(lights)
 }
 
-const applyRecipe = (runtime: PlanetRuntime, recipe: SceneRecipeV2): void => {
+const applyRecipe = (runtime: PlanetRuntime, recipe: SceneRecipeV3): void => {
     runtime.pixels.value = recipe.pixels
     runtime.rotation.value = tiltRadians(recipe.body.rotation)
     runtime.setDither(ditherModeOf(recipe))
@@ -137,7 +137,7 @@ const nudgeWhilePending = (renderer: WebGPURenderer, pending: Promise<unknown>, 
 }
 
 export const createExportSession = async (
-    recipe: SceneRecipeV2,
+    recipe: SceneRecipeV3,
     gpu: GpuHost,
     options: CreateExportSessionOptions = {},
 ): Promise<ExportSession> => {
@@ -211,7 +211,8 @@ export const createExportSession = async (
             setIsolatedLayer: (layerId) => {
                 if (disposeRequested) throw disposedError()
                 const { metadata, ring } = runtime!
-                const ringAlone = layerId === RING_LAYER_ID && ring !== undefined
+                const selected = ring ? (runtime!.knobs().rings ?? []).findIndex((spec, index) => spec.on && ringLayerId(index) === layerId) : -1
+                const ringAlone = selected >= 0
                 const index = layerId === null || ringAlone
                     ? -1
                     : metadata.layers.findIndex((layer) => layer.node === layerId)
@@ -221,14 +222,14 @@ export const createExportSession = async (
                     const configured = recipe.layers.find((entry) => entry.id === layer.node)
                     if (child) child.visible = configured?.visible === true && !ringAlone && (layerId === null || childIndex === index)
                 })
-                ring?.setRingHidden(layerId !== null && !ringAlone)
+                ring?.setRingHidden(layerId !== null && !ringAlone, ringAlone ? selected : undefined)
             },
             visibleLayerIds: () => [
                 ...runtime!.metadata.layers
                     .filter((layer, index) => recipe.layers.find((entry) => entry.id === layer.node)?.visible === true
                         && runtime!.group.children[index] !== undefined)
                     .map((layer) => layer.node),
-                ...(runtime!.ring && runtime!.knobs().ring?.on ? [RING_LAYER_ID] : []),
+                ...(runtime!.ring ? (runtime!.knobs().rings ?? []).flatMap((ring, index) => ring.on ? [ringLayerId(index)] : []) : []),
             ],
             renderFrame: async (phase, frameOptions) => {
                 if (disposeRequested) throw disposedError()

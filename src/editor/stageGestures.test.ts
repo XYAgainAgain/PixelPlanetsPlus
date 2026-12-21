@@ -250,17 +250,17 @@ describe('stage gestures', () => {
 describe('stage zoom math', () => {
     it('keeps live framing invariant to ring distance and width while leaving export framing untouched', () => {
         const ringless = liveFramingScale(PLANETS.terranWet, 1.5, DEFAULT_KNOBS)
-        const ringed = liveFramingScale(PLANETS.terranWet, 1.5, { ...DEFAULT_KNOBS, ring: standingRing() })
+        const ringed = liveFramingScale(PLANETS.terranWet, 1.5, { ...DEFAULT_KNOBS, rings: [standingRing()] })
         const wideRing = { ...standingRing(), style: 'dust' as const, distance: RING_LIMITS.distance[1], width: RING_LIMITS.width[1], thickness: 1 }
-        const wide = liveFramingScale(PLANETS.terranWet, 1.5, { ...DEFAULT_KNOBS, ring: wideRing })
+        const wide = liveFramingScale(PLANETS.terranWet, 1.5, { ...DEFAULT_KNOBS, rings: [wideRing] })
         expect(ringed).toBe(ringless)
         expect(wide).toBe(ringless)
-        expect(framingScale(PLANETS.terranWet, 1.5, { ...DEFAULT_KNOBS, ring: wideRing })).toBeLessThan(ringless)
+        expect(framingScale(PLANETS.terranWet, 1.5, { ...DEFAULT_KNOBS, rings: [wideRing] })).toBeLessThan(ringless)
     })
 
     it('sizes minimum zoom to fit the whole ring across wide rings and portrait stages', () => {
         const wideRing = { ...standingRing(), style: 'dust' as const, distance: RING_LIMITS.distance[1], width: RING_LIMITS.width[1], thickness: 1 }
-        const knobs = { ...DEFAULT_KNOBS, ring: wideRing }
+        const knobs = { ...DEFAULT_KNOBS, rings: [wideRing] }
         const extent = bodyFrameExtent(PLANETS.terranWet, 100, knobs)
         for (const aspect of [1.6, 1, 0.5]) {
             const baseScale = liveFramingScale(PLANETS.terranWet, aspect, knobs)
@@ -335,7 +335,7 @@ describe('stage zoom math', () => {
 
     it('fits the visible scene outline in its current pose and resets back to default zoom', () => {
         const wideRing = { ...standingRing(), style: 'dust' as const, distance: RING_LIMITS.distance[1], width: RING_LIMITS.width[1], thickness: 1 }
-        let knobs: PlanetKnobs = { ...DEFAULT_KNOBS, ring: wideRing }
+        let knobs: PlanetKnobs = { ...DEFAULT_KNOBS, rings: [wideRing] }
         let stageAspect = 1.5
         let tilt = 0
         let lastFitZoom = 0
@@ -377,21 +377,22 @@ describe('stage zoom math', () => {
         tilt = 40
         controller.syncMetrics()
         expect(controller.current()).toBeCloseTo(expectedFit(), 6)
-        // A hidden ring does not count for Fit, matching a ringless planet.
-        knobs = { ...DEFAULT_KNOBS, ring: { ...wideRing, on: false } }
+        // Fit reserves the same room for a hidden outer ring.
+        knobs = { ...DEFAULT_KNOBS, rings: [standingRing(), { ...wideRing, on: false }] }
         controller.syncMetrics()
-        const hiddenRingFit = controller.current()
+        const hiddenRingFit = controller.fitZoom()
+        expect(hiddenRingFit).toBeCloseTo(expectedFit(), 6)
         knobs = DEFAULT_KNOBS
         controller.syncMetrics()
-        expect(hiddenRingFit).toBeCloseTo(controller.current(), 6)
-        expect(controller.current()).toBeCloseTo(expectedFit(), 6)
+        expect(hiddenRingFit).toBeLessThan(controller.fitZoom())
+        expect(controller.fitZoom()).toBeCloseTo(expectedFit(), 6)
         controller.reset()
         expect(controller.current()).toBe(DEFAULT_ZOOM)
         controller.dispose()
 
         // A flat, tilted ring fits closer than the square frame and respects atmosphere overhang.
         const flatRing = { ...defaultRing(), equatorial: true, thickness: 0, distance: 0.3, width: 1.0 }
-        const flatKnobs: PlanetKnobs = { ...DEFAULT_KNOBS, tip: 17, ring: flatRing }
+        const flatKnobs: PlanetKnobs = { ...DEFAULT_KNOBS, tip: 17, rings: [flatRing] }
         const aspect = 1680 / 1125
         const flatExtent = bodyFrameExtent(PLANETS.islands, 100, flatKnobs)
         const flatBase = liveFramingScale(PLANETS.islands, aspect, flatKnobs)

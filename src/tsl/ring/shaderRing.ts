@@ -261,9 +261,27 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
     const u = createUniforms()
     const styles = Object.fromEntries(Object.entries(SHADER_STYLES).map(([id, create]) => [id, create(u)])) as Record<SheetStyle, Style>
     const built = new Map<SheetStyle, { view: Mesh, shadow: Mesh }>()
+    const ids = Object.keys(styles) as SheetStyle[]
+    const styleIndex = uniform(0)
     let lastBraid = ''
     let lastFit = ''
     return {
+        shadePeer: (cell: NV2, point: NV3, toLight: NV3, reach: NF, enabled: NF): NF => {
+            const shade = float(0).toVar()
+            If(enabled.greaterThan(0), () => {
+                const threshold = coverThreshold(cell, scene.rig.ditherMode, slot).toVar()
+                for (const [index, id] of ids.entries()) {
+                    If(styleIndex.equal(index), () => {
+                        const { built } = walk(u, styles[id], {
+                            from: point, way: toLight, start: u.artTexel.mul(0.5), stop: reach,
+                            most: min(u.most, SHADOW_STEPS), stride: u.stride.mul(1.5), offset: float(0.5), needed: null,
+                        })
+                        shade.assign(step(threshold, float(1).sub(exp(built.negate()))))
+                    })
+                }
+            })
+            return shade
+        },
         meshes: (style: SheetStyle): { view: Mesh, shadow: Mesh } => {
             let meshes = built.get(style)
             if (!meshes) {
@@ -276,6 +294,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
         /* `fragments` is the frame's fragments across the planet, which a capped live target makes fewer than its art pixels. */
         write: (ring: RingSpec, host: Host, stretch: number, fragments: number, tiled = false): void => {
             if (isRocky(ring.style)) return
+            styleIndex.value = ids.indexOf(ring.style)
             u.tiledGlints.value = Number(tiled)
             const { along, pole } = tiltOf(ring, host)
             const half = halfHeight(ring, host)

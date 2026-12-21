@@ -1,14 +1,13 @@
 import { Color } from '../palette'
 import { createPaletteController } from '../paletteSystem'
 import { createRng, deriveSeed } from '../rng'
-import { atmosphereColorsFor, canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
+import { atmosphereColorsFor, canHaveAtmosphere } from '../tsl/atmosphereSpec'
 import { SEEDED_COVERS } from '../tsl/covers'
 import { evaporitePalette } from '../tsl/planets/evaporitePalette'
 import { seededColors, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { seededGasColors, seededGiant, seededGiantRing, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import type { RingSpec } from '../tsl/ring/spec'
-import { DEFAULT_KNOBS } from '../tsl/settings'
-import { STANDING_SPEED, seededBody } from '../tsl/seededBody'
+import { seededBody } from '../tsl/seededBody'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 
 /* What a link needs to know about each type without loading three.js. planets.test.ts holds it to the real planets. */
@@ -102,17 +101,14 @@ export const randomPalettes = (type: PlanetTypeId, seed: number, presses: number
     })
 }
 
-/* By link version, newest last. When an app default here changes, keep the old value in version 0 and add a version. */
-const ringless = (_type: PlanetTypeId): boolean => false
 const ringHost = (type: PlanetTypeId): boolean => valuesOf(type).ringHost === true
-const atmosphereless = (_type: PlanetTypeId): boolean => false
-const upright = (_type: PlanetTypeId, _seed: number): number => 0
-const bare = (_type: PlanetTypeId, _seed: number): RingSpec | null => null
 const hex = (colors: readonly number[]): string[] => colors.map((color) => `#${color.toString(16).padStart(6, '0')}`)
 // Every type starts with its seed's pose, Scale, Detail, and Rotation.
 const seededTilt = (type: PlanetTypeId, seed: number): number => seededBody(type, seed).tilt
-const seededRing = (type: PlanetTypeId, seed: number): RingSpec | null =>
-    type === 'gasGiant1' ? seededGiantRing(seed, hex(defaultColors(type, seed))) : null
+const standingRings = (type: PlanetTypeId, seed: number): readonly RingSpec[] => {
+    const ring = type === 'gasGiant1' ? seededGiantRing(seed, hex(defaultColors(type, seed))) : null
+    return ring ? [ring] : []
+}
 
 export interface StartingKnobs {
     readonly scale: number
@@ -125,10 +121,6 @@ export interface StartingKnobs {
     readonly gas: GasKnobs | null
     readonly pulsar: PulsarKnobs | null
 }
-const plain = (type: PlanetTypeId, _seed: number): StartingKnobs => ({
-    scale: DEFAULT_KNOBS.scale, detail: DEFAULT_KNOBS.detail, tip: DEFAULT_KNOBS.tip, pivot: DEFAULT_KNOBS.pivot, speed: STANDING_SPEED,
-    atmosphere: defaultAtmosphere(type), gas: null, pulsar: null,
-})
 const seededKnobs = (type: PlanetTypeId, seed: number): StartingKnobs => {
     const { scale, detail, tip, pivot, speed, atmosphere } = seededBody(type, seed)
     return {
@@ -138,10 +130,7 @@ const seededKnobs = (type: PlanetTypeId, seed: number): StartingKnobs => {
     }
 }
 
-export const FACTS = [
-    { layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost: ringless, atmosphereHost: atmosphereless, standingTilt: upright, standingRing: bare, startingKnobs: plain },
-    {
-        layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost, atmosphereHost: canHaveAtmosphere,
-        standingTilt: seededTilt, standingRing: seededRing, startingKnobs: seededKnobs,
-    },
-] as const
+export const FACTS = {
+    layerNames, abilitiesOf, standingLight, seededCover, defaultColors, randomPalettes, ringHost, atmosphereHost: canHaveAtmosphere,
+    standingTilt: seededTilt, standingRings, startingKnobs: seededKnobs,
+}

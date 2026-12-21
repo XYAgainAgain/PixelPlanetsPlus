@@ -49,7 +49,7 @@ import { setDescribed } from '../ui/dom'
 import { setAvailable } from '../ui/hint'
 import { refreshSlider } from '../ui/slider'
 import { paintSwatch } from '../ui/swatch'
-import type { BackdropBaseV2, BackdropV2, ExportFormat, ExportScale, PlaybackDirection, RenderProgress, RenderRequest, SceneRecipeV2, Vec2 } from './types'
+import type { BackdropBaseV2, BackdropV2, ExportFormat, ExportScale, PlaybackDirection, RenderProgress, RenderRequest, SceneRecipeV3, Vec2 } from './types'
 
 // SVG is the still composer with a vector download, so it runs as 'png' inside
 export type ComposerFormat = 'png' | 'svg' | 'gif' | 'spritesheet'
@@ -70,7 +70,7 @@ interface PreviewGeometry {
 export interface ComposerOptions {
     viewSize: (type: PlanetTypeId, pixels: number, knobs?: PlanetKnobs) => { width: number, height: number }
     gpu: GpuHost
-    currentRecipe: () => SceneRecipeV2
+    currentRecipe: () => SceneRecipeV3
     liveChromaticAberration: () => boolean
     // The light list holds still while the composer is open, so an index is enough
     isLightLocked: (index: number) => boolean
@@ -79,14 +79,14 @@ export interface ComposerOptions {
     setPixels: (pixels: number) => number
     // The live Pixels card's lock holds the composer's Pixels too
     pixelsLocked: () => boolean
-    onRecipeChange: (recipe: SceneRecipeV2, finished: boolean) => void
-    onClose: (recipe: SceneRecipeV2, changed: boolean) => void
+    onRecipeChange: (recipe: SceneRecipeV3, finished: boolean) => void
+    onClose: (recipe: SceneRecipeV3, changed: boolean) => void
 }
 
 export interface SceneComposer {
     open: (format: ComposerFormat) => void
     close: () => void
-    recipe: () => SceneRecipeV2
+    recipe: () => SceneRecipeV3
     resetPreview: () => void
 }
 
@@ -122,8 +122,8 @@ const SUN_RELEASE_FIELDS = ['export-width', 'export-height', 'export-pixels', 'e
 const TRANSPARENT: BackdropV2 = { base: { kind: 'transparent' }, stars: null }
 const LIGHT_RANGE = SCENE_RANGES.lightPosition[1]
 const snapBodyLocalLight = (light: Vec2): Vec2 => snapLight(lightUvToBodyLocal(bodyLocalToLightUv(light)))
-const sameLighting = (a: SceneRecipeV2, b: SceneRecipeV2): boolean => sameLights(lightsOf(a), lightsOf(b))
-const previewBackdrop = async (context: CanvasRenderingContext2D, recipe: SceneRecipeV2): Promise<void> => {
+const sameLighting = (a: SceneRecipeV3, b: SceneRecipeV3): boolean => sameLights(lightsOf(a), lightsOf(b))
+const previewBackdrop = async (context: CanvasRenderingContext2D, recipe: SceneRecipeV3): Promise<void> => {
     const { width, height } = context.canvas
     const pixels = (await createBackdropRasterizer(recipe.backdrop, width, height)).renderBand(0, height)
     context.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0)
@@ -212,7 +212,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         pointerId: number
         target: HTMLElement
         startClient: Vec2
-        startRecipe: SceneRecipeV2
+        startRecipe: SceneRecipeV3
         priorSuns: readonly Vec2[] | null
         startSuns: readonly Vec2[] | null
         moved: boolean
@@ -239,8 +239,8 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     // Animated formats keep a zoom apart from PNG's: the file is as big as its zoomed frame
-    const zoomOf = ({ export: settings }: SceneRecipeV2): ExportScale => format === 'png' ? settings.scale : settings.animationScale ?? 1
-    const withZoom = ({ animationScale, zoomPicked: _picked, ...settings }: SceneRecipeV2['export'], zoom: ExportScale): SceneRecipeV2['export'] => {
+    const zoomOf = ({ export: settings }: SceneRecipeV3): ExportScale => format === 'png' ? settings.scale : settings.animationScale ?? 1
+    const withZoom = ({ animationScale, zoomPicked: _picked, ...settings }: SceneRecipeV3['export'], zoom: ExportScale): SceneRecipeV3['export'] => {
         const animated = format === 'png' ? animationScale ?? 1 : zoom
         return {
             ...settings, scale: format === 'png' ? zoom : settings.scale,
@@ -255,7 +255,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
     const canvasFromControls = (): { width: number, height: number } => ({ width: integerValue('export-width', 1), height: integerValue('export-height', 1) })
     // The recipe keeps the still's phase in every format; animated formats preview at the preview phase.
-    const shownPhase = (recipe: SceneRecipeV2): number => format === 'png' ? recipe.body.phase : numberValue('export-preview-phase')
+    const shownPhase = (recipe: SceneRecipeV3): number => format === 'png' ? recipe.body.phase : numberValue('export-preview-phase')
     const followZoom = (): void => {
         if (zoomPicked) return
         const next = openingZoom(state.celestialType, pixelsFromControls(), canvasFromControls(), state.knobs)
@@ -286,11 +286,11 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         }
     }
 
-    const canvasFitsRecipe = ({ width, height }: SceneRecipeV2['canvas']): boolean =>
+    const canvasFitsRecipe = ({ width, height }: SceneRecipeV3['canvas']): boolean =>
         width * height <= MAX_EXPORT_PIXELS && Math.max(width, height) <= MAX_EXPORT_DIMENSION
 
     const canvasDeviceRefusal = 'That size is too big for this device. Try a smaller canvas or a lower scale.'
-    const recipeFromControls = (canvas = canvasFromControls()): SceneRecipeV2 => {
+    const recipeFromControls = (canvas = canvasFromControls()): SceneRecipeV3 => {
         if (!canvasFitsRecipe(canvas)) throw new RangeError(isCompositeStill(selectedExportFormat())
             ? BROWSER_STILL_LIMIT_REASON : canvasDeviceRefusal)
         const framesPerSecond = format === 'gif' ? Math.min(GIF_MAX_FRAMES_PER_SECOND, integerValue('export-fps', 1)) : state.export.framesPerSecond
@@ -321,12 +321,12 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         }), ditherInput.value as DitherMode))
     }
 
-    const recipeForFit = (): SceneRecipeV2 => {
+    const recipeForFit = (): SceneRecipeV3 => {
         const canvas = canvasFromControls()
         return recipeFromControls(canvasFitsRecipe(canvas) ? canvas : state.canvas)
     }
 
-    const exportRecipe = (recipe: SceneRecipeV2): SceneRecipeV2 =>
+    const exportRecipe = (recipe: SceneRecipeV3): SceneRecipeV3 =>
         format !== 'png' && $<HTMLSelectElement>('export-animation-background').value === 'transparent'
             ? { ...recipe, backdrop: TRANSPARENT }
             : recipe
@@ -356,7 +356,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         paintSwatch(matteSwatch, 'Backdrop color', matteInput.value)
     }
 
-    const syncBodyFields = (recipe: SceneRecipeV2): void => {
+    const syncBodyFields = (recipe: SceneRecipeV3): void => {
         $<HTMLInputElement>('export-body-x').value = trimmed(recipe.body.center[0])
         $<HTMLInputElement>('export-body-y').value = trimmed(recipe.body.center[1])
     }
@@ -374,15 +374,15 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         sizePreset.value = names.find((name) => presetSize(name) === size) ?? 'custom'
     }
 
-    const seedLook = (recipe: SceneRecipeV2): SceneRecipeV2 => recipe.effects.some(isChromaticAberration)
+    const seedLook = (recipe: SceneRecipeV3): SceneRecipeV3 => recipe.effects.some(isChromaticAberration)
         ? recipe
         : { ...recipe, effects: withChromaticAberration(recipe.effects, options.liveChromaticAberration()) }
 
-    const outputWidth = (recipe: SceneRecipeV2): number => format === 'png'
+    const outputWidth = (recipe: SceneRecipeV3): number => format === 'png'
         ? recipe.canvas.width
         : bodyFrameSize(recipe.celestialType, recipe.pixels, zoomOf(recipe), recipe.knobs)
 
-    const syncLookControls = (recipe: SceneRecipeV2): void => {
+    const syncLookControls = (recipe: SceneRecipeV3): void => {
         ditherInput.value = ditherModeOf(recipe)
         // A noncanonical entry is foreign data: leave the box off rather than rewrite it
         const foreign = hasNoncanonicalChromaticAberration(recipe.effects)
@@ -392,7 +392,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         setAvailable(chromaticInput, chromaticNote, available)
     }
 
-    const gifFields = (recipe: SceneRecipeV2): { fps: string, duration: string } => {
+    const gifFields = (recipe: SceneRecipeV3): { fps: string, duration: string } => {
         const gif = playableGifTiming(recipe.export.frameCount, recipe.export.framesPerSecond, recipe.export.direction)
         return { fps: String(gif.framesPerSecond), duration: trimmed(gif.frameCount / gif.framesPerSecond) }
     }
@@ -468,7 +468,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         syncLookControls(state)
     }
 
-    const requestFor = (candidateFormat: ExportFormat, recipe: SceneRecipeV2, scale?: ExportScale): RenderRequest => {
+    const requestFor = (candidateFormat: ExportFormat, recipe: SceneRecipeV3, scale?: ExportScale): RenderRequest => {
         const source = exportRecipe(recipe)
         return {
             id: `${source.celestialType}-${source.seed}-${++requestCounter}`,
@@ -498,12 +498,12 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     // A pulsar's blur follows the frame rate and phase step, so the preview matches the download
-    const previewTiming = (recipe: SceneRecipeV2): FrameTiming | null => {
+    const previewTiming = (recipe: SceneRecipeV3): FrameTiming | null => {
         const chosen = selectedExportFormat()
         return chosen === 'gif' || chosen === 'spritesheet' || chosen === 'png-sequence' ? animationTiming(recipe.export, chosen === 'gif') : null
     }
 
-    const updateSizeReadout = (recipe: SceneRecipeV2, sheet?: { width: number, height: number }): void => {
+    const updateSizeReadout = (recipe: SceneRecipeV3, sheet?: { width: number, height: number }): void => {
         const frame = bodyFrameSize(recipe.celestialType, recipe.pixels, zoomOf(recipe), recipe.knobs)
         const framed = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs) / recipe.pixels
         const label = format === 'png' ? 'Planet in file' : 'Frame in file'
@@ -547,9 +547,9 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         result.reasons.find((reason) => reason === BROWSER_STILL_LIMIT_REASON || isRingRefusal(reason))
         ?? result.reasons.find((reason) => reason.includes('memory')) ?? result.reasons[0] ?? ''
 
-    const updateAdmission = (candidateRecipe?: SceneRecipeV2): void => {
+    const updateAdmission = (candidateRecipe?: SceneRecipeV3): void => {
         let selectedReasons: readonly string[] = []
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             const canvas = canvasFromControls()
             recipe = canvasFitsRecipe(canvas)
@@ -600,25 +600,25 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     // Silhouette inputs only; light and placement never change it
-    const artKey = (recipe: SceneRecipeV2): string => JSON.stringify([
+    const artKey = (recipe: SceneRecipeV3): string => JSON.stringify([
         recipe.celestialType, recipe.seed, recipe.pixels, recipe.layers, shownPhase(recipe), recipe.body.rotation, recipe.knobs,
     ])
 
     // A pose change keeps the old box until the next render lands.
-    function artFor(recipe: SceneRecipeV2): ArtBox | null {
+    function artFor(recipe: SceneRecipeV3): ArtBox | null {
         return previewArt?.cells === canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs) ? previewArt.box : null
     }
 
-    const previewArtFresh = (recipe: SceneRecipeV2): boolean => previewArt?.exact === true && previewArt.key === artKey(recipe)
+    const previewArtFresh = (recipe: SceneRecipeV3): boolean => previewArt?.exact === true && previewArt.key === artKey(recipe)
 
-    const previewFrame = (recipe: SceneRecipeV2): { width: number, height: number } => {
+    const previewFrame = (recipe: SceneRecipeV3): { width: number, height: number } => {
         if (format === 'png') return { width: recipe.canvas.width, height: recipe.canvas.height }
         const size = bodyFrameSize(recipe.celestialType, recipe.pixels, zoomOf(recipe), recipe.knobs)
         return { width: size, height: size }
     }
 
     // Export pixels
-    const framePlacement = (recipe: SceneRecipeV2) => {
+    const framePlacement = (recipe: SceneRecipeV3) => {
         const frame = previewFrame(recipe)
         const cells = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs)
         const placement = format === 'png'
@@ -639,12 +639,12 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         (placement.top + placement.size / 2 + planet * local[1]) / frame.height,
     ]
 
-    const sunsFromLights = (recipe: SceneRecipeV2): readonly Vec2[] | null => {
+    const sunsFromLights = (recipe: SceneRecipeV3): readonly Vec2[] | null => {
         const placed = framePlacement(recipe)
         return lightsOf(recipe)?.map(({ position }) => localToSun(position, placed)) ?? null
     }
 
-    const facingSuns = (recipe: SceneRecipeV2): SceneRecipeV2 => {
+    const facingSuns = (recipe: SceneRecipeV3): SceneRecipeV3 => {
         const lights = lightsOf(recipe)
         if (!suns || !lights) return recipe
         const placed = framePlacement(recipe)
@@ -682,7 +682,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         return local.every((value, index) => value === inRange[index]) ? onStage : localToSun(inRange, placed)
     }
 
-    const previewGeometry = (recipe: SceneRecipeV2): PreviewGeometry => {
+    const previewGeometry = (recipe: SceneRecipeV3): PreviewGeometry => {
         const { frame, placement, planet } = framePlacement(recipe)
         const scale = zoomOf(recipe)
         const scaleX = canvas.width / frame.width
@@ -706,7 +706,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         }
     }
 
-    const drawGuides = (context: CanvasRenderingContext2D, recipe: SceneRecipeV2): void => {
+    const drawGuides = (context: CanvasRenderingContext2D, recipe: SceneRecipeV3): void => {
         context.save()
         context.strokeStyle = 'rgba(129,140,248,.85)'
         context.lineWidth = 1
@@ -746,7 +746,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         canvas.height = Math.max(1, Math.round(height))
     }
 
-    const positionHandles = (recipe: SceneRecipeV2, geometry: PreviewGeometry): void => {
+    const positionHandles = (recipe: SceneRecipeV3, geometry: PreviewGeometry): void => {
         const bounds = canvas.getBoundingClientRect()
         const scaleX = bounds.width / canvas.width
         const scaleY = bounds.height / canvas.height
@@ -792,7 +792,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         })
     }
 
-    const drawPreview = (recipe: SceneRecipeV2): void => {
+    const drawPreview = (recipe: SceneRecipeV3): void => {
         const context = canvas.getContext('2d')
         if (!context) return
         context.imageSmoothingEnabled = false
@@ -842,7 +842,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         previewController?.abort(new DOMException('The preview was superseded.', 'AbortError'))
         const previewAbort = new AbortController()
         previewController = previewAbort
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             const validCanvas = canvasFitsRecipe(canvasFromControls())
             recipe = fitPending ? recipeForFit() : recipeFromControls()
@@ -949,7 +949,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         }
     }
 
-    function acceptFrame(frame: ExportFrame, recipe: SceneRecipeV2): void {
+    function acceptFrame(frame: ExportFrame, recipe: SceneRecipeV3): void {
         previewBody = frameCanvas(frame)
         const previous = previewArt
         const key = artKey(recipe)
@@ -1074,7 +1074,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         schedulePreview()
     }
 
-    const commitBody = (recipe: SceneRecipeV2, relight: boolean): void => {
+    const commitBody = (recipe: SceneRecipeV3, relight: boolean): void => {
         changedSinceOpen = true
         state = recipe
         syncBodyFields(recipe)
@@ -1087,7 +1087,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     // Edits that wait for the next preview to land still reach the link at once.
     const finishEdit = (): void => {
         if (!changedSinceOpen) return
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             recipe = recipeFromControls()
         } catch {
@@ -1334,7 +1334,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         schedulePreview()
     })
     function applyFit(): void {
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             recipe = recipeForFit()
         } catch {
@@ -1362,7 +1362,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
     $('export-fit-canvas').addEventListener('click', () => {
         changedSinceOpen = true
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             recipe = recipeForFit()
         } catch {
@@ -1381,7 +1381,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     // Plain Pointer Events with capture: handles live in canvas space, so no drag-and-drop layer is needed.
-    const recipeAt = (event: PointerEvent): SceneRecipeV2 | null => {
+    const recipeAt = (event: PointerEvent): SceneRecipeV3 | null => {
         if (!drag) return null
         const bounds = canvas.getBoundingClientRect()
         const delta: Vec2 = [
@@ -1407,7 +1407,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
 
     const startDrag = (kind: DragKind, event: PointerEvent, target: HTMLElement, lightIndex = 0): void => {
         if (event.button !== 0 || drag || workspace.hidden || (kind === 'body' && format !== 'png')) return
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             recipe = recipeFromControls()
         } catch {
@@ -1493,7 +1493,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
 
     bodyHandle.addEventListener('pointerdown', (event) => { startDrag('body', event, bodyHandle) })
     const pressCanvas = (event: PointerEvent): void => {
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             recipe = recipeFromControls()
         } catch {
@@ -1548,7 +1548,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const delta = deltas[event.key]
         if (!delta || drag || (kind === 'body' && format !== 'png') || (kind === 'light' && options.isLightLocked(lightIndex))) return
         event.preventDefault()
-        let recipe: SceneRecipeV2
+        let recipe: SceneRecipeV3
         try {
             recipe = recipeFromControls()
         } catch {

@@ -9,7 +9,7 @@ import {
 import type { NF, NV2, NV3 } from '../common'
 import { createBallLevels, bakeRockNoise, CELLS_PER_RADIUS, NOISE_CELLS, NOISE_SIDE, SLOPE_RANGE } from './ball'
 import { createLighting } from '../lighting'
-import { createPalette, paletteAt, writePalette, PALETTE_STEPS, type SceneUniforms } from './common'
+import { createPalette, paletteAt, peerCoverage, writePalette, PALETTE_STEPS, type SceneUniforms } from './common'
 import { createRockShadow } from './rockShadow'
 import { layOutRocks, wrapRockPhase } from './rocks'
 import { LEAST_ROCK, LEAST_SHARD, ROCK_BASE, ROCK_PUSH, tiltOf, type Host, type RingSpec } from './spec'
@@ -35,8 +35,8 @@ export const createRubble = (
         pole: uniform(new Vector3(0, 0, 1)),
         colors: createPalette(),
     }
-    const noise = bakeRockNoise(1)
-    const levels = createBallLevels()
+    let noise: ReturnType<typeof bakeRockNoise> | undefined
+    let levels: ReturnType<typeof createBallLevels> | undefined
     const read = (name: typeof NAMES[number]): Node<'vec4'> => attribute<'vec4'>(name, 'vec4')
     const [from, to, facing, spin] = [read('rockFrom'), read('rockTo'), read('rockFacing'), read('rockSpin')]
     const [shapeTone, nextShapeTone, form] = [read('rockShape'), read('rockNextShape'), read('rockForm')]
@@ -55,7 +55,7 @@ export const createRubble = (
     })()
 
     const readNoise = (direction: NV3, offset: NV3): Node<'vec4'> =>
-        texture3D(noise, direction.mul(CELLS_PER_RADIUS / NOISE_CELLS).add(offset), int(0))
+        texture3D(noise ??= bakeRockNoise(1), direction.mul(CELLS_PER_RADIUS / NOISE_CELLS).add(offset), int(0))
     const reach = (height: NF): NF => height.sub(0.5).mul(ROCK_PUSH).add(ROCK_BASE)
 
     const depthward = cross(u.along, u.pole)
@@ -104,7 +104,10 @@ export const createRubble = (
                     const spread = max(behind, 0).mul(0.025).add(0.008)
                     const umbra = float(1).sub(smoothstep(scene.radius.sub(spread), scene.radius.add(spread), aside))
                     const distance = max(dot(normal, toLight).mul(-0.52).add(0.5), 0)
-                    return distance.add(select(behind.greaterThan(0), umbra.mul(1.2), 0))
+                    const toward = scene.lights[slot]!.sub(position).toVar()
+                    const reach = max(length(toward), 1e-4).toVar()
+                    const shadow = peerCoverage(scene, cell, position, toward.div(reach), reach, slot)
+                    return distance.add(max(select(behind.greaterThan(0), umbra.mul(1.2), 0), shadow.min(1).mul(1.2)))
                 },
                 seam: 1 / PALETTE_STEPS, softest: 0.7,
             })
@@ -140,10 +143,11 @@ export const createRubble = (
     const build = (ring: RingSpec, host: Host, stretch: number): void => {
         releaseInstances()
         const rocks = layOutRocks(ring, host, stretch)
-        const buckets = levels.map((): number[] => [])
+        const choices = levels ??= createBallLevels()
+        const buckets = choices.map((): number[] => [])
         for (const { from: a, to: b, facing: q, spin: s, shape: p, nextShape: r, form: f, nextForm: g, laneSize } of rocks) {
             const radius = Math.max(laneSize * host.pixels, LEAST_ROCK)
-            buckets[levels.findIndex(({ below }) => radius < below)]!.push(
+            buckets[choices.findIndex(({ below }) => radius < below)]!.push(
                 ...a, ...b, ...q, ...s, ...p, f[2], ...r, g[2], f[0], f[1], g[0], g[1])
         }
         buckets.forEach((bucket, level) => {
@@ -166,9 +170,9 @@ export const createRubble = (
                 mesh.name = group === view ? 'Rocky ring' : 'Rocky ring shadow'
                 group.add(mesh)
             }
-            add(view, instance(levels[level]!.geometry), material)
+            add(view, instance(choices[level]!.geometry), material)
             // A dithered shadow hides one level less of detail.
-            const simple = instance(levels[Math.max(0, level - 1)]!.geometry)
+            const simple = instance(choices[Math.max(0, level - 1)]!.geometry)
             add(shadow.casters, simple, shadow.material)
         })
     }
@@ -197,10 +201,10 @@ export const createRubble = (
         dispose: (): void => {
             afterBuilds([...meshes(), ...retiring, shadow.resolve], () => {
                 for (const geometry of drawn) geometry.dispose()
-                for (const { geometry } of levels) geometry.dispose()
+                for (const { geometry } of levels ?? []) geometry.dispose()
                 material.dispose()
                 shadow.dispose()
-                noise.dispose()
+                noise?.dispose()
             })
         },
     }

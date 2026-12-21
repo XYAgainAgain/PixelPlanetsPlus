@@ -3,7 +3,7 @@ import type { PlanetKnobs } from '../tsl/settings'
 import { isRocky } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
-import { canonicalFrameSize, fitCanvasToArt, ringOf, type ArtBox } from './layout'
+import { canonicalFrameSize, fitCanvasToArt, ringsOf, type ArtBox } from './layout'
 import { BAND_ROWS } from './raster'
 import { SVG_MAX_BYTES, SVG_RECT_STORE_BYTES } from './svgPaths'
 import { animatedFrameCounts } from './timing'
@@ -58,12 +58,15 @@ const frameTargetBytes = (celestialType: PlanetTypeId, side: number, knobs?: Pla
     const { solid, depthBuffer, beamBake } = metadata
     const bake = beamBake && side <= beamBake.largestSide ? 2 * side * side * beamBake.texelBytes : 0
     // A ring adds its depth buffer and its shadow target.
-    const ringed = ringOf(metadata, knobs) !== null
+    const ringed = ringsOf(metadata, knobs).length > 0
     return side * side * 4 * (solid || depthBuffer || ringed ? 3 : 2) + (ringed ? side * side * 4 : 0) + bake
 }
 
+const rockMapBytes = (type: PlanetTypeId, knobs?: PlanetKnobs): number =>
+    ringsOf(PLANETS[type], knobs).filter((ring) => ring.on && ring.shadow && isRocky(ring.style)).length * 3 * 1024 ** 2 * 8
+
 const stillFrameBytes = (celestialType: PlanetTypeId, side: number, knobs?: PlanetKnobs): number =>
-    frameTargetBytes(celestialType, side, knobs) + side * side * 4
+    frameTargetBytes(celestialType, side, knobs) + side * side * 4 + rockMapBytes(celestialType, knobs)
 
 /* Bytes of frames kept between passes, or 0 over the limit, where the GIF renders them twice. */
 export const gifKeptFrameBytes = (frameSide: number, frameCount: number): number => {
@@ -97,12 +100,13 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
     const frameBytes = frameWidth * frameHeight * 4
     const outputBytes = outputPixels * 4
     // Hidden layers count too, so the estimate is an upper bound
-    const ringPass = ringOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)?.on ? 1 : 0
+    const ringPass = ringsOf(PLANETS[request.recipe.celestialType], request.recipe.knobs).filter((ring) => ring.on).length
     const layerPasses = request.includeLayers ? PLANETS[request.recipe.celestialType].layers.length + ringPass : 0
     const packageImages = format === 'scene-package' ? SCENE_PACKAGE_BASE_PASSES.length + layerPasses : 1
     const passBufferBytes = format === 'scene-package' ? outputBytes * packageImages : 0
     const renderTargetBytes = canonical * canonical * 4
-    const gpuTextureBytes = frameTargetBytes(request.recipe.celestialType, canonical, request.recipe.knobs)
+    const rockMaps = rockMapBytes(request.recipe.celestialType, request.recipe.knobs)
+    const gpuTextureBytes = frameTargetBytes(request.recipe.celestialType, canonical, request.recipe.knobs) + rockMaps
     // Animated frames at once: backdrop, readback, straightened copy, one readback of margin, zoomed frame
     const { backdrop } = request.recipe
     const blankBackdrop = backdrop.base.kind === 'transparent' && !backdrop.stars
@@ -138,9 +142,6 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
     let targetBytes = gpuTextureBytes
     let workBytes = encoderBytes + gifEncoderBytes
     if (streamedStill) {
-        const ring = ringOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)
-        // Up to three light-space shadow targets, each with color and depth.
-        const rockMaps = ring?.on && ring.shadow && isRocky(ring.style) ? 3 * 1024 ** 2 * 8 : 0
         const bandBytes = outputWidth * BAND_ROWS * 4
         const encoding = format === 'svg' ? SVG_RECT_STORE_BYTES : bandBytes + 2 * 1024 ** 2
         const minimumPng = Math.min(compressedOutputBytes, Math.max(65_536, Math.ceil(outputPixels * 0.01)))
@@ -208,8 +209,8 @@ export const preflightRenderRequest = (request: RenderRequest, limits: Preflight
         ]
         const still = isCompositeStill(request.format)
         const ceiling = still ? BROWSER_STILL_LIMIT : textureLimit
-        const ring = ringOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)
-        if (!still && ring && canonical > textureLimit) {
+        const rings = ringsOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)
+        if (!still && rings.length > 0 && canonical > textureLimit) {
             reject(ringReason(canonical, textureLimit), `The ring's frame is ${canonical}px across.`)
         }
         if (still && canonical > textureLimit && !estimate.tileSide) {
@@ -253,7 +254,7 @@ export const previewRefusal = (celestialType: PlanetTypeId, pixels: number, limi
     const side = canonicalFrameSize(celestialType, pixels, knobs)
     const limit = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
     if (side > limit) {
-        return ringOf(PLANETS[celestialType], knobs)
+        return ringsOf(PLANETS[celestialType], knobs).length > 0
             ? ringReason(side, limit)
             : `At ${pixels} pixels this planet is too big to preview on this device. Try fewer pixels.`
     }
@@ -270,7 +271,8 @@ export const proposeFit = (
     limits: PreflightLimits,
 ): { canvas: { width: number, height: number } } | { refusal: string } => {
     const { recipe } = request
-    const canvas = fitCanvasToArt(canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs), recipe.export.scale, art)
+    const canvas = fitCanvasToArt(canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs), recipe.export.scale,
+        ringsOf(PLANETS[recipe.celestialType], recipe.knobs).some((ring) => !ring.on) ? null : art)
     const fitted = { ...request, recipe: { ...recipe, canvas, body: { ...recipe.body, center: [0.5, 0.5] as const } } }
     const result = preflightRenderRequest(fitted, limits)
     return result.admitted

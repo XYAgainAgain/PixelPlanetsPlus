@@ -1,10 +1,10 @@
 import { CHROMATIC_ABERRATION_ID, CHROMATIC_ABERRATION_VERSION, canonicalChromaticAberration } from '../export/effects'
 import { openingZoom } from '../export/openingZoom'
-import { EXPORT_SCALES, type SceneRecipeV2 } from '../export/types'
+import { EXPORT_SCALES, type SceneRecipeV3 } from '../export/types'
 import { ditherModeOf, lightsOf, withLights } from '../export/sceneLook'
 import { defaultAtmosphere } from '../tsl/atmosphereSpec'
 import {
-    DEFAULT_DITHER, DEFAULT_FALLOFF, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, RING_LIMITS, SCENE_RANGES,
+    DEFAULT_DITHER, DEFAULT_FALLOFF, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES,
     TILT_LIMITS, tipLimits, type DitherMode, type PlanetKnobs, type PlanetLook,
 } from '../tsl/settings'
 import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, seededRing, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
@@ -15,7 +15,7 @@ import { FACTS, SHARE_TYPES } from './planets'
 import { createReader, createWriter, type Stream } from './stream'
 
 interface World {
-    recipe: SceneRecipeV2
+    recipe: SceneRecipeV3
     speed: number
     aberration: boolean
 }
@@ -35,7 +35,7 @@ export class ShareLinkError extends Error {
     }
 }
 
-const VERSION = FACTS.length - 1
+const VERSION = 2
 const BASES = ['transparent', 'solid', 'gradient'] as const
 const DIRECTIONS = ['forward', 'reverse', 'ping-pong'] as const
 const PIXEL_PRESETS = [32, 64, 128, 256, 512, 1024, 2048]
@@ -51,7 +51,7 @@ interface FlatLight { x: number, y: number, color: number, intensity: number, fo
 // Per light: what x and y reach past FlatLight's range, then falloff in hundredths
 type LightMore = readonly [number, number, number]
 // Curved values in RING_UNITS steps, angles in whole degrees
-type FlatRing = Record<CurvedKey | 'style' | 'roll' | 'pitch' | 'seed', number> & { on: boolean, shadow: boolean, equatorial: boolean, colors: number[] }
+type FlatRing = Record<CurvedKey | 'style' | 'roll' | 'pitch' | 'seed' | 'shape', number> & { on: boolean, shadow: boolean, equatorial: boolean, colors: number[] }
 interface FlatStars { seed: number, density: number, brightness: number, size: number, special: number }
 interface FlatFrame {
     width: number, height: number, x: number, y: number, zoom: number, animationZoom: number, count: number, columns: number, margin: number
@@ -99,8 +99,7 @@ interface Flat {
     highlight: number
     backdrop: { base: number, color: number, gradient: number, stars: FlatStars | null }
     frame: FlatFrame | null
-    ring: FlatRing | null
-    ringShape: number
+    rings: FlatRing[]
 }
 
 const ANGLES = ['ringRoll', 'ringPitch', 'tip', 'pivot'] as const
@@ -126,6 +125,7 @@ const pulsarOf = (flat: readonly number[]): PulsarKnobs => ({
 
 const flatRing = (ring: RingSpec): FlatRing => ({
     ...Object.fromEntries(CURVED_KEYS.map((key) => [key, steps(ring[key], RING_UNITS, RING_LIMITS[key])])) as Record<CurvedKey, number>,
+    shape: steps(ring.shape, RING_UNITS, RING_LIMITS.shape),
     style: RING_STYLES.indexOf(ring.style), on: ring.on, shadow: ring.shadow, equatorial: ring.equatorial,
     roll: steps(ring.roll, 1, RING_LIMITS.roll) % 360, pitch: steps(ring.pitch, 1, RING_LIMITS.pitch), seed: steps(ring.seed, 1, RING_LIMITS.seed),
     colors: ring.colors.map(packColor),
@@ -141,13 +141,11 @@ const gasOf = (flat: readonly number[]): GasKnobs => {
     return gas
 }
 
-const ringShape = (ring: RingSpec): number => steps(ring.shape ?? 0, RING_UNITS, RING_LIMITS.shape)
-
-const ringOf = (flat: FlatRing, shape: number): RingSpec => {
+const ringOf = (flat: FlatRing): RingSpec => {
     const style = RING_STYLES[flat.style]
     if (!style) throw new RangeError('unknown ring style')
     return {
-        style, shape: shape / RING_UNITS, on: flat.on, shadow: flat.shadow, equatorial: flat.equatorial, roll: flat.roll, pitch: flat.pitch, seed: flat.seed,
+        style, shape: flat.shape / RING_UNITS, on: flat.on, shadow: flat.shadow, equatorial: flat.equatorial, roll: flat.roll, pitch: flat.pitch, seed: flat.seed,
         ...Object.fromEntries(CURVED_KEYS.map((key) => [key, flat[key] / RING_UNITS + 0])) as Record<CurvedKey, number>,
         colors: flat.colors.map(hexColor) as unknown as Swatches,
     }
@@ -157,7 +155,7 @@ const ringOf = (flat: FlatRing, shape: number): RingSpec => {
 const linkedKnobs = (knobs: PlanetKnobs | undefined): PlanetKnobs | undefined => knobs && {
     ...knobs,
     ...(knobs.pulsar && { pulsar: pulsarOf(flatPulsar(knobs.pulsar)) }),
-    ...(knobs.ring && { ring: ringOf(flatRing(knobs.ring), ringShape(knobs.ring)) }),
+    ...(knobs.rings && { rings: knobs.rings.map((ring) => ringOf(flatRing(ring))) }),
     ...(knobs.gas && { gas: gasOf(flatGas(knobs.gas)) }),
 }
 
@@ -166,16 +164,10 @@ const DEFAULT_FRAME: FlatFrame = {
     start: 0, end: 10_000, direction: 0, fps: 12, live: 0, dither: 0, aberration: false,
 }
 
-const factsFor = (version: number): typeof FACTS[number] => {
-    const facts = FACTS[version]
-    if (!facts) throw new RangeError('unknown version')
-    return facts
-}
-
 const defaultsFor = (version: number, type: PlanetTypeId, seed: number): Flat => {
-    const { standingLight, defaultColors, standingTilt, standingRing, startingKnobs } = factsFor(version)
+    if (version !== VERSION) throw new RangeError('unknown version')
+    const { standingLight, defaultColors, standingTilt, standingRings, startingKnobs } = FACTS
     const standing = standingLight(type)
-    const ring = standingRing(type, seed)
     const starting = startingKnobs(type, seed)
     return {
         version, type, seed, pixels: 100, tilt: standingTilt(type, seed), speed: steps(starting.speed, 20, [-2, 2]), phase: 0,
@@ -188,12 +180,11 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number): Flat =>
         dither: DITHER_MODES.indexOf(DEFAULT_DITHER), aberration: true, ...flatLook(DEFAULT_LOOK),
         backdrop: { base: 0, color: 0, gradient: 0, stars: { seed, density: 10_000, brightness: 10_000, size: 10_000, special: 5000 } },
         frame: null,
-        ring: ring && flatRing(ring),
-        ringShape: 0,
+        rings: standingRings(type, seed).map(flatRing),
     }
 }
 
-const { ring: _ring, ...PLAIN_KNOBS } = DEFAULT_KNOBS
+const { rings: _rings, ...PLAIN_KNOBS } = DEFAULT_KNOBS
 const FIXED_KNOBS = {
     ...PLAIN_KNOBS, scale: steps(DEFAULT_KNOBS.scale, 100, KNOB_LIMITS.scale), cover: -1, pulsar: DEFAULT_PULSAR_FLAT, gas: DEFAULT_GAS_FLAT,
 } satisfies Partial<Flat>
@@ -232,7 +223,7 @@ const PALETTE_RANDOM = 1
 const PALETTE_FULL = 2
 
 // The shortest spelling, with ties going to the earlier one so that equal palettes always match.
-const paletteSpelling = ({ version, type, seed, colors }: Flat, defaults: readonly number[]): { kind: number, press: number } => {
+const paletteSpelling = ({ type, seed, colors }: Flat, defaults: readonly number[]): { kind: number, press: number } => {
     const editBits = (from: readonly number[]): number => {
         const edits = colors.filter((color, index) => color !== from[index]).length
         return edits === 0 ? 0 : colors.length + 24 * edits
@@ -242,7 +233,7 @@ const paletteSpelling = ({ version, type, seed, colors }: Flat, defaults: readon
     const offer = (kind: number, press: number, bits: number): void => {
         if (bits < bestBits) [best, bestBits] = [{ kind, press }, bits]
     }
-    factsFor(version).randomPalettes(type, seed, RANDOM_PRESSES).forEach((palette, index) => { offer(PALETTE_RANDOM, index + 1, 7 + editBits(palette)) })
+    FACTS.randomPalettes(type, seed, RANDOM_PRESSES).forEach((palette, index) => { offer(PALETTE_RANDOM, index + 1, 7 + editBits(palette)) })
     offer(PALETTE_FULL, 1, 24 * colors.length)
     return best
 }
@@ -257,7 +248,7 @@ const passPalette = (io: Stream, flat: Flat, base: Flat): void => {
         return
     }
     const from = kind === PALETTE_EDITS ? base.colors
-        : factsFor(flat.version).randomPalettes(flat.type, flat.seed, io.range(spelling.press, 1, RANDOM_PRESSES)).at(-1)!
+        : FACTS.randomPalettes(flat.type, flat.seed, io.range(spelling.press, 1, RANDOM_PRESSES)).at(-1)!
     const edited = kind === PALETTE_EDITS || io.flag(colors.some((value, index) => value !== from[index]))
     const slots = from.map((value, index) => edited && io.flag(colors[index] !== value))
     flat.colors = from.map((value, index) => slots[index] ? color(index) : value)
@@ -345,15 +336,16 @@ const passFrame = (io: Stream, flat: Flat): void => {
 // Room for styles yet to come, so adding one keeps every link's bits
 const RING_STYLE_SLOTS = 15
 
-const passRing = (io: Stream, flat: Flat, standing: Flat): void => {
-    if (!factsFor(flat.version).ringHost(flat.type)) throw new RangeError('a ring on a type without one')
-    // A type that starts with a ring spends a bit on whether it kept one.
-    if (standing.ring && !io.flag(flat.ring !== null)) {
-        flat.ring = null
-        return
-    }
-    const base = standing.ring ?? flatRing(seededRing(flat.seed, factsFor(flat.version).defaultColors(flat.type, flat.seed).map(hexColor)))
-    const ring = { ...(io.reading ? base : flat.ring!) }
+const passRings = (io: Stream, flat: Flat, standing: Flat): void => {
+    if (!FACTS.ringHost(flat.type)) throw new RangeError('rings on a type without them')
+    const count = io.range(flat.rings.length, 0, MAX_RINGS)
+    const fallback = flatRing(seededRing(flat.seed, FACTS.defaultColors(flat.type, flat.seed).map(hexColor)))
+    flat.rings = Array.from({ length: count }, (_, index) =>
+        passRing(io, flat.rings[index], standing.rings[index] ?? fallback))
+}
+
+const passRing = (io: Stream, value: FlatRing | undefined, base: FlatRing): FlatRing => {
+    const ring = { ...(io.reading ? base : value!) }
     ring.colors = [...ring.colors]
     ring.style = io.range(ring.style, 0, RING_STYLE_SLOTS)
     ring.on = !io.flag(!ring.on)
@@ -369,7 +361,8 @@ const passRing = (io: Stream, flat: Flat, standing: Flat): void => {
     if (io.flag(ring.colors.some((color, index) => color !== base.colors[index]))) {
         ring.colors = ring.colors.map((color, index) => io.flag(color !== base.colors[index]) ? io.range(color, 0, WHITE) : base.colors[index]!)
     }
-    flat.ring = ring
+    optional(io, ring, base, 'shape', 0, RING_UNITS)
+    return ring
 }
 
 const passPulsar = (io: Stream, flat: Flat, base: Flat): void => {
@@ -393,7 +386,7 @@ const passGas = (io: Stream, flat: Flat, base: Flat): void => {
 }
 
 const passAtmosphere = (io: Stream, flat: Flat, base: Flat): void => {
-    if (!factsFor(flat.version).atmosphereHost(flat.type)) throw new RangeError('atmosphere on a type without one')
+    if (!FACTS.atmosphereHost(flat.type)) throw new RangeError('atmosphere on a type without one')
     // Entering this group means the boolean flipped from its seeded base.
     if (io.reading) flat.atmosphere = !base.atmosphere
 }
@@ -403,7 +396,6 @@ interface Group {
     pass: (io: Stream, flat: Flat, base: Flat) => void
 }
 
-// Append only: old links then stay readable. A new field inside a group here needs a new VERSION.
 const GROUPS: readonly Group[] = [
     { keys: ['pixels'], pass: (io, flat) => {
         const preset = PIXEL_PRESETS.indexOf(flat.pixels)
@@ -437,17 +429,13 @@ const GROUPS: readonly Group[] = [
             optional(io, flat, base, key, low, high)
         }
     } },
-    { keys: ['hidden'], pass: (io, flat) => { flat.hidden = io.range(flat.hidden, 0, 2 ** factsFor(flat.version).layerNames(flat.type).length - 1) } },
+    { keys: ['hidden'], pass: (io, flat) => { flat.hidden = io.range(flat.hidden, 0, 2 ** FACTS.layerNames(flat.type).length - 1) } },
     { keys: ['frame'], pass: passFrame },
     { keys: ['pulsar'], pass: passPulsar },
-    { keys: ['ring'], pass: passRing },
+    { keys: ['rings'], pass: passRings },
     { keys: ['gas'], pass: passGas },
     { keys: ['lightMore'], pass: passLightMore },
     { keys: ['atmosphere'], pass: passAtmosphere },
-    { keys: ['ringShape'], pass: (io, flat) => {
-        if (!flat.ring) throw new RangeError('a shape without a ring')
-        flat.ringShape = io.range(flat.ringShape, 0, RING_UNITS)
-    } },
 ]
 
 // Fixed sizes: a slot with no group yet still takes its bit.
@@ -478,7 +466,7 @@ const hexColor = (color: number): string => `#${color.toString(16).padStart(6, '
 
 const near = (value: number): number => Math.min(NEAR[1], Math.max(NEAR[0], value))
 
-const flattenLights = (recipe: SceneRecipeV2): Pick<Flat, 'lights' | 'lightMore'> | null => {
+const flattenLights = (recipe: SceneRecipeV3): Pick<Flat, 'lights' | 'lightMore'> | null => {
     const lights = lightsOf(recipe)
     if (!lights) return null
     const flat = lights.map(({ position, color, intensity, focus, falloff, on }) => {
@@ -497,7 +485,7 @@ const flattenLights = (recipe: SceneRecipeV2): Pick<Flat, 'lights' | 'lightMore'
 
 const flatten = (world: SharedWorld, version: number): Flat => {
     const { recipe, speed, framed } = world
-    const { layerNames, abilitiesOf, seededCover } = factsFor(version)
+    const { layerNames, abilitiesOf, seededCover } = FACTS
     const { celestialType: type, seed, body, knobs: given, look, backdrop, canvas, effects } = recipe
     // Absent knobs are the fixed defaults, which a seeded base may not hold.
     const knobs = given ?? DEFAULT_KNOBS
@@ -505,8 +493,8 @@ const flatten = (world: SharedWorld, version: number): Flat => {
     const aberration = canonicalChromaticAberration(effects)
     if (effects.length > (aberration ? 1 : 0)) throw new RangeError('unknown effect')
     const { ring, scale, detail } = abilitiesOf(type)
-    const ringHost = factsFor(version).ringHost(type)
-    const atmosphereHost = factsFor(version).atmosphereHost(type)
+    const ringHost = FACTS.ringHost(type)
+    const atmosphereHost = FACTS.atmosphereHost(type)
     const coverless = seededCover(type, seed) === null
     const colors = recipe.palette.flat()
     const { stars } = backdrop
@@ -547,8 +535,7 @@ const flatten = (world: SharedWorld, version: number): Flat => {
                 size: tenThousandths(stars.starScale, SCENE_RANGES.starScale), special: tenThousandths(stars.specialStarMix, SCENE_RANGES.specialStarMix),
             },
         },
-        ring: ringHost && knobs.ring ? flatRing(knobs.ring) : null,
-        ringShape: ringHost && knobs.ring ? ringShape(knobs.ring) : 0,
+        rings: ringHost ? (knobs.rings ?? []).map(flatRing) : [],
         frame: framed ? {
             width: canvas.width, height: canvas.height, x: tenThousandths(body.center[0]), y: tenThousandths(body.center[1]),
             zoom: recipe.export.zoomPicked || recipe.export.scale !== openingZoom(type, recipe.pixels, canvas, linkedKnobs(given)) ? zoom + 1 : 0,
@@ -576,12 +563,12 @@ const unflatten = (flat: Flat): SharedWorld => {
     // Knobs are left out against the fixed defaults an absent one means, not the seeded base.
     const unlike = (...keys: (keyof typeof FIXED_KNOBS)[]): boolean => keys.some((key) => JSON.stringify(flat[key]) !== JSON.stringify(FIXED_KNOBS[key]))
     const atmoMoved = flat.atmosphere !== defaultAtmosphere(flat.type)
-    const knobs: PlanetKnobs | undefined = flat.ring !== null || atmoMoved || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
+    const knobs: PlanetKnobs | undefined = flat.rings.length > 0 || atmoMoved || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
         scale: flat.scale / 100, detail: flat.detail, cover: flat.cover < 0 ? null : flat.cover / 100,
         ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, tip: flat.tip, pivot: flat.pivot,
         ...(atmoMoved && { atmosphere: flat.atmosphere }),
         ...(unlike('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
-        ...(flat.ring && { ring: ringOf(flat.ring, flat.ringShape) }),
+        ...(flat.rings.length && { rings: flat.rings.map(ringOf) }),
         ...(unlike('gas') && { gas: gasOf(flat.gas) }),
     } : undefined
     return {
@@ -589,14 +576,14 @@ const unflatten = (flat: Flat): SharedWorld => {
         aberration: flat.aberration,
         ...(flat.frame ? { framed: true, livePhase: flat.frame.live / 1e4, liveDither } : { framed: false }),
         recipe: {
-            schema: 'pixelplanetsplus-scene@2',
+            schema: 'pixelplanetsplus-scene@3',
             celestialType: flat.type,
             canvas: { width: frame.width, height: frame.height },
             body: withLights({ center: [frame.x / 1e4, frame.y / 1e4], phase: flat.phase / 1e4, rotation: flat.tilt, light: null }, lights),
             seed: flat.seed,
             pixels: flat.pixels,
             palette: [flat.colors.map(hexColor)],
-            layers: factsFor(flat.version).layerNames(flat.type).map((id, index) => ({ id, visible: (flat.hidden & 1 << index) === 0 })),
+            layers: FACTS.layerNames(flat.type).map((id, index) => ({ id, visible: (flat.hidden & 1 << index) === 0 })),
             dither: ditherMode !== 'off',
             ...(ditherMode !== 'off' && ditherMode !== DEFAULT_DITHER && { ditherMode }),
             ...(differs('drama', 'tint', 'highlight') && {

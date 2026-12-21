@@ -1,4 +1,4 @@
-import { STAGE_HEIGHT, atmosphereOf, ringOf } from '../export/layout'
+import { STAGE_HEIGHT, atmosphereOf, ringsOf } from '../export/layout'
 import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
@@ -110,27 +110,22 @@ export const visibleSceneHalfExtents = (
     }
     const atmosphereHalf = atmosphereOf(metadata, knobs) ? HOST_RADIUS + ATMOSPHERE_OVERHANG : 0
     const baseHalf = Math.max(layerHalf, atmosphereHalf)
-    const ring = ringOf(metadata, knobs)
-    if (!ring || !ring.on) {
-        const half = baseHalf || HOST_RADIUS
-        return { x: half, y: half }
-    }
     const host = {
         radius: HOST_RADIUS,
         tilt: tiltDegrees,
         pixels: Math.max(1, pixels),
         tip: knobs?.tip ?? 0,
     }
-    const { along, pole } = tiltOf(ring, host)
-    const outer = outerEdge(ring, host)
-    const half = halfHeight(ring, host)
-    // cross(pole, along) projects the ring's minor axis into screen XY since along[2] is 0.
-    const ringX = outer * Math.hypot(along[0], -pole[2] * along[1]) + half * Math.abs(pole[0])
-    const ringY = outer * Math.hypot(along[1], pole[2] * along[0]) + half * Math.abs(pole[1])
-    return {
-        x: Math.max(baseHalf, ringX),
-        y: Math.max(baseHalf, ringY),
+    let x = baseHalf
+    let y = baseHalf
+    for (const ring of ringsOf(metadata, knobs)) {
+        const { along, pole } = tiltOf(ring, host)
+        const outer = outerEdge(ring, host)
+        const half = halfHeight(ring, host)
+        x = Math.max(x, outer * Math.hypot(along[0], -pole[2] * along[1]) + half * Math.abs(pole[0]))
+        y = Math.max(y, outer * Math.hypot(along[1], pole[2] * along[0]) + half * Math.abs(pole[1]))
     }
+    return { x: x || HOST_RADIUS, y: y || HOST_RADIUS }
 }
 
 export const fitSceneZoom = (

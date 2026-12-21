@@ -966,171 +966,174 @@
                         <button id="ring-add" type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-tip="addRing">+ Add Ring</button>
                     </div>
                     <p id="ring-hint" class="ui-hint" hidden>This type can't wear a ring yet.</p>
-                    <div id="ring-card" class="ui-card ui-frame" role="group" aria-label="Ring 1" hidden>
-                        <div class="ui-card-head">
-                            <h3><button type="button" class="ui-card-toggle" data-part="toggle" aria-expanded="true" aria-controls="ring-body"><span>Ring 1</span></button></h3>
-                            <input id="ring-on" type="checkbox" role="switch" class="ui-switch" aria-label="Show Ring 1" data-tip="ringShown" autocomplete="off">
-                            <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Ring 1" aria-pressed="false">
-                                <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
-                                <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
-                            </button>
-                            <button id="ring-remove" type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--danger" aria-label="Remove Ring 1"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+                    <template id="ring-card-template">
+                        <div id="ring-card" class="ui-card ui-frame" role="group" aria-label="Ring 1" hidden>
+                            <div class="ui-card-head">
+                                <h3><button type="button" class="ui-card-toggle" data-part="toggle" aria-expanded="true" aria-controls="ring-body"><span>Ring 1</span></button></h3>
+                                <input id="ring-on" type="checkbox" role="switch" class="ui-switch" aria-label="Show Ring 1" data-tip="ringShown" autocomplete="off">
+                                <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Ring 1" aria-pressed="false">
+                                    <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
+                                    <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
+                                </button>
+                                <button id="ring-remove" type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--danger" aria-label="Remove Ring 1"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+                            </div>
+                            <div id="ring-body" class="ui-body" data-part="body">
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="ring-style">Style</label>
+                                        <button type="button" class="ui-tip" data-tip="ringStyle" aria-label="About Style">?</button>
+                                    </div>
+                                    <select id="ring-style" class="ui-select" autocomplete="off">
+                                        <option value="classic">Classic</option>
+                                        <option value="bands">Bands</option>
+                                        <option value="dust">Dust</option>
+                                        <option value="braid">Braid</option>
+                                        <option value="rubble">Rubble</option>
+                                        <option value="broken">Broken</option>
+                                        <option value="ice">Ice</option>
+                                    </select>
+                                    <p id="ring-style-about" class="ui-hint ui-hint--plain"></p>
+                                </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-distance" id="ring-distance-label">Distance</label>
+                                            <button type="button" class="ui-tip" data-tip="ringDistance" aria-label="About Distance">?</button>
+                                            <output id="ring-distance-value" class="ui-readout" for="ring-distance"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="orbit">
+                                            <input id="ring-distance" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-width" id="ring-width-label">Width</label>
+                                            <button type="button" class="ui-tip" data-tip="ringWidth" aria-label="About Width">?</button>
+                                            <output id="ring-width-value" class="ui-readout" for="ring-width"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="orbit">
+                                            <input id="ring-width" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-thickness" id="ring-thickness-label">Thickness</label>
+                                            <button type="button" class="ui-tip" data-tip="ringThickness" aria-label="About Thickness">?</button>
+                                            <output id="ring-thickness-value" class="ui-readout" for="ring-thickness"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="clouds">
+                                            <input id="ring-thickness" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-density" id="ring-density-label">Density</label>
+                                            <button type="button" class="ui-tip" data-tip="ringDensity" aria-label="About Density">?</button>
+                                            <output id="ring-density-value" class="ui-readout" for="ring-density"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="nebula">
+                                            <input id="ring-density" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-scale" id="ring-scale-label">Scale</label>
+                                            <button type="button" class="ui-tip" id="ring-scale-tip" data-tip="ringScale" aria-label="About Scale">?</button>
+                                            <output id="ring-scale-value" class="ui-readout" for="ring-scale"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="globe">
+                                            <input id="ring-scale" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-detail" id="ring-detail-label">Detail</label>
+                                            <button type="button" class="ui-tip" id="ring-detail-tip" data-tip="ringDetail" aria-label="About Detail">?</button>
+                                            <output id="ring-detail-value" class="ui-readout" for="ring-detail"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="lava">
+                                            <input id="ring-detail" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field" id="ring-shape-field" hidden>
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-shape">Shape</label>
+                                            <button type="button" class="ui-tip" data-tip="ringShape" aria-label="About Shape">?</button>
+                                            <output id="ring-shape-value" class="ui-readout" for="ring-shape"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="globe">
+                                            <input id="ring-shape" type="range" min="0" max="100" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-speed" id="ring-speed-label">Rotation</label>
+                                            <button type="button" class="ui-tip" data-tip="ringSpeed" aria-label="About Rotation">?</button>
+                                            <output id="ring-speed-value" class="ui-readout" for="ring-speed"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="tilt" data-center>
+                                            <input id="ring-speed" type="range" min="-1000" max="1000" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                <div class="ui-option">
+                                    <label class="ui-label" for="ring-equator">Lock to Equator</label>
+                                    <button type="button" class="ui-tip" data-tip="ringEquator" aria-label="About Lock to Equator">?</button>
+                                    <input id="ring-equator" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
+                                </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-card-roll" id="ring-card-roll-label">Ring Roll</label>
+                                            <button type="button" class="ui-tip" data-tip="ringCardRoll" aria-label="About Ring Roll">?</button>
+                                            <output id="ring-card-roll-value" class="ui-readout" for="ring-card-roll"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="ring-roll">
+                                            <input id="ring-card-roll" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="ui-field">
+                                        <div class="ui-row">
+                                            <label class="ui-label" for="ring-card-pitch" id="ring-card-pitch-label">Ring Pitch</label>
+                                            <button type="button" class="ui-tip" data-tip="ringCardPitch" aria-label="About Ring Pitch">?</button>
+                                            <output id="ring-card-pitch-value" class="ui-readout" for="ring-card-pitch"></output>
+                                        </div>
+                                        <div class="ui-slider" data-planet="ring-pitch" data-center>
+                                            <input id="ring-card-pitch" type="range" min="-90" max="90" step="1" value="0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                <div class="ui-option">
+                                    <label class="ui-label" for="ring-shadow">Shadow on Planet</label>
+                                    <button type="button" class="ui-tip" data-tip="ringShadow" aria-label="About Shadow on Planet">?</button>
+                                    <input id="ring-shadow" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
+                                </div>
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="ring-palette">Colors</label>
+                                        <button type="button" class="ui-tip" data-tip="ringColors" aria-label="About Colors">?</button>
+                                    </div>
+                                    <select id="ring-palette" class="ui-select" autocomplete="off">
+                                        <option value="seeded">Seeded</option>
+                                        <option value="sand">Sand</option>
+                                        <option value="ice">Ice</option>
+                                        <option value="rock">Rock</option>
+                                        <option value="ember">Ember</option>
+                                        <option value="moss">Moss</option>
+                                        <option value="rose">Rose</option>
+                                        <option value="lagoon">Lagoon</option>
+                                        <option value="gold">Gold</option>
+                                    </select>
+                                    <div class="ui-swatches" role="group" aria-label="Ring 1 colors">
+                                            <button type="button" class="ui-swatch" id="ring-color-0" aria-haspopup="dialog" aria-expanded="false"></button>
+                                            <button type="button" class="ui-swatch" id="ring-color-1" aria-haspopup="dialog" aria-expanded="false"></button>
+                                            <button type="button" class="ui-swatch" id="ring-color-2" aria-haspopup="dialog" aria-expanded="false"></button>
+                                            <button type="button" class="ui-swatch" id="ring-color-3" aria-haspopup="dialog" aria-expanded="false"></button>
+                                            <button type="button" class="ui-swatch" id="ring-color-4" aria-haspopup="dialog" aria-expanded="false"></button>
+                                            <button type="button" class="ui-swatch" id="ring-color-5" aria-haspopup="dialog" aria-expanded="false"></button>
+                                    </div>
+                                </div>
+                                <p id="ring-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
+                            </div>
                         </div>
-                        <div id="ring-body" class="ui-body" data-part="body">
-                            <div class="ui-field">
-                                <div class="ui-row">
-                                    <label class="ui-label" for="ring-style">Style</label>
-                                    <button type="button" class="ui-tip" data-tip="ringStyle" aria-label="About Style">?</button>
-                                </div>
-                                <select id="ring-style" class="ui-select" autocomplete="off">
-                                    <option value="classic">Classic</option>
-                                    <option value="bands">Bands</option>
-                                    <option value="dust">Dust</option>
-                                    <option value="braid">Braid</option>
-                                    <option value="rubble">Rubble</option>
-                                    <option value="broken">Broken</option>
-                                    <option value="ice">Ice</option>
-                                </select>
-                                <p id="ring-style-about" class="ui-hint ui-hint--plain"></p>
-                            </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-distance" id="ring-distance-label">Distance</label>
-                                        <button type="button" class="ui-tip" data-tip="ringDistance" aria-label="About Distance">?</button>
-                                        <output id="ring-distance-value" class="ui-readout" for="ring-distance"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="orbit">
-                                        <input id="ring-distance" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-width" id="ring-width-label">Width</label>
-                                        <button type="button" class="ui-tip" data-tip="ringWidth" aria-label="About Width">?</button>
-                                        <output id="ring-width-value" class="ui-readout" for="ring-width"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="orbit">
-                                        <input id="ring-width" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-thickness" id="ring-thickness-label">Thickness</label>
-                                        <button type="button" class="ui-tip" data-tip="ringThickness" aria-label="About Thickness">?</button>
-                                        <output id="ring-thickness-value" class="ui-readout" for="ring-thickness"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="clouds">
-                                        <input id="ring-thickness" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-density" id="ring-density-label">Density</label>
-                                        <button type="button" class="ui-tip" data-tip="ringDensity" aria-label="About Density">?</button>
-                                        <output id="ring-density-value" class="ui-readout" for="ring-density"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="nebula">
-                                        <input id="ring-density" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-scale" id="ring-scale-label">Scale</label>
-                                        <button type="button" class="ui-tip" id="ring-scale-tip" data-tip="ringScale" aria-label="About Scale">?</button>
-                                        <output id="ring-scale-value" class="ui-readout" for="ring-scale"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="globe">
-                                        <input id="ring-scale" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-detail" id="ring-detail-label">Detail</label>
-                                        <button type="button" class="ui-tip" id="ring-detail-tip" data-tip="ringDetail" aria-label="About Detail">?</button>
-                                        <output id="ring-detail-value" class="ui-readout" for="ring-detail"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="lava">
-                                        <input id="ring-detail" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field" id="ring-shape-field" hidden>
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-shape">Shape</label>
-                                        <button type="button" class="ui-tip" data-tip="ringShape" aria-label="About Shape">?</button>
-                                        <output id="ring-shape-value" class="ui-readout" for="ring-shape"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="globe">
-                                        <input id="ring-shape" type="range" min="0" max="100" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-speed" id="ring-speed-label">Rotation</label>
-                                        <button type="button" class="ui-tip" data-tip="ringSpeed" aria-label="About Rotation">?</button>
-                                        <output id="ring-speed-value" class="ui-readout" for="ring-speed"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="tilt" data-center>
-                                        <input id="ring-speed" type="range" min="-1000" max="1000" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                            <div class="ui-option">
-                                <label class="ui-label" for="ring-equator">Lock to Equator</label>
-                                <button type="button" class="ui-tip" data-tip="ringEquator" aria-label="About Lock to Equator">?</button>
-                                <input id="ring-equator" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
-                            </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-card-roll" id="ring-card-roll-label">Ring Roll</label>
-                                        <button type="button" class="ui-tip" data-tip="ringCardRoll" aria-label="About Ring Roll">?</button>
-                                        <output id="ring-card-roll-value" class="ui-readout" for="ring-card-roll"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="ring-roll">
-                                        <input id="ring-card-roll" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                                <div class="ui-field">
-                                    <div class="ui-row">
-                                        <label class="ui-label" for="ring-card-pitch" id="ring-card-pitch-label">Ring Pitch</label>
-                                        <button type="button" class="ui-tip" data-tip="ringCardPitch" aria-label="About Ring Pitch">?</button>
-                                        <output id="ring-card-pitch-value" class="ui-readout" for="ring-card-pitch"></output>
-                                    </div>
-                                    <div class="ui-slider" data-planet="ring-pitch" data-center>
-                                        <input id="ring-card-pitch" type="range" min="-90" max="90" step="1" value="0" autocomplete="off">
-                                    </div>
-                                </div>
-                            <div class="ui-option">
-                                <label class="ui-label" for="ring-shadow">Shadow on Planet</label>
-                                <button type="button" class="ui-tip" data-tip="ringShadow" aria-label="About Shadow on Planet">?</button>
-                                <input id="ring-shadow" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
-                            </div>
-                            <div class="ui-field">
-                                <div class="ui-row">
-                                    <label class="ui-label" for="ring-palette">Colors</label>
-                                    <button type="button" class="ui-tip" data-tip="ringColors" aria-label="About Colors">?</button>
-                                </div>
-                                <select id="ring-palette" class="ui-select" autocomplete="off">
-                                    <option value="seeded">Seeded</option>
-                                    <option value="sand">Sand</option>
-                                    <option value="ice">Ice</option>
-                                    <option value="rock">Rock</option>
-                                    <option value="ember">Ember</option>
-                                    <option value="moss">Moss</option>
-                                    <option value="rose">Rose</option>
-                                    <option value="lagoon">Lagoon</option>
-                                    <option value="gold">Gold</option>
-                                </select>
-                                <div class="ui-swatches" role="group" aria-label="Ring 1 colors">
-                                        <button type="button" class="ui-swatch" id="ring-color-0" aria-haspopup="dialog" aria-expanded="false"></button>
-                                        <button type="button" class="ui-swatch" id="ring-color-1" aria-haspopup="dialog" aria-expanded="false"></button>
-                                        <button type="button" class="ui-swatch" id="ring-color-2" aria-haspopup="dialog" aria-expanded="false"></button>
-                                        <button type="button" class="ui-swatch" id="ring-color-3" aria-haspopup="dialog" aria-expanded="false"></button>
-                                        <button type="button" class="ui-swatch" id="ring-color-4" aria-haspopup="dialog" aria-expanded="false"></button>
-                                        <button type="button" class="ui-swatch" id="ring-color-5" aria-haspopup="dialog" aria-expanded="false"></button>
-                                </div>
-                            </div>
-                            <p id="ring-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
-                        </div>
-                    </div>
+                    </template>
+                    <div id="ring-cards" class="panel-stack"></div>
                 </div>
 
                 <!-- Tab 6: Export -->

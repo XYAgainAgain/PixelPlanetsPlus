@@ -1,14 +1,16 @@
 import {
     AlwaysDepth, Group, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, NearestFilter, PerspectiveCamera, PlaneGeometry, RenderTarget,
-    type Camera, type Object3D, type Scene, type WebGPURenderer,
+    Vector3, type Camera, type Object3D, type Scene, type WebGPURenderer,
 } from 'three/webgpu'
-import { Fn, depth, dot, floor, length, max, screenCoordinate, select, sqrt, vec4 } from 'three/tsl'
+import { Fn, If, depth, dot, float, floor, length, max, screenCoordinate, select, sqrt, uniform, vec4 } from 'three/tsl'
+import { MAX_RINGS } from '../settings'
+import type { NF, NV2, NV3 } from '../common'
 import { buildFailed } from '../../gpu'
 import { effectiveLights, writeLightRig, type DitherMode, type LightRig, type LightSource, type PlanetLook } from '../lightRig'
 import { createScene, gridPoint, writeLightPlaces } from './common'
-import { createRubble, type Rubble } from './rubble'
+import { createRubble } from './rubble'
 import { createShaderRing } from './shaderRing'
-import { HOST_RADIUS, halfHeight, isRocky, outerEdge, tiltOf, type Host, type RingSpec } from './spec'
+import { HOST_RADIUS, farthest, halfHeight, isRocky, outerEdge, tiltOf, type Host, type RingSpec } from './spec'
 
 // Fewest export loops the live view plays as one long loop, so a slow ring visibly creeps
 const LONG_LOOP = 16
@@ -38,14 +40,14 @@ export interface RingSystemOptions {
 
 export interface RingSystem {
     readonly object: Group
-    set: (ring: RingSpec | undefined) => void
+    set: (rings: readonly RingSpec[]) => void
     setLighting: (lights: readonly LightSource[], look: PlanetLook, dither: DitherMode) => void
     /* Live units, as the planet's live clock runs */
     setLiveTime: (time: number) => void
     /* 0–1 is one export loop */
     setLoopPhase: (phase: number) => void
     // An isolated planet layer hides the ring and keeps its shadow.
-    setRingHidden: (hidden: boolean) => void
+    setRingHidden: (hidden: boolean, only?: number) => void
     present: () => boolean
     shown: () => boolean
     /* A live frame never waits on a shadow build: it draws without the shadow until the build lands. */
@@ -62,9 +64,14 @@ const createShadowTarget = (): RenderTarget => {
     return target
 }
 
+const crosses = (a: RingSpec, b: RingSpec, host: Host): boolean => {
+    const aPole = new Vector3(...tiltOf(a, host).pole)
+    const bPole = new Vector3(...tiltOf(b, host).pole)
+    return aPole.cross(bPole).lengthSq() >= 1e-8
+}
+
 export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afterBuilds, hold, tip }: RingSystemOptions): RingSystem => {
     const scene = createScene()
-    const shader = createShaderRing(scene, 0)
     const shadowTarget = createShadowTarget()
     if (rig.ringShadow) rig.ringShadow.value = shadowTarget.texture
 
@@ -85,34 +92,72 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     const object = new Group()
     object.add(globe)
 
-    let rubble: Rubble | undefined
-    let ring: RingSpec | undefined
+    const slots = Array.from({ length: MAX_RINGS }, (_, index) => {
+        const local = { ...createScene(), pixels: scene.pixels, origin: scene.origin, radius: scene.radius, depth: scene.depth }
+        const rubble = createRubble(local, index, afterBuilds)
+        object.add(rubble.view, rubble.shadow.resolve)
+        return {
+            index, scene: local, shader: createShaderRing(local, index),
+            ring: undefined as RingSpec | undefined, rubble,
+            castsTo: Array.from({ length: MAX_RINGS }, () => ({ sheet: uniform(0), rock: uniform(0) })),
+            shadowMaps: null as { renderer: WebGPURenderer, key: string } | null,
+        }
+    })
     let ringHidden = false
+    let only: number | undefined
     let working: readonly LightSource[] = []
     let clock: { live: true, time: number } | { live: false, phase: number } = { live: true, time: 0 }
     let revision = 0
-    let shadowMaps: { renderer: WebGPURenderer, key: string } | null = null
     const builds = new WeakMap<object, WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>>()
 
-    const shown = (): boolean => !!ring?.on && !ringHidden
-    const meshesNow = () => ring && !isRocky(ring.style) ? shader.meshes(ring.style) : null
+    for (const caster of slots) {
+        const shadePeer = Fn(([cell, point, toLight, reach, light, sheet, rock]: [NV2, NV3, NV3, NF, NF, NF, NF]) => {
+            const shade = caster.shader.shadePeer(cell, point, toLight, reach, sheet).toVar()
+            If(rock.greaterThan(0), () => {
+                for (let i = 0; i < caster.scene.lights.length; i += 1) {
+                    If(light.equal(i), () => { shade.addAssign(caster.rubble.shadow.shadePeer(cell, point, i)) })
+                }
+            })
+            return shade
+        }).setLayout({
+            name: 'ringPeerShadow' + caster.index, type: 'float',
+            inputs: [
+                { name: 'cell', type: 'vec2' }, { name: 'point', type: 'vec3' }, { name: 'toLight', type: 'vec3' },
+                { name: 'reach', type: 'float' }, { name: 'light', type: 'float' },
+                { name: 'sheet', type: 'float' }, { name: 'rock', type: 'float' },
+            ],
+        })
+        for (const receiver of slots) {
+            if (receiver === caster) continue
+            const { sheet, rock } = caster.castsTo[receiver.index]!
+            receiver.scene.peerShadows.push((cell, point, toLight, reach, light) => {
+                const shaded = float(0).toVar()
+                If(sheet.add(rock).greaterThan(0), () => {
+                    shaded.assign(shadePeer(cell, point, toLight, reach, float(light), sheet, rock))
+                })
+                return shaded
+            })
+        }
+    }
+
+    type Slot = typeof slots[number]
+    const visible = ({ ring, index }: Slot): boolean => !!ring?.on && !ringHidden && (only === undefined || only === index)
+    const shown = (): boolean => slots.some(visible)
+    const meshesNow = ({ ring, shader }: Slot) => ring && !isRocky(ring.style) ? shader.meshes(ring.style) : null
     const syncVisibility = (): void => {
-        const current = meshesNow()
-        for (const pair of shader.all()) {
-            if (!pair.view.parent) {
-                pair.view.renderOrder = 1
-                object.add(pair.view, pair.shadow)
+        for (const slot of slots) {
+            const { ring, shader } = slot
+            const current = meshesNow(slot)
+            for (const pair of shader.all()) {
+                if (!pair.view.parent) {
+                    pair.view.renderOrder = 1
+                    object.add(pair.view, pair.shadow)
+                }
+                pair.view.visible = pair === current && visible(slot)
+                pair.shadow.visible = false
             }
-            pair.view.visible = pair === current && shown()
-            pair.shadow.visible = false
-        }
-        if (ring && isRocky(ring.style) && !rubble) {
-            rubble = createRubble(scene, 0, afterBuilds)
-            object.add(rubble.view, rubble.shadow.resolve)
-        }
-        if (rubble) {
-            rubble.view.visible = !!ring && isRocky(ring.style) && shown()
-            rubble.shadow.resolve.visible = false
+            slot.rubble.view.visible = !!ring && isRocky(ring.style) && visible(slot)
+            slot.rubble.shadow.resolve.visible = false
         }
         globe.visible = shown()
     }
@@ -157,14 +202,16 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         return false
     }
 
-    const castShadow = (renderer: WebGPURenderer, camera: Camera, side: number, mesh: Mesh): void => {
+    const castShadow = (renderer: WebGPURenderer, camera: Camera, side: number, meshes: readonly Mesh[]): void => {
         const root = rootOf(object)
         const hidden = new Map<Object3D, boolean>()
         root.traverse((node) => { if (node !== root) hidden.set(node, node.visible) })
         const target = renderer.getRenderTarget()
         try {
             for (const node of hidden.keys()) node.visible = false
-            for (let node: Object3D | null = mesh; node && node !== root; node = node.parent) node.visible = true
+            for (const mesh of meshes) {
+                for (let node: Object3D | null = mesh; node && node !== root; node = node.parent) node.visible = true
+            }
             shadowTarget.setSize(side, side)
             renderer.setRenderTarget(shadowTarget)
             renderer.setClearColor(0x000000, 0)
@@ -182,43 +229,46 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     return {
         object,
         set: (next) => {
-            shadowMaps = null
-            ring = next
+            if (next.length > MAX_RINGS) throw new RangeError('Too many rings.')
+            for (const slot of slots) {
+                slot.ring = next[slot.index]
+                slot.shadowMaps = null
+            }
             revision += 1
             syncVisibility()
-            if (next?.on && isRocky(next.style)) {
-                // The live view discovers visible meshes before its first frame.
-                rubble?.write(next, currentHost(), clock.live ? liveStretch(span) : 1)
-            } else rubble?.release()
-            // The texture object stays bound to the planet; only its storage shrinks.
-            if (!next?.on || !next.shadow) {
-                shadowTarget.setSize(1, 1)
-                rubble?.shadow.shrink(0)
+            for (const { ring, rubble } of slots) {
+                if (ring?.on && isRocky(ring.style)) {
+                    // The live view discovers visible meshes before its first frame.
+                    rubble.write(ring, currentHost(), clock.live ? liveStretch(span) : 1)
+                } else rubble.release()
+                if (!ring?.on || !ring.shadow || !isRocky(ring.style)) rubble.shadow.shrink(0)
             }
+            if (!next.some((ring) => ring.on && ring.shadow)) shadowTarget.setSize(1, 1)
         },
         setLighting: (lights, look, dither) => {
-            writeLightRig(scene.rig, lights, look, dither)
-            // The rig packs its working lights together, so the places skip the same ones.
             const previousCount = working.length
             working = effectiveLights(lights).map(({ light }) => light)
-            if (working.length < previousCount) shadowMaps = null
-            rubble?.shadow.shrink(working.length)
+            for (const slot of slots) {
+                writeLightRig(slot.scene.rig, lights, look, dither)
+                if (working.length < previousCount) slot.shadowMaps = null
+                slot.rubble.shadow.shrink(slot.ring?.on && slot.ring.shadow && isRocky(slot.ring.style) ? working.length : 0)
+            }
         },
         setLiveTime: (time) => { clock = { live: true, time } },
         setLoopPhase: (phase) => { clock = { live: false, phase } },
-        setRingHidden: (hidden) => {
-            if (hidden === ringHidden) return
+        setRingHidden: (hidden, selected) => {
+            if (hidden === ringHidden && selected === only) return
             ringHidden = hidden
+            only = selected
             revision += 1
             syncVisibility()
         },
-        present: () => ring !== undefined,
+        present: () => slots.some(({ ring }) => ring !== undefined),
         shown,
         prepareFrame: (renderer, camera, side, live, windowCells) => {
             rig.ringShadowSide.value = 0
-            if (!ring) return
-            const rocks = isRocky(ring.style) ? rubble : undefined
-            if (rocks && !ring.on) return
+            const active = slots.flatMap((slot) => slot.ring?.on ? [{ spec: slot.ring, slot }] : [])
+            if (active.length === 0) return
             const art = pixels()
             const cells = frameCells()
             const fragments = windowCells === undefined ? art * side / cells : art * (side / windowCells)
@@ -231,48 +281,68 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                 view ? (view.fullWidth - fragments) / 2 - view.offsetX : origin,
                 view ? (view.fullHeight - fragments) / 2 - view.offsetY : origin,
             )
-            const height = rocks ? halfHeight(ring, host) : ring.width * ring.thickness + ring.scale
-            scene.depth.value = Math.max(1, outerEdge(ring, host) + height) + 1
+            scene.depth.value = Math.max(1, ...active.map(({ spec }) => {
+                const height = isRocky(spec.style) ? halfHeight(spec, host) : spec.width * spec.thickness + spec.scale
+                return outerEdge(spec, host) + height
+            })) + 1
             globe.scale.setScalar(cells / art + 1)
             const stretch = clock.live ? liveStretch(span) : 1
-            const phase = clock.live ? clock.time / (stretch * span) : clock.phase
-            writeLightPlaces(scene, working, tiltOf(ring, host).pole, HOST_RADIUS)
-            if (rocks) {
-                rocks.write(ring, host, stretch, fragments)
-                rocks.setPhase(phase)
-            } else {
-                shader.write(ring, host, stretch, fragments, view !== null)
-                shader.setPhase(phase - Math.floor(phase))
+            for (const caster of slots) {
+                for (const { rock, sheet } of caster.castsTo) rock.value = sheet.value = 0
             }
-            if (!ring.on || !ring.shadow || working.length === 0) return
-            if (rocks) {
-                const shadow = rocks.shadow
-                const caster = shadow.casters.children[0] as Mesh | undefined
-                if (!caster) return
-                if (live) {
-                    shadow.pointCamera(0)
-                    const mapReady = shadowReady(renderer, shadow.camera, caster, shadow.target)
-                    const maskReady = shadowReady(renderer, camera, shadow.resolve)
-                    if (!mapReady || !maskReady) return
+            const masks: Mesh[] = []
+            for (const { spec, slot } of active) {
+                const { scene: local, shader, rubble } = slot
+                // A slot's offset is reproducible in a still that only saves the planet clock.
+                const phase = clock.live ? clock.time / (stretch * span) + slot.index / MAX_RINGS : clock.phase
+                writeLightPlaces(local, working, tiltOf(spec, host).pole, HOST_RADIUS)
+                const rocks = isRocky(spec.style) ? rubble : undefined
+                if (rocks) {
+                    rocks.write(spec, host, stretch, fragments)
+                    rocks.setPhase(phase)
+                } else {
+                    shader.write(spec, host, stretch, fragments, view !== null)
+                    shader.setPhase(phase - Math.floor(phase))
                 }
-                const key = view ? JSON.stringify([phase, host.pixels, host.tilt, host.tip, working.map(({ position }) => position)]) : ''
-                if (!view || shadowMaps?.renderer !== renderer || shadowMaps.key !== key) {
-                    shadow.draw(renderer, working.length, host.pixels, live)
-                    shadowMaps = view ? { renderer, key } : null
+                if (!spec.shadow || working.length === 0) continue
+                const peers = active.filter(({ spec: other, slot: receiver }) => receiver !== slot && crosses(spec, other, host))
+                    .map(({ slot: receiver }) => receiver.index)
+                if (rocks) {
+                    const shadow = rocks.shadow
+                    const extent = peers.length ? farthest(spec, host) : HOST_RADIUS
+                    shadow.setExtent(extent)
+                    const caster = shadow.casters.children[0] as Mesh | undefined
+                    if (!caster) continue
+                    if (live) {
+                        shadow.pointCamera(0)
+                        const mapReady = shadowReady(renderer, shadow.camera, caster, shadow.target)
+                        const maskReady = shadowReady(renderer, camera, shadow.resolve)
+                        if (!mapReady || !maskReady) continue
+                    }
+                    const key = view ? JSON.stringify([phase, host.pixels, host.tilt, host.tip, extent, scene.depth.value, working.map(({ position }) => position)]) : ''
+                    if (!view || slot.shadowMaps?.renderer !== renderer || slot.shadowMaps.key !== key) {
+                        shadow.draw(renderer, working.length, host.pixels, live)
+                        slot.shadowMaps = view ? { renderer, key } : null
+                    }
+                    masks.push(shadow.resolve)
+                    for (const index of peers) slot.castsTo[index]!.rock.value = 1
+                } else {
+                    for (const index of peers) slot.castsTo[index]!.sheet.value = 1
+                    const shadow = meshesNow(slot)?.shadow
+                    if (shadow && (!live || shadowReady(renderer, camera, shadow))) masks.push(shadow)
                 }
-                castShadow(renderer, camera, side, shadow.resolve)
-            } else {
-                const shadow = meshesNow()?.shadow
-                if (!shadow || (live && !shadowReady(renderer, camera, shadow))) return
-                castShadow(renderer, camera, side, shadow)
             }
+            if (masks.length === 0) return
+            castShadow(renderer, camera, side, masks)
             rig.ringShadowSide.value = fragments
             rig.ringShadowFrom.value.copy(scene.origin.value)
         },
         revision: () => revision,
         dispose: () => {
-            shader.dispose()
-            rubble?.dispose()
+            for (const { shader, rubble } of slots) {
+                shader.dispose()
+                rubble.dispose()
+            }
             globe.geometry.dispose()
             globeMaterial.dispose()
             shadowTarget.dispose()

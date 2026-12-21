@@ -87,7 +87,10 @@ export const TIPS: Readonly<Record<string, string>> = {
     overexposure: 'Raises the exposure by up to 4 stops, so light past full strength brightens and washes toward white. The default leaves one normal light unchanged.',
     colorCast: "How much each light's color tints the surface. Zero keeps the light neutral.",
 
-    addRing: 'Gives this planet a ring. Any planet can wear one.',
+    addRing: 'Adds a ring outside the last one.',
+    addRingLimit: 'This planet already has three rings.',
+    addRingFit: 'Lower Pixels or make the outer ring smaller to add another.',
+    addRingUnavailable: 'This type cannot wear rings yet.',
     ringShown: 'Hides the ring without losing it. The picture keeps room for it.',
     ringStyle: 'Choose swirls, crisp ringlets, dithered haze, winding strands, separate rocks, or glittering frost.',
     ringDistance: 'The gap between the planet and the inner edge, in planet widths.',

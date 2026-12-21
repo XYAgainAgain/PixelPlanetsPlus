@@ -7,15 +7,15 @@ declare const it: typeof itFunction
 import { BROWSER_STILL_LIMIT_REASON, compositePreviewSide, gifKeptFrameBytes, preflightRenderRequest, previewRefusal, proposeFit } from './preflight'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
-import type { RenderRequest, SceneRecipeV2 } from './types'
+import type { RenderRequest, SceneRecipeV3 } from './types'
 
-const request = (overrides: Partial<SceneRecipeV2['canvas'] & { pixels: number, frameCount: number, columns: number, margin: number }> = {}, format: RenderRequest['format'] = 'png'): RenderRequest => ({
+const request = (overrides: Partial<SceneRecipeV3['canvas'] & { pixels: number, frameCount: number, columns: number, margin: number }> = {}, format: RenderRequest['format'] = 'png'): RenderRequest => ({
     id: 'test',
     format,
     includeMetadata: true,
     includeLayers: false,
     recipe: {
-        schema: 'pixelplanetsplus-scene@2',
+        schema: 'pixelplanetsplus-scene@3',
         celestialType: 'terranWet',
         canvas: { width: overrides.width ?? 256, height: overrides.height ?? 256 },
         body: { center: [0.5, 0.5], phase: 0, rotation: 0, light: [0.2, 0.2] },
@@ -192,7 +192,7 @@ describe('export preflight', () => {
     })
 
     it('counts a still frame\'s straightened copy, and a full-canvas backdrop only when the backdrop has something to draw', () => {
-        const still = (format: RenderRequest['format'], backdrop: SceneRecipeV2['backdrop']) => {
+        const still = (format: RenderRequest['format'], backdrop: SceneRecipeV3['backdrop']) => {
             const base = request({}, format)
             return preflightRenderRequest({ ...base, recipe: { ...base.recipe, backdrop } }, { maxTextureDimension2D: 4096 }).estimate
         }

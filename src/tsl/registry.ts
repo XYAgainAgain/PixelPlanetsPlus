@@ -366,7 +366,7 @@ const runtime = <U extends CommonUniforms>(
             const stale = tuning.set(knobs, settled)
             created.settle?.()
             syncAtmosphere(atmosphereActive(type, knobs))
-            ring?.set(knobs.ring)
+            ring?.set(knobs.rings ?? [])
             if (stale) rebuild()
         }),
         cover: () => cover ? pinnedCover ?? shownCover(cover.forSeed(currentSeed)) : null,

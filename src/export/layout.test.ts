@@ -23,10 +23,10 @@ import { FRAME_MARGIN, MATCH_PLANET_SPEED, STYLE_IDS, farthest, ringsFit, standi
 import { DEFAULT_KNOBS } from '../tsl/settings'
 import { PLANETS } from '../tsl/values'
 import { preflightRenderRequest } from './preflight'
-import type { RenderRequest, SceneRecipeV2 } from './types'
+import type { RenderRequest, SceneRecipeV3 } from './types'
 
-const sceneRecipe = (overrides: Partial<SceneRecipeV2> = {}): SceneRecipeV2 => ({
-    schema: 'pixelplanetsplus-scene@2',
+const sceneRecipe = (overrides: Partial<SceneRecipeV3> = {}): SceneRecipeV3 => ({
+    schema: 'pixelplanetsplus-scene@3',
     celestialType: 'terranWet',
     canvas: { width: 64, height: 48 },
     body: { center: [0.5, 0.5], phase: 0, rotation: 0, light: null },
@@ -133,7 +133,7 @@ describe('export layout', () => {
 
         const rounded = { ...standingRing(), style, on: false, scale: 1 }
         const sharp = { ...rounded, shape: 1 }
-        const limit = canonicalFrameSize('terranWet', 128, { ...DEFAULT_KNOBS, ring: rounded })
+        const limit = canonicalFrameSize('terranWet', 128, { ...DEFAULT_KNOBS, rings: [rounded] })
         expect(ringsFit([rounded], 128, limit)).toBe(true)
         expect(ringsFit([sharp], 128, limit)).toBe(false)
     })
@@ -150,7 +150,7 @@ describe('export layout', () => {
 
     it('fits rocky framing to the supplied pixel grid', () => {
         const ring = { ...standingRing(), style: 'rubble' as const, scale: 0.004, shape: 1, width: 3 }
-        const knobs = { ...DEFAULT_KNOBS, ring }
+        const knobs = { ...DEFAULT_KNOBS, rings: [ring] }
         const metadata = PLANETS.terranWet
         expect(framingScale(metadata, 1, knobs, 12)).toBeLessThan(framingScale(metadata, 1, knobs, 512))
     })
@@ -158,17 +158,20 @@ describe('export layout', () => {
     it('grows the frame by whole cells around a ring, hidden or not, and only on a ring host', () => {
         const ring = standingRing()
         for (const pixels of [12, 100, 137, 2048]) {
-            const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, ring: { ...ring, on: false } })
+            const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, rings: [{ ...ring, on: false }] })
             expect(Number.isInteger((side - pixels) / 2)).toBe(true)
             expect(side).toBeGreaterThanOrEqual(2 * FRAME_MARGIN * farthest(ring, { radius: 0.5, pixels }) * pixels)
             expect(ringsFit([ring], pixels, side)).toBe(true)
             expect(ringsFit([ring], pixels, side - 1)).toBe(false)
         }
-        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, ring })).toBe(336)
-        expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, ring })).toBe(canonicalFrameSize('star', 100))
+        const hiddenOuter = { ...ring, distance: 2, width: 1, on: false }
+        expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [ring, hiddenOuter] }))
+            .toBe(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [hiddenOuter] }))
+        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, rings: [ring] })).toBe(336)
+        expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, rings: [ring] })).toBe(canonicalFrameSize('star', 100))
         const request: RenderRequest = {
             id: 'ring', format: 'png', includeMetadata: false, includeLayers: false,
-            recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 2 } } }),
+            recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, rings: [{ ...ring, width: 2 }] } }),
         }
         const result = preflightRenderRequest(request, { maxTextureDimension2D: 8192 })
         expect(result.admitted).toBe(true)
@@ -179,20 +182,20 @@ describe('export layout', () => {
     it('grows the frame for thick rings across every style', () => {
         for (const style of STYLE_IDS) {
             const flat = { ...standingRing(), style, thickness: 0 }
-            const flatSide = canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, ring: flat })
-            const flatScale = framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, ring: flat })
+            const flatSide = canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [flat] })
+            const flatScale = framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, rings: [flat] })
             for (const thickness of [0.05, 0.5, 1]) {
                 const thick = { ...flat, thickness }
                 for (const pixels of [12, 100, 2048]) {
-                    const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, ring: thick })
+                    const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, rings: [thick] })
                     expect(Number.isInteger((side - pixels) / 2)).toBe(true)
                     expect(side).toBeGreaterThanOrEqual(2 * FRAME_MARGIN * farthest(thick, { radius: 0.5, pixels }) * pixels)
                     expect(ringsFit([thick], pixels, side)).toBe(true)
                     expect(ringsFit([thick], pixels, side - 1)).toBe(false)
                 }
                 if (thickness >= 0.5) {
-                    expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, ring: thick })).toBeGreaterThan(flatSide)
-                    expect(framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, ring: thick })).toBeLessThan(flatScale)
+                    expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [thick] })).toBeGreaterThan(flatSide)
+                    expect(framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, rings: [thick] })).toBeLessThan(flatScale)
                 }
             }
         }
@@ -242,7 +245,7 @@ describe('export layout', () => {
         for (let y = first; y < cells; y += 1) for (let x = first; x < cells; x += 1) pixels[(y * cells + x) * 4 + 3] = 255
         return { width: cells, height: cells, pixels }
     }
-    const coverage = (recipe: SceneRecipeV2, frame: ReturnType<typeof discFrame>) => {
+    const coverage = (recipe: SceneRecipeV3, frame: ReturnType<typeof discFrame>) => {
         const { width, height } = recipe.canvas
         const band = composeBand(recipe, frame, 0, height, 'mask', null)
         let minX = width, minY = height, maxX = -1, maxY = -1

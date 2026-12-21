@@ -4,14 +4,14 @@ declare const describe: typeof describeFunction
 declare const expect: typeof expectFunction
 declare const it: typeof itFunction
 import { SCENE_LIMITS, SceneRecipeError, validateSceneRecipe } from './recipe'
-import type { SceneRecipeV2 } from './types'
+import type { SceneRecipeV3 } from './types'
 import { DEFAULT_KNOBS, defaultLight, type LightSource } from '../tsl/settings'
 import { standingRing } from '../tsl/ring/spec'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
 import { ditherModeOf, lightsOf, withDither, withLights } from './sceneLook'
 
-const validRecipe = (): SceneRecipeV2 => ({
-    schema: 'pixelplanetsplus-scene@2',
+const validRecipe = (): SceneRecipeV3 => ({
+    schema: 'pixelplanetsplus-scene@3',
     celestialType: 'terranWet',
     canvas: { width: 128, height: 128 },
     body: {
@@ -39,16 +39,16 @@ const validRecipe = (): SceneRecipeV2 => ({
     effects: [{ id: 'grain', version: 1, enabled: true, parameters: { amount: 0.5 } }],
 })
 
-type MutableRecipe = Omit<SceneRecipeV2, 'canvas' | 'body' | 'palette' | 'layers' | 'export' | 'effects'> & {
+type MutableRecipe = Omit<SceneRecipeV3, 'canvas' | 'body' | 'palette' | 'layers' | 'export' | 'effects'> & {
     canvas: { width: number, height: number }
     body: { center: [number, number], phase: number, rotation: number, light: [number, number] | null }
     palette: string[][]
     layers: { id: string, visible: boolean }[]
-    export: { scale: SceneRecipeV2['export']['scale'], animationScale?: SceneRecipeV2['export']['scale'], zoomPicked?: unknown, frameCount: number, columns: number, margin: number, startPhase: number, endPhase: number, direction: SceneRecipeV2['export']['direction'], framesPerSecond: number }
+    export: { scale: SceneRecipeV3['export']['scale'], animationScale?: SceneRecipeV3['export']['scale'], zoomPicked?: unknown, frameCount: number, columns: number, margin: number, startPhase: number, endPhase: number, direction: SceneRecipeV3['export']['direction'], framesPerSecond: number }
     effects: { id: string, version: number, enabled: boolean, parameters: Record<string, boolean | number | string> }[]
 }
 
-const invalidRecipe = (mutate: (recipe: MutableRecipe) => void): SceneRecipeV2 => {
+const invalidRecipe = (mutate: (recipe: MutableRecipe) => void): SceneRecipeV3 => {
     const recipe = structuredClone(validRecipe())
     mutate(recipe as MutableRecipe)
     return recipe
@@ -64,13 +64,12 @@ const expectSceneRecipeError = (callback: () => unknown): void => {
 }
 
 describe('scene recipe validation', () => {
-    it('defaults old rings to Rounded and validates an explicit Shape', () => {
-        const { shape: _shape, ...oldRing } = standingRing()
-        const withRing = (ring: unknown) => validateSceneRecipe({ ...validRecipe(), knobs: { ...DEFAULT_KNOBS, ring } })
-        expect(withRing(oldRing).knobs?.ring?.shape).toBe(0)
-        expect(withRing({ ...oldRing, style: 'broken', shape: 0.85 }).knobs?.ring?.shape).toBe(0.85)
-        expect(withRing({ ...oldRing, style: 'ice' }).knobs?.ring?.style).toBe('ice')
-        expectSceneRecipeError(() => withRing({ ...oldRing, style: 'rubble', shape: 1.01 }))
+    it('round trips three mixed rings and rejects a fourth', () => {
+        const ring = standingRing()
+        const rings = [ring, { ...ring, style: 'broken', shape: 0.85 }, { ...ring, style: 'ice', on: false }] as const
+        const recipe = { ...validRecipe(), knobs: { ...DEFAULT_KNOBS, rings } }
+        expect(validateSceneRecipe(JSON.parse(JSON.stringify(recipe))).knobs?.rings).toEqual(rings)
+        expect(() => validateSceneRecipe({ ...recipe, knobs: { ...DEFAULT_KNOBS, rings: [...rings, ring] } })).toThrow('knobs.rings')
     })
 
     it("keeps a pulsar's settings only on a pulsar, and refuses one just outside its range", () => {
@@ -113,15 +112,15 @@ describe('scene recipe validation', () => {
         ['canvas dimension', invalidRecipe(recipe => { recipe.canvas.width = 32_769 })],
         ['canvas pixel count', invalidRecipe(recipe => { recipe.canvas = { width: 16_384, height: 16_385 } })],
         ['tilt', invalidRecipe(recipe => { recipe.body.rotation = 361 })],
-        ['export scale', invalidRecipe(recipe => { recipe.export.scale = 5 as SceneRecipeV2['export']['scale'] })],
-        ['export animation scale', invalidRecipe(recipe => { recipe.export.animationScale = 5 as SceneRecipeV2['export']['scale'] })],
+        ['export scale', invalidRecipe(recipe => { recipe.export.scale = 5 as SceneRecipeV3['export']['scale'] })],
+        ['export animation scale', invalidRecipe(recipe => { recipe.export.animationScale = 5 as SceneRecipeV3['export']['scale'] })],
         ['picked zoom flag', invalidRecipe(recipe => { recipe.export.zoomPicked = 'yes' })],
         ['palette color', invalidRecipe(recipe => { recipe.palette[0]![0] = '#12345' })],
         ['solid backdrop color', invalidRecipe(recipe => { recipe.backdrop = { base: { kind: 'solid', color: 'red' }, stars: null } })],
         ['duplicate layer ids', invalidRecipe(recipe => { recipe.layers.push({ id: 'land', visible: false }) })],
         ['non-finite effect parameter', invalidRecipe(recipe => { recipe.effects[0]!.parameters.amount = Infinity })],
-        ['unknown celestial type', invalidRecipe(recipe => { recipe.celestialType = 'unknown' as SceneRecipeV2['celestialType'] })],
-        ['another schema', { ...validRecipe(), schema: 'pixelplanetsplus-scene@1' as SceneRecipeV2['schema'] }],
+        ['unknown celestial type', invalidRecipe(recipe => { recipe.celestialType = 'unknown' as SceneRecipeV3['celestialType'] })],
+        ['another schema', { ...validRecipe(), schema: 'pixelplanetsplus-scene@1' as SceneRecipeV3['schema'] }],
         ['palette groups', invalidRecipe(recipe => { recipe.palette = Array.from({ length: SCENE_LIMITS.paletteGroups + 1 }, () => ['#000000']) })],
         ['palette colors', invalidRecipe(recipe => { recipe.palette = [Array.from({ length: SCENE_LIMITS.paletteColors + 1 }, () => '#000000')] })],
         ['layers', invalidRecipe(recipe => { recipe.layers = Array.from({ length: SCENE_LIMITS.layers + 1 }, (_, index) => ({ id: `layer-${index}`, visible: true })) })],
@@ -179,7 +178,7 @@ describe('scene recipe validation', () => {
 
     describe('lights and look', () => {
         const light = { position: [0.38, 0.16], color: '#ff9a3c', intensity: 1.25, focus: 45, falloff: 1.25, on: true } as const
-        const lit = (lights: readonly LightSource[]): SceneRecipeV2 => {
+        const lit = (lights: readonly LightSource[]): SceneRecipeV3 => {
             const recipe = validRecipe()
             return { ...recipe, body: withLights(recipe.body, lights) }
         }

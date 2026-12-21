@@ -1,11 +1,11 @@
 import { DEFAULT_DITHER, defaultLight, isDefaultStyle, type DitherMode, type LightSource } from '../tsl/settings'
-import type { SceneRecipeV2, Vec2 } from './types'
+import type { SceneRecipeV3, Vec2 } from './types'
 
-export const lightsOf = ({ body }: { body: Partial<SceneRecipeV2['body']> }): readonly LightSource[] | null =>
+export const lightsOf = ({ body }: { body: Partial<SceneRecipeV3['body']> }): readonly LightSource[] | null =>
     body.lights ?? (body.light ? [defaultLight(body.light)] : null)
 
 /* One default-style light is stored as its position alone, so each arrangement has one spelling. */
-export const withLights = (body: SceneRecipeV2['body'], lights: readonly LightSource[] | null): SceneRecipeV2['body'] => {
+export const withLights = (body: SceneRecipeV3['body'], lights: readonly LightSource[] | null): SceneRecipeV3['body'] => {
     const { lights: _lights, ...rest } = body
     if (!lights) return { ...rest, light: null }
     const [only] = lights
@@ -14,10 +14,10 @@ export const withLights = (body: SceneRecipeV2['body'], lights: readonly LightSo
         : { ...rest, light: null, lights }
 }
 
-export const ditherModeOf = ({ dither, ditherMode }: Pick<SceneRecipeV2, 'dither' | 'ditherMode'>): DitherMode =>
+export const ditherModeOf = ({ dither, ditherMode }: Pick<SceneRecipeV3, 'dither' | 'ditherMode'>): DitherMode =>
     dither ? ditherMode ?? DEFAULT_DITHER : 'off'
 
-export const withDither = (recipe: SceneRecipeV2, mode: DitherMode): SceneRecipeV2 => {
+export const withDither = (recipe: SceneRecipeV3, mode: DitherMode): SceneRecipeV3 => {
     const { ditherMode: _mode, ...rest } = recipe
     return { ...rest, dither: mode !== 'off', ...(mode !== 'off' && mode !== DEFAULT_DITHER && { ditherMode: mode }) }
 }

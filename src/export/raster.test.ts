@@ -10,10 +10,10 @@ import { createBackdropRasterizer, type BackdropRasterizer } from './backdrop'
 import { applyChromaticAberration, withChromaticAberration } from './effects'
 import { placeBody } from './layout'
 import { exportTileSide, stitchTileRow, tiledAlphaBounds, tileStep, type TileRenderer } from './tiles'
-import type { SceneRecipeV2 } from './types'
+import type { SceneRecipeV3 } from './types'
 
-const recipe: SceneRecipeV2 = {
-    schema: 'pixelplanetsplus-scene@2',
+const recipe: SceneRecipeV3 = {
+    schema: 'pixelplanetsplus-scene@3',
     celestialType: 'terranWet',
     canvas: { width: 16, height: 16 },
     body: { center: [0.5, 0.5], phase: 0, rotation: 0, light: null },
@@ -69,7 +69,7 @@ describe('export compositing', () => {
             }),
         })
         const tile: TileRenderer = async ({ x, y, apron }) => render(x - apron, y - apron, tileSide)
-        const still: SceneRecipeV2 = {
+        const still: SceneRecipeV3 = {
             ...recipe,
             canvas: { width: 500, height: 60 },
             effects: withChromaticAberration([], true),
