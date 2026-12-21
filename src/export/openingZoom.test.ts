@@ -13,7 +13,7 @@ describe('opening zoom', () => {
                 const side = bodyFrameCells(PLANETS[type], pixels) * zoom
                 const where = `${pixels} px at ${zoom}× on ${width}×${height}`
                 if (zoom > 1) expect(side, where).toBeLessThanOrEqual(Math.min(width, height))
-                const shown = pixels * zoom / (stageShare(PLANETS[type], width / height) * height)
+                const shown = pixels * zoom / (stageShare(PLANETS[type], width / height, undefined, pixels) * height)
                 if (zoom > 1) expect(shown, where).toBeLessThan(1.5)
                 if (side * 2 <= Math.min(width, height)) expect(shown, where).toBeGreaterThan(0.66)
             }

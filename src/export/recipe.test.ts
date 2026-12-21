@@ -6,6 +6,7 @@ declare const it: typeof itFunction
 import { SCENE_LIMITS, SceneRecipeError, validateSceneRecipe } from './recipe'
 import type { SceneRecipeV2 } from './types'
 import { DEFAULT_KNOBS, defaultLight, type LightSource } from '../tsl/settings'
+import { standingRing } from '../tsl/ring/spec'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
 import { ditherModeOf, lightsOf, withDither, withLights } from './sceneLook'
 
@@ -63,6 +64,14 @@ const expectSceneRecipeError = (callback: () => unknown): void => {
 }
 
 describe('scene recipe validation', () => {
+    it('defaults old rings to Rounded and validates an explicit Shape', () => {
+        const { shape: _shape, ...oldRing } = standingRing()
+        const withRing = (ring: unknown) => validateSceneRecipe({ ...validRecipe(), knobs: { ...DEFAULT_KNOBS, ring } })
+        expect(withRing(oldRing).knobs?.ring?.shape).toBe(0)
+        expect(withRing({ ...oldRing, style: 'broken', shape: 0.85 }).knobs?.ring?.shape).toBe(0.85)
+        expectSceneRecipeError(() => withRing({ ...oldRing, style: 'rubble', shape: 1.01 }))
+    })
+
     it("keeps a pulsar's settings only on a pulsar, and refuses one just outside its range", () => {
         const recipe = validRecipe()
         const pulsar = { ...DEFAULT_PULSAR, spin: 716 }

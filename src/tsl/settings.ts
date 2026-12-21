@@ -44,6 +44,7 @@ export const tipLimits = (type: PlanetTypeId): readonly [number, number] =>
 
 // Lengths in planet widths; speed −1 runs backward at full speed
 export const RING_LIMITS = {
+    shape: [0, 1],
     distance: [0, 6], width: [0.01, 8], thickness: [0, 1], density: [0, 1], scale: [0.004, 1], detail: [0, 1],
     speed: [-1, 1], roll: [0, 360], pitch: [-90, 90], seed: [0, 999_999],
 } as const

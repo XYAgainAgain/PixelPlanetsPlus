@@ -3,7 +3,7 @@ import { If, abs, clamp, cos, float, floor, fract, length, max, min, mix, pow, s
 import type { NF, NV2, UF } from '../common'
 import type { RingLook } from './common'
 import { createField, type Field, type FieldUniforms } from './noise'
-import { RIM_PADS, STRANDS, type StyleId } from './spec'
+import { RIM_PADS, STRANDS, type SheetStyle } from './spec'
 
 export interface StyleUniforms extends FieldUniforms {
     width: UF
@@ -272,4 +272,4 @@ const braid = (u: StyleUniforms): Style => ({
     },
 })
 
-export const SHADER_STYLES: Record<StyleId, (u: StyleUniforms) => Style> = { classic, bands, dust, braid }
+export const SHADER_STYLES: Record<SheetStyle, (u: StyleUniforms) => Style> = { classic, bands, dust, braid }

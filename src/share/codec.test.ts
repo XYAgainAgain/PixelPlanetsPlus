@@ -118,6 +118,12 @@ describe('share payloads', () => {
         expect(() => encodeShare(world('islands', 1, { knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 8.01 } } }))).toThrow(RangeError)
     })
 
+    it.each(['rubble', 'broken', 'bands'] as const)('keeps Shape on a %s ring', (style) => {
+        const ring = { ...standingRing(), style, shape: 0.87 }
+        const source = world('islands', 34, { knobs: { ...DEFAULT_KNOBS, ring } })
+        expect(decodeShare(roundTrip(source)).recipe.knobs?.ring).toEqual(ring)
+    })
+
     it('opens a Gas Giant and a Pulsar as their seed\'s, and keeps knobs, a removed ring, and the legacy giants', () => {
         const hexes = (seed: number) => defaultColors('gasGiant1', seed).map(hex)
         for (let seed = 0; seed < 300; seed += 1) {

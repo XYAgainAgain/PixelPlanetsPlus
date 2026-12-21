@@ -1,5 +1,5 @@
 import {
-    CURVES, CURVED_KEYS, MATCH_PLANET_SPEED, braidStrands, matchesPlanet, PALETTES, STYLES, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
+    CURVES, CURVED_KEYS, MATCH_PLANET_SPEED, braidStrands, isRocky, matchesPlanet, PALETTES, STYLES, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
 } from '../tsl/ring/spec'
 import type { ColorPicker } from '../ui/colorPicker'
 import { setupCard } from '../ui/sections'
@@ -45,6 +45,7 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
     const on = $<HTMLInputElement>('ring-on')
     const equator = $<HTMLInputElement>('ring-equator')
     const shadow = $<HTMLInputElement>('ring-shadow')
+    const shape = $<HTMLInputElement>('ring-shape')
     const roll = $<HTMLInputElement>('ring-card-roll')
     const pitch = $<HTMLInputElement>('ring-card-pitch')
     const curved = CURVED_KEYS.map((key) => ({ key, input: $<HTMLInputElement>(`ring-${key}`) }))
@@ -108,6 +109,7 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
             else if (key === 'detail' && current.style === 'braid') showReadout(input, String(braidStrands(current.detail)))
             else showReadout(input, SHOWN[key](current[key]))
         }
+        showReadout(shape, current.shape === 0 ? 'Rounded' : current.shape === 1 ? 'Sharp' : percent(current.shape))
         showReadout(roll, `${current.equatorial ? 0 : current.roll}°`)
         showReadout(pitch, `${pitchOf(current)}°`)
     }
@@ -135,6 +137,8 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
         equator.checked = current.equatorial
         shadow.checked = current.shadow
         for (const { key, input } of curved) moveSlider(input, CURVES[key].place(current[key]))
+        $('ring-shape-field').hidden = !isRocky(current.style)
+        moveSlider(shape, Math.round(current.shape * 100))
         moveSlider(roll, current.equatorial ? 0 : current.roll)
         moveSlider(pitch, pitchOf(current))
         roll.disabled = current.equatorial
@@ -188,6 +192,8 @@ export const createRingCard = ({ picker, ring, setRing, hosts, tip, setTip, plan
         input.addEventListener('input', () => { change({ [key]: CURVES[key].read(input.valueAsNumber) }, false) })
         input.addEventListener('change', () => { change({}) })
     }
+    shape.addEventListener('input', () => { change({ shape: shape.valueAsNumber / 100 }, false) })
+    shape.addEventListener('change', () => { change({}) })
     roll.addEventListener('input', () => { change({ roll: roll.valueAsNumber % 360 }, false) })
     const pitchTo = (settled: boolean): void => {
         const current = ring()

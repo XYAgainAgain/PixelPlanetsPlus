@@ -10,7 +10,7 @@ import {
     coverThreshold, createPalette, createShadowMaterial, gridPoint, lightPoint, paletteAt, paletteIndex, writePalette, type SceneUniforms,
 } from './common'
 import { createFieldUniforms } from './noise'
-import { FULL_SPEED, STRANDS, braidStrands, halfHeight, innerEdge, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
+import { FULL_SPEED, isRocky, STRANDS, braidStrands, halfHeight, innerEdge, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type SheetStyle } from './spec'
 import { SHADER_STYLES, braidFit, type Matter, type Style } from './styles'
 
 // Steps through both sides of a ring at most, against the style's count for one
@@ -162,7 +162,7 @@ const quadVertex = (u: RingUniforms) => Fn(() => {
 })()
 
 /* One material per style, so each style costs only what it draws. */
-const createView = (u: RingUniforms, scene: SceneUniforms, id: StyleId, ring: number): Mesh => {
+const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring: number): Mesh => {
     const style = SHADER_STYLES[id](u)
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.vertexNode = quadVertex(u)
@@ -205,7 +205,7 @@ const createView = (u: RingUniforms, scene: SceneUniforms, id: StyleId, ring: nu
 }
 
 /* Where the ring keeps each light off the planet: one channel per light, hard and dithered. Covers the planet's quad. */
-const createShadow = (u: RingUniforms, scene: SceneUniforms, id: StyleId, ring: number): Mesh => {
+const createShadow = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring: number): Mesh => {
     const style = SHADER_STYLES[id](u)
     const material = createShadowMaterial()
     material.fragmentNode = Fn(() => {
@@ -243,12 +243,12 @@ const createShadow = (u: RingUniforms, scene: SceneUniforms, id: StyleId, ring: 
 /* A ring drawn per pixel in the shader. `slot` is 0–2. */
 export const createShaderRing = (scene: SceneUniforms, slot: number) => {
     const u = createUniforms()
-    const styles = Object.fromEntries(Object.entries(SHADER_STYLES).map(([id, create]) => [id, create(u)])) as Record<StyleId, Style>
-    const built = new Map<StyleId, { view: Mesh, shadow: Mesh }>()
+    const styles = Object.fromEntries(Object.entries(SHADER_STYLES).map(([id, create]) => [id, create(u)])) as Record<SheetStyle, Style>
+    const built = new Map<SheetStyle, { view: Mesh, shadow: Mesh }>()
     let lastBraid = ''
     let lastFit = ''
     return {
-        meshes: (style: StyleId): { view: Mesh, shadow: Mesh } => {
+        meshes: (style: SheetStyle): { view: Mesh, shadow: Mesh } => {
             let meshes = built.get(style)
             if (!meshes) {
                 meshes = { view: createView(u, scene, style, slot), shadow: createShadow(u, scene, style, slot) }
@@ -259,6 +259,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
         all: (): { view: Mesh, shadow: Mesh }[] => [...built.values()],
         /* `fragments` is the frame's fragments across the planet, which a capped live target makes fewer than its art pixels. */
         write: (ring: RingSpec, host: Host, stretch: number, fragments: number): void => {
+            if (isRocky(ring.style)) return
             const { along, pole } = tiltOf(ring, host)
             const half = halfHeight(ring, host)
             u.seed.value = deriveSeed(ring.seed, 11)

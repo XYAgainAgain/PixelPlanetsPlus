@@ -9,7 +9,7 @@ interface Size { width: number, height: number }
 /* Links store only whether a zoom was picked, so this must stay deterministic. */
 export const openingZoom = (type: PlanetTypeId, pixels: number, { width, height }: Size, knobs?: PlanetKnobs): ExportScale => {
     const metadata = PLANETS[type]
-    const wanted = stageShare(metadata, width / height, knobs) * height / pixels
+    const wanted = stageShare(metadata, width / height, knobs, pixels) * height / pixels
     const most = Math.min(width, height) / bodyFrameCells(metadata, pixels, knobs)
     return EXPORT_SCALES.filter((scale) => scale <= most)
         .reduce<ExportScale>((best, scale) => Math.abs(scale - wanted) < Math.abs(best - wanted) ? scale : best, 1)

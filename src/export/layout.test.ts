@@ -1,3 +1,4 @@
+import { Quaternion, Vector3 } from 'three/webgpu'
 import type { describe as describeFunction, expect as expectFunction, it as itFunction } from 'vitest'
 
 declare const describe: typeof describeFunction
@@ -17,7 +18,8 @@ import {
 } from './layout'
 import { composeBand } from './raster'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
-import { FRAME_MARGIN, STYLE_IDS, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
+import { layOutRocks, wrapRockPhase } from '../tsl/ring/rocks'
+import { FRAME_MARGIN, MATCH_PLANET_SPEED, STYLE_IDS, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
 import { PLANETS } from '../tsl/values'
 import { preflightRenderRequest } from './preflight'
@@ -104,6 +106,53 @@ describe('export layout', () => {
             expect(margin).toBeGreaterThanOrEqual(0.02 * pixels + 1)
             expect(canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(canonicalFrameSize('islands', pixels))
         }
+    })
+
+    it.each(['rubble', 'broken'] as const)('hands off every %s rock at the loop boundary', (style) => {
+        const host = { radius: 0.5, pixels: 128, tilt: 0, tip: 0 }
+        const turnKey = (turn: number): number => Math.round(wrapRockPhase(turn) * 1e8) % 1e8
+        expect(wrapRockPhase(1)).toBe(0)
+        for (const speed of [-0.001, 0, 0.95]) {
+            const rocks = layOutRocks({ ...standingRing(), style, speed }, host, 1)
+            expect(rocks.length).toBeGreaterThan(0)
+            const key = (place: readonly number[]) => [place[0], place[1], turnKey(place[2]!), place[3]].join('/')
+            const starts = new Map(rocks.map((rock) => [key(rock.from), rock]))
+            for (const rock of rocks) {
+                const successor = starts.get(key(rock.to))!
+                expect(successor.shape).toEqual(rock.nextShape)
+                expect(successor.form).toEqual(rock.nextForm)
+                expect(successor.laneSize).toBe(rock.laneSize)
+                const [x, y, z, angle] = rock.spin
+                const spin = new Quaternion().setFromAxisAngle(new Vector3(x, y, z), angle * Math.PI)
+                const turned = spin.multiply(new Quaternion(...rock.facing))
+                expect(Math.abs(turned.dot(new Quaternion(...successor.facing)))).toBeCloseTo(1, 6)
+                starts.delete(key(rock.to))
+            }
+            expect(starts.size).toBe(0)
+        }
+
+        const rounded = { ...standingRing(), style, on: false, scale: 1 }
+        const sharp = { ...rounded, shape: 1 }
+        const limit = canonicalFrameSize('terranWet', 128, { ...DEFAULT_KNOBS, ring: rounded })
+        expect(ringsFit([rounded], 128, limit)).toBe(true)
+        expect(ringsFit([sharp], 128, limit)).toBe(false)
+    })
+
+    it.each(['rubble', 'broken'] as const)('snaps %s rotation near Matches planet', (style) => {
+        const host = { radius: 0.5, pixels: 128, tilt: 0, tip: 0 }
+        const ring = { ...standingRing(), style, speed: MATCH_PLANET_SPEED }
+        const faster = { ...ring, speed: MATCH_PLANET_SPEED - 0.001 }
+        const slower = { ...ring, speed: MATCH_PLANET_SPEED + 0.001 }
+        const matched = layOutRocks(ring, host, 100)
+        expect(layOutRocks(faster, host, 100)).toEqual(matched)
+        expect(layOutRocks(slower, host, 100)).toEqual(matched)
+    })
+
+    it('fits rocky framing to the supplied pixel grid', () => {
+        const ring = { ...standingRing(), style: 'rubble' as const, scale: 0.004, shape: 1, width: 3 }
+        const knobs = { ...DEFAULT_KNOBS, ring }
+        const metadata = PLANETS.terranWet
+        expect(framingScale(metadata, 1, knobs, 12)).toBeLessThan(framingScale(metadata, 1, knobs, 512))
     })
 
     it('grows the frame by whole cells around a ring, hidden or not, and only on a ring host', () => {

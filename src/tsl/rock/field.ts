@@ -1,4 +1,5 @@
 import { createRng, deriveSeed, type Rng } from '../../rng'
+import { easeRockNoise } from './noise'
 
 /* Only integer math, the four operations, and Math.sqrt: browsers round those alike, unlike Math.sin, Math.pow, Math.hypot, and **. */
 
@@ -109,7 +110,7 @@ const sampleNoise = (rock: Placed, n: number, lo: number, step: number): Float32
                 const at = (coord(axis, i) + rock.offset[axis]) * frequency
                 cell[i] = Math.floor(at)
                 const f = at - cell[i]
-                weight[i] = f * f * (3 - 2 * f)
+                weight[i] = easeRockNoise(f)
             }
             const first = cell[0]
             for (let i = 0; i < n; i += 1) cell[i] -= first

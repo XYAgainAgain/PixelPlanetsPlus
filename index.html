@@ -987,6 +987,8 @@
                                     <option value="bands">Bands</option>
                                     <option value="dust">Dust</option>
                                     <option value="braid">Braid</option>
+                                    <option value="rubble">Rubble</option>
+                                    <option value="broken">Broken</option>
                                 </select>
                                 <p id="ring-style-about" class="ui-hint ui-hint--plain"></p>
                             </div>
@@ -1048,6 +1050,16 @@
                                     </div>
                                     <div class="ui-slider" data-planet="lava">
                                         <input id="ring-detail" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
+                                    </div>
+                                </div>
+                                <div class="ui-field" id="ring-shape-field" hidden>
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="ring-shape">Shape</label>
+                                        <button type="button" class="ui-tip" data-tip="ringShape" aria-label="About Shape">?</button>
+                                        <output id="ring-shape-value" class="ui-readout" for="ring-shape"></output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="globe">
+                                        <input id="ring-shape" type="range" min="0" max="100" step="1" value="0" autocomplete="off">
                                     </div>
                                 </div>
                                 <div class="ui-field">

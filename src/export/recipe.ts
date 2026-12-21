@@ -192,6 +192,8 @@ const validateRing = (value: unknown): RingSpec | undefined => {
         style: source.style as RingStyle,
         on: boolean(source.on, `${path}.on`), shadow: boolean(source.shadow, `${path}.shadow`), equatorial: boolean(source.equatorial, `${path}.equatorial`),
         ...curved as Record<typeof CURVED_KEYS[number], number>,
+        shape: source.shape === undefined ? 0
+            : Math.round(inRange(finite(source.shape, `${path}.shape`), RING_LIMITS.shape, `${path}.shape`) * RING_UNITS) / RING_UNITS + 0,
         roll: degrees('roll') % 360, pitch: degrees('pitch'),
         seed: integer(source.seed, `${path}.seed`, ...RING_LIMITS.seed),
         colors: colors as unknown as Swatches,

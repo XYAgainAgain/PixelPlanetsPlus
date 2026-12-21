@@ -100,6 +100,7 @@ interface Flat {
     backdrop: { base: number, color: number, gradient: number, stars: FlatStars | null }
     frame: FlatFrame | null
     ring: FlatRing | null
+    ringShape: number
 }
 
 const ANGLES = ['ringRoll', 'ringPitch', 'tip', 'pivot'] as const
@@ -140,11 +141,13 @@ const gasOf = (flat: readonly number[]): GasKnobs => {
     return gas
 }
 
-const ringOf = (flat: FlatRing): RingSpec => {
+const ringShape = (ring: RingSpec): number => steps(ring.shape ?? 0, RING_UNITS, RING_LIMITS.shape)
+
+const ringOf = (flat: FlatRing, shape: number): RingSpec => {
     const style = RING_STYLES[flat.style]
     if (!style) throw new RangeError('unknown ring style')
     return {
-        style, on: flat.on, shadow: flat.shadow, equatorial: flat.equatorial, roll: flat.roll, pitch: flat.pitch, seed: flat.seed,
+        style, shape: shape / RING_UNITS, on: flat.on, shadow: flat.shadow, equatorial: flat.equatorial, roll: flat.roll, pitch: flat.pitch, seed: flat.seed,
         ...Object.fromEntries(CURVED_KEYS.map((key) => [key, flat[key] / RING_UNITS + 0])) as Record<CurvedKey, number>,
         colors: flat.colors.map(hexColor) as unknown as Swatches,
     }
@@ -154,7 +157,7 @@ const ringOf = (flat: FlatRing): RingSpec => {
 const linkedKnobs = (knobs: PlanetKnobs | undefined): PlanetKnobs | undefined => knobs && {
     ...knobs,
     ...(knobs.pulsar && { pulsar: pulsarOf(flatPulsar(knobs.pulsar)) }),
-    ...(knobs.ring && { ring: ringOf(flatRing(knobs.ring)) }),
+    ...(knobs.ring && { ring: ringOf(flatRing(knobs.ring), ringShape(knobs.ring)) }),
     ...(knobs.gas && { gas: gasOf(flatGas(knobs.gas)) }),
 }
 
@@ -186,6 +189,7 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number): Flat =>
         backdrop: { base: 0, color: 0, gradient: 0, stars: { seed, density: 10_000, brightness: 10_000, size: 10_000, special: 5000 } },
         frame: null,
         ring: ring && flatRing(ring),
+        ringShape: 0,
     }
 }
 
@@ -440,6 +444,10 @@ const GROUPS: readonly Group[] = [
     { keys: ['gas'], pass: passGas },
     { keys: ['lightMore'], pass: passLightMore },
     { keys: ['atmosphere'], pass: passAtmosphere },
+    { keys: ['ringShape'], pass: (io, flat) => {
+        if (!flat.ring) throw new RangeError('a shape without a ring')
+        flat.ringShape = io.range(flat.ringShape, 0, RING_UNITS)
+    } },
 ]
 
 // Fixed sizes: a slot with no group yet still takes its bit.
@@ -540,6 +548,7 @@ const flatten = (world: SharedWorld, version: number): Flat => {
             },
         },
         ring: ringHost && knobs.ring ? flatRing(knobs.ring) : null,
+        ringShape: ringHost && knobs.ring ? ringShape(knobs.ring) : 0,
         frame: framed ? {
             width: canvas.width, height: canvas.height, x: tenThousandths(body.center[0]), y: tenThousandths(body.center[1]),
             zoom: recipe.export.zoomPicked || recipe.export.scale !== openingZoom(type, recipe.pixels, canvas, linkedKnobs(given)) ? zoom + 1 : 0,
@@ -572,7 +581,7 @@ const unflatten = (flat: Flat): SharedWorld => {
         ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, tip: flat.tip, pivot: flat.pivot,
         ...(atmoMoved && { atmosphere: flat.atmosphere }),
         ...(unlike('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
-        ...(flat.ring && { ring: ringOf(flat.ring) }),
+        ...(flat.ring && { ring: ringOf(flat.ring, flat.ringShape) }),
         ...(unlike('gas') && { gas: gasOf(flat.gas) }),
     } : undefined
     return {

@@ -4,8 +4,12 @@ import { toHex, toLch } from '../oklch'
 import { RING_LIMITS } from '../settings'
 
 // Links store a style by its place here: add new ones at the end and never reorder.
-export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid'] as const
+export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid', 'rubble', 'broken'] as const
 export type StyleId = typeof STYLE_IDS[number]
+
+type RockyStyle = 'rubble' | 'broken'
+export type SheetStyle = Exclude<StyleId, RockyStyle>
+export const isRocky = (style: StyleId): style is RockyStyle => style === 'rubble' || style === 'broken'
 
 export const STRANDS = 5
 export const braidStrands = (detail: number): number => 2 + Math.round(detail * (STRANDS - 2))
@@ -24,6 +28,7 @@ export interface RingSpec {
     readonly density: number
     readonly scale: number
     readonly detail: number
+    readonly shape: number
     readonly speed: number
     // Lies in the planet's equatorial plane, which sets roll to 0 and pitch to the planet's tip
     readonly equatorial: boolean
@@ -98,13 +103,30 @@ export const HOST_RADIUS = 0.5
 export const RIM_PADS = { dust: 0.15 } as const satisfies Partial<Record<StyleId, number>>
 const padOf = ({ style, width }: RingSpec): number => width * ((RIM_PADS as Partial<Record<StyleId, number>>)[style] ?? 0)
 
-export const innerEdge = ({ distance }: RingSpec, { radius }: Host): number => radius + distance
-/* The body's outer edge, past the outer rim by any pad. */
-export const outerEdge = (ring: RingSpec, host: Pick<Host, 'radius'>): number => host.radius + ring.distance + ring.width + padOf(ring)
+export const LEAST_ROCK = 0.75
+// Radius in pixels before the shard's taper and shortest axis.
+export const LEAST_SHARD = 0.89
+export const SHARD_LENGTH = 1.8
+export const ROCK_PUSH = 0.95
+export const ROCK_BASE = 0.85
+export const largestRock = ({ scale, width }: RingSpec): number => Math.min(scale * 0.5, width * 0.6)
 
-/* At least one art pixel, so a flat ring shows edge-on. */
-export const halfHeight = ({ thickness, width }: RingSpec, { pixels }: Pick<Host, 'pixels'>): number =>
-    Math.max(thickness * width / 2, 0.6 / pixels)
+const overhang = (ring: RingSpec, pixels: number): number => {
+    if (!isRocky(ring.style)) return 0
+    const largest = largestRock(ring)
+    const rounded = Math.max(largest, LEAST_ROCK / pixels) * (ROCK_BASE + ROCK_PUSH / 2) * 1.04
+    const sharp = Math.max(largest, LEAST_SHARD / pixels) * SHARD_LENGTH
+    return rounded * (1 - ring.shape) + sharp * ring.shape
+}
+
+export const innerEdge = ({ distance }: RingSpec, { radius }: Host): number => radius + distance
+/* Radial extent including the style's rim or rock overhang. */
+export const outerEdge = (ring: RingSpec, host: Pick<Host, 'radius' | 'pixels'>): number =>
+    host.radius + ring.distance + ring.width + padOf(ring) + overhang(ring, host.pixels)
+
+/* A flat sheet still needs enough height to show edge-on. */
+export const halfHeight = (ring: RingSpec, { pixels }: Pick<Host, 'pixels'>): number =>
+    Math.max(ring.thickness * ring.width / 2, 0.6 / pixels) + overhang(ring, pixels)
 
 const RADIAN = Math.PI / 180
 
@@ -127,7 +149,8 @@ export const sameRing = (a: RingSpec | null, b: RingSpec | null, { tip }: Partia
     if (a === null || b === null) return a === b
     const drawn = (ring: RingSpec): RingSpec => ring.equatorial ? { ...ring, roll: 0, pitch: tip ?? ring.pitch } : ring
     const [left, right] = [drawn(a), drawn(b)]
-    return (Object.keys(left) as (keyof RingSpec)[]).every((key) => JSON.stringify(left[key]) === JSON.stringify(right[key]))
+    return (Object.keys(left) as (keyof RingSpec)[]).every((key) =>
+        (key === 'shape' && !isRocky(left.style) && !isRocky(right.style)) || JSON.stringify(left[key]) === JSON.stringify(right[key]))
 }
 
 export const FRAME_MARGIN = 1.06
@@ -148,13 +171,13 @@ export const ringFrameCells = (ring: RingSpec, pixels: number): number => {
 
 export const defaultRing = (): RingSpec => ({
     style: 'bands', on: true, shadow: true, equatorial: true, distance: 0.22, width: 0.85, thickness: 0, density: 0.6, scale: 0.07,
-    detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17, seed: 7, colors: PALETTES.sand,
+    detail: 0.5, shape: 0, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17, seed: 7, colors: PALETTES.sand,
 })
 
 /* Deep-Fold's gas giant ring: the same size, tilt, and colors. Roll 320 is 40° counterclockwise. */
 export const standingRing = (): RingSpec => ({
     style: 'classic', on: true, shadow: true, equatorial: false, distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714,
-    detail: 0.5, speed: 0.2, roll: 320, pitch: 10, seed: 3, colors: PALETTES.sand,
+    detail: 0.5, shape: 0, speed: 0.2, roll: 320, pitch: 10, seed: 3, colors: PALETTES.sand,
 })
 
 const DEEP_HUE = 285
@@ -179,7 +202,7 @@ export const seededRingColors = (seed: number, palette: readonly string[]): Swat
 }
 
 // The standing ring, the default, and the Gas Giant presets' rings
-const RING_TEMPLATES: readonly Omit<RingSpec, 'on' | 'shadow' | 'equatorial' | 'seed' | 'colors'>[] = [
+const RING_TEMPLATES: readonly Omit<RingSpec, 'on' | 'shadow' | 'equatorial' | 'seed' | 'colors' | 'shape'>[] = [
     { style: 'classic', distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 320, pitch: 10 },
     { style: 'bands', distance: 0.22, width: 0.85, thickness: 0, density: 0.6, scale: 0.07, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17 },
     { style: 'bands', distance: 0.2, width: 0.95, thickness: 0, density: 0.62, scale: 0.075, detail: 0.55, speed: MATCH_PLANET_SPEED, roll: 20, pitch: 27 },
@@ -204,7 +227,7 @@ export const seededRing = (seed: number, palette: readonly string[], kept?: Pick
     const pitch = Math.round(6 + 24 * rng())
     const equatorial = kept?.equatorial ?? true
     const ring: RingSpec = {
-        ...curved, style: template.style, thickness, on: kept?.on ?? true, shadow: kept?.shadow ?? true, equatorial,
+        ...curved, shape: 0, style: template.style, thickness, on: kept?.on ?? true, shadow: kept?.shadow ?? true, equatorial,
         speed: equatorial ? MATCH_PLANET_SPEED : curved.speed,
         roll: equatorial ? 0 : roll, pitch: equatorial ? kept?.pitch ?? template.pitch : pitch,
         seed: Math.floor(rng() * (RING_LIMITS.seed[1] + 1)), colors: seededRingColors(seed, palette),
@@ -226,4 +249,6 @@ export const STYLES: Record<StyleId, StyleInfo> = {
     bands: { label: 'Bands', about: 'Crisp ringlets with real gaps', scaleIs: 'Ringlet Width', detailIs: 'Fine Ringlets' },
     dust: { label: 'Dust', about: 'A haze that fades through the dither', scaleIs: 'Wisp Size', detailIs: 'Wispiness' },
     braid: { label: 'Braid', about: 'Strands that wind around each other', scaleIs: 'Strand Width', detailIs: 'Strands' },
+    rubble: { label: 'Rubble', about: 'An asteroid belt', scaleIs: 'Largest Rock', detailIs: 'Size Variety' },
+    broken: { label: 'Broken', about: 'Clumps of chunks with tails of smaller bits', scaleIs: 'Largest Chunk', detailIs: 'Size Variety' },
 }

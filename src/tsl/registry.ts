@@ -274,6 +274,7 @@ const runtime = <U extends CommonUniforms>(
         pixels: () => created.uniforms.pixels.value,
         rotation: () => created.uniforms.rotation.value,
         frameCells: () => bodyFrameCells(metadata, created.uniforms.pixels.value, knobsSet),
+        afterBuilds,
         hold: holdWhileBuilding,
         tip: () => knobsSet.tip,
     }) : undefined
