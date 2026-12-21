@@ -1,4 +1,5 @@
 import { canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
+import { ASH_LIMITS, ashOverrides, seededAsh } from '../tsl/ashSpec'
 import {
     DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook,
     wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
@@ -198,7 +199,7 @@ const validateRing = (value: unknown, path: string): RingSpec => {
 }
 
 /* Only the pulsar, the Gas Giant, and a ring host keep their settings; other types drop them, as their links do. */
-const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefined => {
+const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): PlanetKnobs | undefined => {
     if (value === undefined) return undefined
     const source = object(value, 'knobs')
     const degrees = (key: 'ringRoll' | 'ringPitch' | 'tip' | 'pivot', limits: readonly [number, number] = KNOB_LIMITS[key]): number =>
@@ -207,6 +208,18 @@ const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefi
     const rings = (PLANETS[type] as PlanetValues).ringHost === true && source.rings !== undefined
         ? list(source.rings, 'knobs.rings', MAX_RINGS).map((ring, index) => validateRing(ring, `knobs.rings[${index}]`)) : []
     const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
+    const ash = type === 'lavaWorld' && source.ash !== undefined ? (() => {
+        const { on, amount, count, height, hidden } = object(source.ash, 'knobs.ash')
+        const decimalKnob = (value: unknown, key: 'amount' | 'height'): number =>
+            hundredths(inRange(finite(value, `knobs.ash.${key}`), ASH_LIMITS[key], `knobs.ash.${key}`))
+        return ashOverrides({
+            ...(on !== undefined && { on: boolean(on, 'knobs.ash.on') }),
+            ...(amount !== undefined && { amount: decimalKnob(amount, 'amount') }),
+            ...(count !== undefined && { count: integer(count, 'knobs.ash.count', ...ASH_LIMITS.count) }),
+            ...(height !== undefined && { height: decimalKnob(height, 'height') }),
+            ...(hidden !== undefined && { hidden: boolean(hidden, 'knobs.ash.hidden') }),
+        }, seededAsh(type, seed))
+    })() : undefined
     const rawAtmosphere = source.atmosphere === undefined ? undefined : boolean(source.atmosphere, 'knobs.atmosphere')
     const atmosphere = canHaveAtmosphere(type) && rawAtmosphere !== undefined && rawAtmosphere !== defaultAtmosphere(type)
         ? rawAtmosphere
@@ -220,6 +233,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId): PlanetKnobs | undefi
         tip: degrees('tip', tipLimits(type)),
         pivot: degrees('pivot'),
         ...(atmosphere !== undefined && { atmosphere }),
+        ...(ash && { ash }),
         ...(pulsar && { pulsar }),
         ...(rings.length && { rings }),
         ...(gas && { gas }),
@@ -272,7 +286,7 @@ export const validateSceneRecipe = (value: unknown): SceneRecipeV3 => {
         layerIds.add(id)
         return { id, visible: boolean(layer.visible, `layers[${index}].visible`) }
     })
-    const knobs = validateKnobs(source.knobs, celestialType)
+    const knobs = validateKnobs(source.knobs, celestialType, seed)
     const look = validateLook(source.look)
     const bodyFields = {
         center: tuple(body.center, 'body.center'),

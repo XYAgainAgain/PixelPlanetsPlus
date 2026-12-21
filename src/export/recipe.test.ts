@@ -6,6 +6,7 @@ declare const it: typeof itFunction
 import { SCENE_LIMITS, SceneRecipeError, validateSceneRecipe } from './recipe'
 import type { SceneRecipeV3 } from './types'
 import { DEFAULT_KNOBS, defaultLight, type LightSource } from '../tsl/settings'
+import { seededAsh } from '../tsl/ashSpec'
 import { standingRing } from '../tsl/ring/spec'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
 import { ditherModeOf, lightsOf, withDither, withLights } from './sceneLook'
@@ -151,6 +152,16 @@ describe('scene recipe validation', () => {
             const star = { ...wet, celestialType: 'star' as const }
             expect(validateSceneRecipe({ ...star, knobs: { ...DEFAULT_KNOBS, atmosphere: true } })).not.toHaveProperty('knobs')
             expectSceneRecipeError(() => validateSceneRecipe({ ...wet, knobs: { ...DEFAULT_KNOBS, atmosphere: 'on' as unknown as boolean } }))
+        })
+
+        it('round-trips ash overrides against the seed and validates slider ranges', () => {
+            const lava = { ...validRecipe(), celestialType: 'lavaWorld' as const }
+            const base = seededAsh(lava.celestialType, lava.seed)
+            const ash = { on: !base.on, amount: 0.2, count: 8, height: 0.30, hidden: true }
+            const recipe = { ...lava, knobs: { ...DEFAULT_KNOBS, ash } }
+            expect(validateSceneRecipe(JSON.parse(JSON.stringify(recipe)))).toEqual(recipe)
+            expect(validateSceneRecipe({ ...lava, knobs: { ...DEFAULT_KNOBS, ash: base } }).knobs).toBeUndefined()
+            expectSceneRecipeError(() => validateSceneRecipe({ ...lava, knobs: { ...DEFAULT_KNOBS, ash: { count: 9 } } }))
         })
 
         it('rounds every knob to the precision links carry', () => {

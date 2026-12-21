@@ -1,7 +1,9 @@
-import { LinearSRGBColorSpace, PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
+import { LinearSRGBColorSpace, Mesh, PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
 import { createBackground, type BackgroundMode } from './background'
 import { completePipelines, createGpuContext, deviceLoss, onDeviceLoss, type GpuHost } from './gpu'
 import { createLiveView, type LiveView } from './liveView'
+import { createPlanetCache } from './planetCache'
+import { createLoading, type LoadingKey } from './ui/loading'
 import { Color } from './palette'
 import { deriveSeed } from './rng'
 import { BROWSER_STILL_LIMIT } from './export/preflight'
@@ -38,6 +40,7 @@ import { createLinkActions, lookupCode, openingMessage, shortCodesOn } from './s
 import { readShareLink, withPayload } from './share/links'
 import { PLANET_FACTORIES, createPlanet, type PlanetRuntime } from './tsl/registry'
 import { atmosphereActive, atmosphereColorsFor, canHaveAtmosphere, defaultAtmosphere } from './tsl/atmosphereSpec'
+import { ASH_SLIDERS, ashOverrides, seededAsh, type AshSettings } from './tsl/ashSpec'
 import { BUILD_ERROR } from './tsl/rock/body'
 import { effectiveLights } from './tsl/lightRig'
 import {
@@ -49,7 +52,7 @@ import {
     GAS_PALETTES, keepLocked, presetLights, seededGiant, seededGiantRing, type GasPreset,
 } from './tsl/planets/gasGiantSpec'
 import { seededBody } from './tsl/seededBody'
-import { sameRing, seededRing, seededRingColors, type RingSpec } from './tsl/ring/spec'
+import { sameRing, seededRing, seededRingColors, type RingSpec, type StyleId } from './tsl/ring/spec'
 import { defaultColors } from './share/planets'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
 import { setupColorPicker } from './ui/colorPicker'
@@ -74,11 +77,12 @@ const START_WORLD: SharedWorld = stillMotion.matches
     : defaultWorld('islands', 1)
 
 /* A recipe keeps only the knobs its type uses. */
-const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ...knobs }: PlanetKnobs): PlanetKnobs => ({
+const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ash, ...knobs }: PlanetKnobs): PlanetKnobs => ({
     ...knobs,
     ...(canHaveAtmosphere(type) && atmosphere !== undefined && atmosphere !== defaultAtmosphere(type) && { atmosphere }),
     ...(type === 'pulsar' && pulsar && { pulsar }),
     ...(type === 'gasGiant1' && gas && { gas }),
+    ...(type === 'lavaWorld' && ash && { ash }),
 })
 
 interface Opened {
@@ -192,9 +196,13 @@ async function init(): Promise<LinkSource> {
     configureRenderer(renderer)
 
     let gpuGeneration = 0
+    const cache = createPlanetCache()
+    let warming: Promise<void> | null = null
     let gpuState = createGpuContext(renderer, backendOf(renderer), gpuGeneration)
     const gpu: GpuHost = { current: () => gpuState.context }
     const adoptRenderer = (next: WebGPURenderer): void => {
+        cache.clear()
+        warming = null
         gpuState.markLost()
         renderer = next
         gpuGeneration += 1
@@ -208,7 +216,7 @@ async function init(): Promise<LinkSource> {
     }
     const camera = new PerspectiveCamera(75, 1, 0.1, 100000)
     camera.position.z = 1
-    let liveView: LiveView = createLiveView(camera)
+    let liveView: LiveView = createLiveView(camera, cache.retire)
 
     let world = START_WORLD
     // The frame and backdrop a composer session or its link left behind; null while the live ones say it all.
@@ -245,6 +253,7 @@ async function init(): Promise<LinkSource> {
     const onTime = await Promise.race([opening, new Promise<null>((resolve) => { window.setTimeout(resolve, CODE_PATIENCE, null) })])
     world = onTime?.world ?? START_WORLD
     let planet = createStartPlanet()
+    loading.show('first')
     liveView.show(planet)
     const safeBackground = (mode: BackgroundMode, backgroundSeed: number) => {
         try {
@@ -387,6 +396,7 @@ async function init(): Promise<LinkSource> {
         } catch (error: unknown) {
             if (rendererWasForced) throw error
             console.info('First WebGPU frame failed or stalled; rebuilding with forced WebGL.', error)
+            if (document.getElementById('stage-placeholder')) loading.show('fallback')
             gpuState.markLost()
             renderer.dispose()
             beforeWebGL()
@@ -399,11 +409,12 @@ async function init(): Promise<LinkSource> {
 
     await presentOrFallBack(() => {
         liveView.dispose()
-        liveView = createLiveView(camera)
+        liveView = createLiveView(camera, cache.retire)
         liveView.setZoom(stageZoom.current(), stageZoom.target(), stageZoom.resting())
         planet = createStartPlanet()
         liveView.show(planet)
     })
+    loading.show(null)
     $('stage-placeholder').remove()
     const linkNote = $('link-note')
     const showLinkNote = (text: string | null): void => {
@@ -583,18 +594,19 @@ async function init(): Promise<LinkSource> {
     let fpsFrames = 0
     let fpsSince = -1
 
-    // s
-    const BUILD_NOTE_DELAY = 0.4
     const buildNote = $('build-note')
-    let buildingSince = -1
-    const syncBuildNote = (t: number): void => {
+    let pendingStyle: StyleId | undefined
+    let drawing = false
+    const syncBuildNote = (): void => {
         const state = planet.solid?.state() ?? 'ready'
-        if (state !== 'building') buildingSince = -1
-        else if (buildingSince < 0) buildingSince = t
-        const note = state === 'failed' ? BUILD_ERROR
-            : buildingSince >= 0 && t - buildingSince >= BUILD_NOTE_DELAY ? 'Shaping the asteroid…' : ''
+        const note = state === 'failed' ? BUILD_ERROR : ''
         if (buildNote.textContent !== note) buildNote.textContent = note
         buildNote.hidden = note === ''
+        const key: LoadingKey | null = note || liveView.failed() ? null
+            : state === 'building' ? 'asteroid'
+            : drawing ? pendingStyle ?? 'planet'
+            : planet.ring?.shadowPending() ? 'shadow' : null
+        loading.show(key)
     }
 
     const showShaderNote = (failed: boolean): void => {
@@ -620,6 +632,7 @@ async function init(): Promise<LinkSource> {
         const t = timeMs / 1000
         // An export or preview holds the renderer, or the workspace covers the stage: freeze without a time jump.
         if (gpu.current().queue.busy() || isComposing()) {
+            loading.show(null)
             last = t
             fpsFrames = 0
             fpsSince = -1
@@ -648,14 +661,19 @@ async function init(): Promise<LinkSource> {
         gestures.advance(dt)
         stageZoom.advance(dt)
         planet.updateTime(phase)
-        syncBuildNote(t)
         background.update(t, dt)
         const targetInputs = [renderer, planet, planet.revision(), planet.pixels.value, planet.rotation.value, phase, liveView.bodyRevision()]
         const sameTarget = targetInputs.length === drawnTarget.length && targetInputs.every((input, index) => input === drawnTarget[index])
         const inputs = [...targetInputs, liveView.revision()]
-        if (inputs.length === drawn.length && inputs.every((input, index) => input === drawn[index])) return
+        if (inputs.length === drawn.length && inputs.every((input, index) => input === drawn[index])) {
+            syncBuildNote()
+            warmWhenIdle(timeMs)
+            return
+        }
         try {
-            if (liveView.render(renderer, !sameTarget)) {
+            drawing = !liveView.render(renderer, !sameTarget)
+            if (!drawing) {
+                pendingStyle = undefined
                 drawn = inputs
                 drawnTarget = targetInputs
             }
@@ -663,6 +681,8 @@ async function init(): Promise<LinkSource> {
             console.error('The live view failed to draw; the next frame tries again.', error)
         }
         showShaderNote(liveView.failed())
+        syncBuildNote()
+        warmWhenIdle(timeMs)
     }
 
     // Stills render on the live clock, so this is a still's phase too.
@@ -704,6 +724,7 @@ async function init(): Promise<LinkSource> {
             if (recovering || watched !== renderer) return
             renderer.setAnimationLoop(null)
             gpuState.markLost()
+            loading.show(null)
             console.error(`WebGPU device lost: ${info.message}`, info.originalEvent)
             if (recoveryAttempted) {
                 recovering = true
@@ -776,6 +797,11 @@ async function init(): Promise<LinkSource> {
     const lookInputs = { drama: $<HTMLInputElement>('drama'), tintStrength: $<HTMLInputElement>('tint-strength'), highlight: $<HTMLInputElement>('highlight') }
     const atmosphereInput = $<HTMLInputElement>('atmosphere')
     const atmosphereTip = $('atmosphere-tip')
+    const ashInput = $<HTMLInputElement>('ash-on')
+    const ashInputs = ASH_SLIDERS.map((key) => [key, $<HTMLInputElement>(`ash-${key}`)] as const)
+    const effectiveAsh = (): AshSettings => ({ ...seededAsh(planetId(planet), seed), ...knobs.ash })
+    let heldAsh: Partial<AshSettings> = {}
+    let lockedAsh: AshSettings | null = null
     const scaleInput = $<HTMLInputElement>('scale')
     const detailInput = $<HTMLInputElement>('detail')
     const coverInput = $<HTMLInputElement>('cover')
@@ -791,6 +817,7 @@ async function init(): Promise<LinkSource> {
     const terrainLock = createSectionLock($('sec-terrain'), (locked) => {
         const type = planetId(planet)
         lockedAtmosphere = locked ? (canHaveAtmosphere(type) ? atmosphereActive(type, knobs) : null) : null
+        lockedAsh = locked && type === 'lavaWorld' ? effectiveAsh() : null
         syncKnobs()
     })
     const motionLock = createSectionLock($('sec-motion'), () => {})
@@ -827,6 +854,7 @@ async function init(): Promise<LinkSource> {
         onVisibilityChange: stageZoom.syncMetrics,
         colorsLocked: () => colorsLocked(planetId(planet)),
         atmosphereShown: () => atmosphereActive(planetId(planet), knobs),
+        setAshVisible: (visible) => editAsh({ hidden: !visible }),
     })
     const lightCards = createLightCards({
         picker, onEdit,
@@ -842,6 +870,9 @@ async function init(): Promise<LinkSource> {
         picker, onEdit,
         rings: () => knobs.rings ?? [],
         setRings: (rings, settled) => {
+            const changed = rings.find((ring, i) => ring.on && (!knobs.rings?.[i]?.on || ring.style !== knobs.rings[i]?.style))?.style
+            if (changed) pendingStyle = changed
+            else if (!drawing || !rings.some((ring) => ring.on)) pendingStyle = undefined
             const first = rings[0]
             const flat = !knobs.rings?.length && first?.equatorial && Math.abs(knobs.tip) < 8 && !poseLock.locked() && planet.solid === undefined
             setKnobs({ rings: rings.length ? rings : undefined, ...(flat && { tip: first.pitch }) }, settled, syncBody)
@@ -867,6 +898,54 @@ async function init(): Promise<LinkSource> {
         onLock: (locked) => { if (!locked && followRing()) commitAddress() },
     })
     const paletteHex = (): string[] => planet.palette.colors().map((color) => color.toHex())
+    let idleAfter = performance.now() + 1200
+    const deferWarmup = (): void => { idleAfter = performance.now() + 900 }
+    for (const event of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'input', 'change', 'visibilitychange']) {
+        document.addEventListener(event, deferWarmup, { capture: true, passive: true })
+    }
+    const warmOne = (mesh: Mesh, depth: boolean): boolean => {
+        const build = liveView.warm(renderer, mesh, depth)
+        if (!build) return false
+        warming = build
+        void build.then(() => {
+            if (warming === build) {
+                warming = null
+                deferWarmup()
+            }
+        })
+        return true
+    }
+    const warmWhenIdle = (now: number): void => {
+        if (now < idleAfter || warming || drawing || recovering || document.hidden || liveView.failed()
+            || planet.ring?.shadowPending() || gestures.held() || gestures.pinching() || !stageZoom.resting()) return
+        deferWarmup()
+        // WebGL compilation can block the main thread even with compileAsync.
+        if (backendOf(renderer) !== 'webgpu' || tabs.current === 'export') return
+        const active = document.querySelector<HTMLElement>('#planet-type-list:popover-open .is-active')
+        if (active) {
+            const name = typeSelect.options[Number(active.dataset['index'])]?.value
+            const type = (Object.keys(PLANETS) as PlanetTypeId[]).find((id) => PLANETS[id].name === name)
+            if (!type || name === planet.metadata.name) return
+            const body: PlanetValues = PLANETS[type]
+            const { change } = rollDestination(type)
+            const lockedAtmo = lockedAtmosphereFor(type)
+            const cover = terrainLock.locked() ? knobs.cover ?? planet.cover() : null
+            const candidate = cache.preview(body, seed, { ...knobs, cover, ...change, ...lockedAtmo })
+            if (!candidate) return
+            const depth = !!(body.depthBuffer || (body.ringHost && change.rings?.length))
+            candidate.group.traverseVisible((mesh) => {
+                if (!warming && mesh instanceof Mesh) warmOne(mesh, depth)
+            })
+            return
+        }
+        if (tabs.current !== 'orbit' || !planet.ring) return
+        if ((knobs.rings?.filter((ring) => ring.on).length ?? 0) > 1) return
+        const styles: StyleId[] = knobs.rings?.length ? ['braid', 'ice', 'bands', 'dust', 'classic'] : [seededRing(seed, paletteHex()).style]
+        for (const style of styles) {
+            const mesh = planet.ring.warmMesh(style)
+            if (mesh && warmOne(mesh, true)) break
+        }
+    }
     const layersOf = (type: PlanetTypeId): PlanetValues['layers'] => PLANETS[type].layers
     const surfaceCount = (type: PlanetTypeId): number =>
         layersOf(type).reduce((sum, { colors, darkColors }) => sum + colors.length + (darkColors?.length ?? 0), 0)
@@ -1019,6 +1098,10 @@ async function init(): Promise<LinkSource> {
         coverReset.disabled = !pinned
         coverInput.parentElement?.toggleAttribute('data-seeded', !pinned)
         refreshSlider(coverInput)
+        const ash = effectiveAsh()
+        for (const [key, input] of ashInputs) {
+            showReadout(input, key === 'count' ? String(ash[key]) : ash[key].toFixed(2))
+        }
     }
 
     /* The Asteroid shows its rock trio, every other type the planet trio; both read the same pose. */
@@ -1049,6 +1132,13 @@ async function init(): Promise<LinkSource> {
         atmosphereInput.checked = atmosphereActive(type, knobs)
         setAvailable(atmosphereInput, $('atmosphere-hint'), hasAtmo)
         atmosphereTip.dataset['tip'] = hasAtmo ? 'atmosphere' : 'atmosphereUnavailable'
+        const hasAsh = type === 'lavaWorld'
+        const ash = effectiveAsh()
+        ashInput.checked = hasAsh && ash.on
+        setAvailable(ashInput, $('ash-hint'), hasAsh)
+        $('ash-tip').dataset['tip'] = hasAsh ? 'ash' : 'ashUnavailable'
+        $('ash-sliders').hidden = !ashInput.checked
+        for (const [key, input] of ashInputs) moveSlider(input, ash[key])
         moveSlider(scaleInput, 100 * Math.log2(knobs.scale))
         moveSlider(detailInput, knobs.detail)
         if (cover !== null) moveSlider(coverInput, cover)
@@ -1140,7 +1230,22 @@ async function init(): Promise<LinkSource> {
             change.detail = rolled.detail
             if (!atmosphereHeld) change.atmosphere = atmosphereKnob(type, rolled.atmosphere)
         }
+        change.ash = type === 'lavaWorld' ? ashOverrides(lockedAsh ?? heldAsh, rolled.ash) : undefined
         return { change, tilt: rolledTilt, speed: motionLock.locked() || stillMotion.matches ? null : rolled.speed, removeFirst }
+    }
+
+    const lockedAtmosphereFor = (type: PlanetTypeId): Partial<PlanetKnobs> => {
+        if (!terrainLock.locked()) return {}
+        if (!canHaveAtmosphere(type)) return { atmosphere: undefined }
+        const lockedOn = lockedAtmosphere ?? seededBody(type, seed).atmosphere
+        return { atmosphere: atmosphereKnob(type, lockedOn) }
+    }
+
+    const rollDestination = (type: PlanetTypeId) => {
+        const move = type === 'gasGiant1' ? 'enter' : planetId(planet) === 'gasGiant1' ? 'leave' : 'stay'
+        const held = colorsLocked(type) ? heldColors[type] : undefined
+        const palette = held?.map((color) => color.toHex()) ?? defaultColors(type, seed).map((color) => `#${color.toString(16).padStart(6, '0')}`)
+        return { ...rollKnobs(type, palette, move), held }
     }
 
     typeSelect.addEventListener('change', () => {
@@ -1149,26 +1254,22 @@ async function init(): Promise<LinkSource> {
         const type = (Object.keys(PLANETS) as PlanetTypeId[]).find((id) => PLANETS[id].name === typeSelect.value)!
         if (colorsLocked(leaving)) heldColors[leaving] = outgoing.palette.colors()
         atmosphereHeld = false
+        heldAsh = {}
+        if (terrainLock.locked() && type === 'lavaWorld') lockedAsh ??= seededAsh(type, seed)
         // A pinned cover belongs to the type it was set on, like the palette, unless the Terrain card is locked.
         knobs = { ...knobs, cover: terrainLock.locked() ? knobs.cover ?? outgoing.cover() : null }
-        const move = type === 'gasGiant1' ? 'enter' : leaving === 'gasGiant1' ? 'leave' : 'stay'
         paletteLock.set(paletteLocked.has(type))
-        const held = colorsLocked(type) ? heldColors[type] : undefined
-        const palette = held?.map((color) => color.toHex()) ?? defaultColors(type, seed).map((color) => `#${color.toString(16).padStart(6, '0')}`)
-        const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst } = rollKnobs(type, palette, move)
-        let lockedAtmo: Partial<PlanetKnobs> = {}
-        if (terrainLock.locked()) {
-            if (canHaveAtmosphere(type)) {
-                const lockedOn = lockedAtmosphere ?? seededBody(type, seed).atmosphere
-                lockedAtmosphere = lockedOn
-                lockedAtmo = { atmosphere: atmosphereKnob(type, lockedOn) }
-            } else lockedAtmo = { atmosphere: undefined }
+        const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst, held } = rollDestination(type)
+        const lockedAtmo = lockedAtmosphereFor(type)
+        if (terrainLock.locked() && canHaveAtmosphere(type)) {
+            lockedAtmosphere ??= seededBody(type, seed).atmosphere
         }
         if (removeFirst) ringCard.removeAt(0)
         knobs = { ...knobs, ...change, ...lockedAtmo }
         if (rolledTilt !== null) tilt = rolledTilt
         gestures.cancel()
-        planet = createPlanet(typeSelect.value, seed, knobs)
+        pendingStyle = undefined
+        planet = cache.take(typeSelect.value, seed, knobs)
         if (held) planet.palette.setColors(held)
         syncAtmoBasis()
         planet.pixels.value = Number(pixelsNumber.value)
@@ -1222,6 +1323,7 @@ async function init(): Promise<LinkSource> {
         const type = planetId(planet)
         const framed = framing()
         const wasAtmo = atmosphereActive(type, knobs)
+        const ashVisibility = planet.ashLayer()?.visible
         const held = colorsLocked(type) ? planet.palette.colors() : null
         const keepAtmo = !held && type === 'gasGiant1' && !rimFollows(type)
             ? planet.palette.colors().slice(surfaceCount(type))
@@ -1243,7 +1345,7 @@ async function init(): Promise<LinkSource> {
         if (removeFirst) ringCard.removeAt(0)
         setKnobs(change)
         if (rolledSpeed !== null) moveSpeed(rolledSpeed)
-        if (atmosphereActive(type, knobs) !== wasAtmo) layerList.rebuild()
+        if (atmosphereActive(type, knobs) !== wasAtmo || planet.ashLayer()?.visible !== ashVisibility) layerList.rebuild()
         else layerList.showColors()
         if (framing() !== framed) refitScene()
         syncKnobs()
@@ -1337,6 +1439,22 @@ async function init(): Promise<LinkSource> {
         syncBody()
         onEdit(true)
     })
+
+    const editAsh = (change: Partial<AshSettings>): void => {
+        if (planetId(planet) !== 'lavaWorld') return
+        heldAsh = { ...heldAsh, ...change }
+        if (lockedAsh) lockedAsh = { ...lockedAsh, ...change }
+        setKnobs({ ash: ashOverrides({ ...effectiveAsh(), ...change }, seededAsh('lavaWorld', seed)) })
+    }
+    ashInput.addEventListener('change', () => {
+        editAsh({ on: ashInput.checked, hidden: false })
+        syncKnobs()
+        layerList.rebuild()
+        onEdit(true)
+    })
+    for (const [key, input] of ashInputs) {
+        input.addEventListener('input', () => { editAsh({ [key]: input.valueAsNumber }) })
+    }
 
     scaleInput.addEventListener('input', () => { setKnobs({ scale: scaleFromSlider() }, false) })
     detailInput.addEventListener('input', () => { setKnobs({ detail: Number(detailInput.value) }, false) })
@@ -1783,7 +1901,7 @@ async function init(): Promise<LinkSource> {
         $('tab-export').addEventListener(type, () => { loadComposer().catch(() => {}) }, { once: true })
     }
 
-    const liveControls = [typeSelect, pixelsInput, pixelsNumber, speedInput, tiltInput, tipInput, pivotInput, scaleInput, detailInput, coverInput, ringRollInput, ringPitchInput, ...Object.values(poseInputs), ditherInput, caToggle, ...Object.values(lookInputs), backgroundSelect, seedInput]
+    const liveControls = [typeSelect, pixelsInput, pixelsNumber, speedInput, tiltInput, tipInput, pivotInput, scaleInput, detailInput, coverInput, ringRollInput, ringPitchInput, ...Object.values(poseInputs), ditherInput, caToggle, ...Object.values(lookInputs), ...ashInputs.map(([, input]) => input), backgroundSelect, seedInput]
     for (const control of liveControls) {
         control.addEventListener('input', () => { onEdit(false) })
         control.addEventListener('change', () => { onEdit(true) })
@@ -1802,6 +1920,8 @@ async function init(): Promise<LinkSource> {
         gestures.cancel()
         atmosphereHeld = false
         lockedAtmosphere = null
+        heldAsh = {}
+        lockedAsh = null
         // A link brings its own values, as it does for lights.
         gasControls.unlock()
         pulsarControls.unlock()
@@ -1812,6 +1932,7 @@ async function init(): Promise<LinkSource> {
         for (const type of Object.keys(heldColors) as PlanetTypeId[]) delete heldColors[type]
         const outgoing = background
         world = next
+        pendingStyle = undefined
         planet = createStartPlanet()
         background = safeBackground(backgroundModeForRecipe(next.recipe.backdrop), backgroundSeed)
         liveView.show(planet)
@@ -1877,11 +1998,16 @@ setupSections(document)
 setupSliders(document)
 setupSelects(document)
 
+const loading = createLoading()
 const started = init()
 wireCopyLink(started)
 started.catch((err: unknown) => {
+    loading.dispose()
     // The placeholder is gone once the canvas mounts; never let this handler throw!
     const placeholder = document.getElementById('stage-placeholder')
-    if (placeholder) placeholder.textContent = 'renderer failed to start, check the console'
+    if (placeholder) {
+        placeholder.hidden = false
+        placeholder.textContent = 'renderer failed to start, check the console'
+    }
     console.error(err)
 })

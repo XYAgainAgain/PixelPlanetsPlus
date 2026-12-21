@@ -3,6 +3,7 @@ import { DEFAULT_PULSAR, samePulsar, type PulsarKnobs } from './pulsar/spec'
 import type { RingSpec } from './ring/spec'
 import type { GasKnobs } from './planets/gasGiantSpec'
 import type { PlanetTypeId } from './values'
+import type { AshSettings } from './ashSpec'
 
 export const MAX_RINGS = 3
 
@@ -23,6 +24,7 @@ export interface PlanetKnobs {
     readonly pivot: number
     // Absent means defaultAtmosphere(type)
     readonly atmosphere?: boolean
+    readonly ash?: Partial<AshSettings>
     readonly pulsar?: PulsarKnobs
     // Absent means no ring, which draws nothing extra
     readonly rings?: readonly RingSpec[]
@@ -54,7 +56,7 @@ export const RING_LIMITS = {
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
     && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
-    && !knobs.rings?.length && knobs.gas === undefined
+    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0

@@ -4,7 +4,7 @@ import type { NF, NV2, NV3 } from '../common'
 import { MAX_LIGHTS, createLightRig, type DitherModeUniform, type LightSource } from '../lightRig'
 import { bayer2, createLighting, ditherRank, type Lighting } from '../lighting'
 
-type PeerShadow = (cell: NV2, point: NV3, toLight: NV3, reach: NF, light: number) => NF
+export type PeerShadow = (cell: NV2, point: NV3, toLight: NV3, reach: NF, light: number) => NF
 
 /* What the ring's shaders share with the frame. One fragment is one art pixel unless the live view caps its target. */
 export const createScene = () => ({

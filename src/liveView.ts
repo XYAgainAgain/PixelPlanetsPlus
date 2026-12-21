@@ -37,6 +37,7 @@ export interface LiveView {
     render: (renderer: WebGPURenderer, redrawTarget?: boolean) => boolean
     /* Rejects when a shader fails or the device is lost. */
     build: (renderer: WebGPURenderer) => Promise<void>
+    warm: (renderer: WebGPURenderer, mesh: Mesh, depthBuffer: boolean) => Promise<void> | null
     /* Grows on a finished build, refit, or zoom change, which triggers a redraw. */
     revision: () => number
     /* Grows only when the planet target itself must re-render. */
@@ -81,12 +82,13 @@ interface Builds {
     renderer: WebGPURenderer
     ready: WeakSet<Material>
     failed: WeakSet<Material>
+    attempted: WeakSet<Material>
     building: Map<Material, Promise<void>>
     // Shared by all callers until something new starts, so per-frame calls add no listeners.
     batch: Promise<void> | null
 }
 
-export const createLiveView = (camera: PerspectiveCamera): LiveView => {
+export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetRuntime) => old.dispose()): LiveView => {
     const scene = new Scene()
     const bodyCamera = new PerspectiveCamera(75, 1, 0.1, 100000)
     bodyCamera.position.z = 1
@@ -157,7 +159,7 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
         if (picture && picture.planet !== planet) picture.planet.dispose()
     }
 
-    const buildsOf = (renderer: WebGPURenderer): Builds => {
+    const buildsOf = (renderer: WebGPURenderer, target = planet ? targetOf(planet) : flatTarget): Builds => {
         if (builds?.renderer !== renderer) {
             builds = { renderer, byTarget: new Map() }
             releasePicturePlanet()
@@ -165,28 +167,30 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             shownView = null
             failureShown = false
         }
-        const target = planet ? targetOf(planet) : flatTarget
         let state = builds.byTarget.get(target)
         if (!state) {
-            state = { renderer, ready: new WeakSet(), failed: new WeakSet(), building: new Map(), batch: null }
+            state = { renderer, ready: new WeakSet(), failed: new WeakSet(), attempted: new WeakSet(), building: new Map(), batch: null }
             builds.byTarget.set(target, state)
         }
         return state
     }
 
-    const startBuild = ({ renderer, ready, failed, building }: Builds, mesh: Mesh, view: Camera, home: Scene): void => {
+    const startBuild = ({ renderer, ready, failed, building }: Builds, mesh: Mesh, view: Camera, home: Scene, warming = false): Promise<void> => {
         const layer = mesh.material as Material
         const build = renderer.compileAsync(mesh, view, home).then(() => buildFailed(renderer, layer), (error: unknown) => {
-            console.error(error)
+            if (!warming) console.error(error)
             return true
         }).then((broken) => {
-            if (broken) console.error('A shader failed to build, so the live view keeps its last picture.')
             building.delete(layer)
+            // Give a failed speculative build a foreground attempt.
+            if (broken && warming) return
+            if (broken) console.error('A shader failed to build, so the live view keeps its last picture.')
             ;(broken ? failed : ready).add(layer)
             targetRevision += 1
         })
         building.set(layer, build)
         holdWhileBuilding(mesh, build)
+        return build
     }
 
     const visibleMeshes = (): Mesh[] => {
@@ -304,7 +308,7 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             renderer.setRenderTarget(null)
         }
         if (picture && picture.target !== target) picture.target.dispose()
-        releasePicturePlanet()
+        if (picture && picture.planet !== shown) retire(picture.planet)
         picture = { ...window, planet: shown, target, metadata: shown.metadata, extent, pixels, cap: maxTargetSide, knobs }
         requestedWindow = window
         if (resting) wasScreenResolution = window.screenResolution === true
@@ -389,6 +393,29 @@ export const createLiveView = (camera: PerspectiveCamera): LiveView => {
             return settled
         },
         build,
+        warm: (renderer, mesh, depthBuffer) => {
+            const target = depthBuffer ? solidTarget : flatTarget
+            const state = buildsOf(renderer, target)
+            const layer = mesh.material as Material
+            if (state.ready.has(layer) || state.failed.has(layer) || state.building.has(layer) || state.attempted.has(layer)) return null
+            state.attempted.add(layer)
+            const { depth } = renderer
+            const previous = renderer.getRenderTarget()
+            const visible = mesh.visible
+            try {
+                mesh.visible = true
+                renderer.setRenderTarget(target)
+                renderer.depth = depthBuffer
+                return startBuild(state, mesh, bodyCamera, scene, true)
+            } catch (error: unknown) {
+                console.error('Background shader warmup failed; foreground builds will retry.', error)
+                return null
+            } finally {
+                mesh.visible = visible
+                renderer.depth = depth
+                renderer.setRenderTarget(previous)
+            }
+        },
         revision: () => targetRevision + zoomRevision,
         bodyRevision: () => targetRevision,
         presented: () => shownView,

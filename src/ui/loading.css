@@ -1,0 +1,49 @@
+.loading-start,
+.loading-chip {
+  min-inline-size: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+  user-select: none;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.loading-start {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  max-inline-size: min(34ch, 90%);
+  text-align: center;
+  color: var(--color-ink);
+  text-shadow: 0 2px var(--color-void);
+
+  .loading-world {
+    inline-size: min(6rem, 15dvh);
+    block-size: auto;
+    aspect-ratio: 4 / 3;
+  }
+}
+
+.loading-chip {
+  max-inline-size: min(100%, 42ch);
+}
+
+.loading-world {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-world {
+    animation: loading-float 1s steps(4) infinite alternate;
+  }
+}
+
+@keyframes loading-float {
+  from { translate: 0 6%; }
+  to { translate: 0 -6%; }
+}

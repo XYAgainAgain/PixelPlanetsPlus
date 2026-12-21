@@ -191,6 +191,23 @@ describe('export preflight', () => {
         expect(packaged(true).passBufferBytes).toBe(canvasBytes * (4 + PLANETS.terranWet.layers.length))
     })
 
+    it('counts the Lava World ash pass in Scene Package layer passes only when ash is on', () => {
+        const canvasBytes = 256 * 256 * 4
+        const base = request({}, 'scene-package')
+        const lava = (on: boolean) => preflightRenderRequest({
+            ...base,
+            includeLayers: true,
+            recipe: {
+                ...base.recipe,
+                celestialType: 'lavaWorld',
+                knobs: { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 0, tip: 0, pivot: 0, ash: { on } },
+            },
+        }, { maxTextureDimension2D: 4096 }).estimate
+        const basePasses = 4 + PLANETS.lavaWorld.layers.length
+        expect(lava(true).passBufferBytes).toBe(canvasBytes * (basePasses + 1))
+        expect(lava(false).passBufferBytes).toBe(canvasBytes * basePasses)
+    })
+
     it('counts a still frame\'s straightened copy, and a full-canvas backdrop only when the backdrop has something to draw', () => {
         const still = (format: RenderRequest['format'], backdrop: SceneRecipeV3['backdrop']) => {
             const base = request({}, format)

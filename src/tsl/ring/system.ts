@@ -7,10 +7,10 @@ import { MAX_RINGS } from '../settings'
 import type { NF, NV2, NV3 } from '../common'
 import { buildFailed } from '../../gpu'
 import { effectiveLights, writeLightRig, type DitherMode, type LightRig, type LightSource, type PlanetLook } from '../lightRig'
-import { createScene, gridPoint, writeLightPlaces } from './common'
+import { createScene, gridPoint, writeLightPlaces, type PeerShadow } from './common'
 import { createRubble } from './rubble'
 import { createShaderRing } from './shaderRing'
-import { HOST_RADIUS, farthest, halfHeight, isRocky, outerEdge, tiltOf, type Host, type RingSpec } from './spec'
+import { HOST_RADIUS, farthest, halfHeight, isRocky, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
 
 // Fewest export loops the live view plays as one long loop, so a slow ring visibly creeps
 const LONG_LOOP = 16
@@ -50,6 +50,8 @@ export interface RingSystem {
     setRingHidden: (hidden: boolean, only?: number) => void
     present: () => boolean
     shown: () => boolean
+    warmMesh: (style: StyleId) => Mesh | null
+    shadowPending: () => boolean
     /* A live frame never waits on a shadow build: it draws without the shadow until the build lands. */
     prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, live: boolean, windowCells?: number) => void
     revision: () => number
@@ -97,9 +99,9 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         const rubble = createRubble(local, index, afterBuilds)
         object.add(rubble.view, rubble.shadow.resolve)
         return {
-            index, scene: local, shader: createShaderRing(local, index),
+            index, scene: local, shader: createShaderRing(local, index, afterBuilds), peerKey: '',
             ring: undefined as RingSpec | undefined, rubble,
-            castsTo: Array.from({ length: MAX_RINGS }, () => ({ sheet: uniform(0), rock: uniform(0) })),
+            castsTo: Array.from({ length: MAX_RINGS }, () => uniform(0)),
             shadowMaps: null as { renderer: WebGPURenderer, key: string } | null,
         }
     })
@@ -108,49 +110,57 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     let working: readonly LightSource[] = []
     let clock: { live: true, time: number } | { live: false, phase: number } = { live: true, time: 0 }
     let revision = 0
+    let peersEnabled = false
+    let peerFnSerial = 0
+    const pending = new Map<object, WebGPURenderer>()
     const builds = new WeakMap<object, WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>>()
 
-    for (const caster of slots) {
-        const createPeerShadow = () => Fn(([cell, point, toLight, reach, light, sheet, rock]: [NV2, NV3, NV3, NF, NF, NF, NF]) => {
-            const shade = caster.shader.shadePeer(cell, point, toLight, reach, sheet).toVar()
-            If(rock.greaterThan(0), () => {
-                for (let i = 0; i < caster.scene.lights.length; i += 1) {
-                    If(light.equal(i), () => { shade.addAssign(caster.rubble.shadow.shadePeer(cell, point, i)) })
-                }
-            })
+    type Slot = typeof slots[number]
+    const peerShadow = (caster: Slot, receiver: Slot, style: StyleId): PeerShadow => {
+        const enabled = caster.castsTo[receiver.index]!
+        const createPeerShadow = () => Fn(([cell, point, toLight, reach, light]: [NV2, NV3, NV3, NF, NF]) => {
+            if (!isRocky(style)) return caster.shader.shadePeer(style, cell, point, toLight, reach)
+            const shade = float(0).toVar()
+            for (let i = 0; i < caster.scene.lights.length; i += 1) {
+                If(light.equal(i), () => { shade.assign(caster.rubble.shadow.shadePeer(cell, point, i)) })
+            }
             return shade
         }).setLayout({
-            name: 'ringPeerShadow' + caster.index, type: 'float',
+            name: 'ringPeerShadow' + caster.index + '_' + (++peerFnSerial), type: 'float',
             inputs: [
                 { name: 'cell', type: 'vec2' }, { name: 'point', type: 'vec3' }, { name: 'toLight', type: 'vec3' },
                 { name: 'reach', type: 'float' }, { name: 'light', type: 'float' },
-                { name: 'sheet', type: 'float' }, { name: 'rock', type: 'float' },
             ],
         })
         // Three caches layout functions with the first shader's uniform names. Each fragment build shares one cell across its lights and glints.
         const byCell = new WeakMap<NV2, ReturnType<typeof createPeerShadow>>()
-        for (const receiver of slots) {
-            if (receiver === caster) continue
-            const { sheet, rock } = caster.castsTo[receiver.index]!
-            receiver.scene.peerShadows.push((cell, point, toLight, reach, light) => {
-                let shadePeer = byCell.get(cell)
-                if (!shadePeer) {
-                    shadePeer = createPeerShadow()
-                    byCell.set(cell, shadePeer)
-                }
-                const shaded = float(0).toVar()
-                If(sheet.add(rock).greaterThan(0), () => {
-                    shaded.assign(shadePeer(cell, point, toLight, reach, float(light), sheet, rock))
-                })
-                return shaded
+        return (cell, point, toLight, reach, light) => {
+            let shadePeer = byCell.get(cell)
+            if (!shadePeer) {
+                shadePeer = createPeerShadow()
+                byCell.set(cell, shadePeer)
+            }
+            const shaded = float(0).toVar()
+            If(enabled.greaterThan(0), () => {
+                shaded.assign(shadePeer(cell, point, toLight, reach, float(light)))
             })
+            return shaded
         }
     }
 
-    type Slot = typeof slots[number]
+    const syncPeers = (receiver: Slot): void => {
+        const peers = slots.filter((caster) => caster !== receiver && caster.ring?.on)
+        // Key encodes every caster choice baked into peerShadows; keeping it when solo lets a return skip rebuilds.
+        const key = peers.map(({ index, ring }) => index + (isRocky(ring!.style) ? 'rock' : ring!.style)).join()
+        if (key && receiver.peerKey !== key) {
+            receiver.peerKey = key
+            receiver.scene.peerShadows = peers.map((caster) => peerShadow(caster, receiver, caster.ring!.style))
+        }
+        if (receiver.ring && isRocky(receiver.ring.style)) receiver.rubble.setPeers(peersEnabled)
+    }
     const visible = ({ ring, index }: Slot): boolean => !!ring?.on && !ringHidden && (only === undefined || only === index)
     const shown = (): boolean => slots.some(visible)
-    const meshesNow = ({ ring, shader }: Slot) => ring && !isRocky(ring.style) ? shader.meshes(ring.style) : null
+    const meshesNow = ({ ring, shader }: Slot) => ring?.on && !isRocky(ring.style) ? shader.meshes(ring.style, peersEnabled) : null
     const syncVisibility = (): void => {
         for (const slot of slots) {
             const { ring, shader } = slot
@@ -158,7 +168,8 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             for (const pair of shader.all()) {
                 if (!pair.view.parent) {
                     pair.view.renderOrder = 1
-                    object.add(pair.view, pair.shadow)
+                    object.add(pair.view)
+                    if (!pair.shadow.parent) object.add(pair.shadow)
                 }
                 pair.view.visible = pair === current && visible(slot)
                 pair.shadow.visible = false
@@ -182,6 +193,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         const states = builds.get(material) ?? new WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>()
         builds.set(material, states)
         const state = states.get(renderer)
+        if (!state || state === 'building') pending.set(material, renderer)
         if (state) return state === 'ready'
         states.set(renderer, 'building')
         const { depth: depthWas } = renderer
@@ -199,6 +211,8 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             }, () => {
                 states.set(renderer, 'failed')
                 revision += 1
+            }).finally(() => {
+                if (pending.get(material) === renderer) pending.delete(material)
             })
             hold(mesh, done)
         } finally {
@@ -237,10 +251,13 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         object,
         set: (next) => {
             if (next.length > MAX_RINGS) throw new RangeError('Too many rings.')
+            // Isolating a layer hides the other rings but keeps their shadows.
+            peersEnabled = next.filter((ring) => ring.on).length > 1
             for (const slot of slots) {
                 slot.ring = next[slot.index]
                 slot.shadowMaps = null
             }
+            for (const slot of slots) if (slot.ring?.on) syncPeers(slot)
             revision += 1
             syncVisibility()
             for (const { ring, rubble } of slots) {
@@ -272,7 +289,15 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         },
         present: () => slots.some(({ ring }) => ring !== undefined),
         shown,
+        warmMesh: (style) => {
+            if (peersEnabled || isRocky(style)) return null
+            const { view } = slots[0]!.shader.meshes(style, false)
+            if (!view.parent) syncVisibility()
+            return view
+        },
+        shadowPending: () => pending.size > 0,
         prepareFrame: (renderer, camera, side, live, windowCells) => {
+            if (live) pending.clear()
             rig.ringShadowSide.value = 0
             const active = slots.flatMap((slot) => slot.ring?.on ? [{ spec: slot.ring, slot }] : [])
             if (active.length === 0) return
@@ -295,7 +320,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             globe.scale.setScalar(cells / art + 1)
             const stretch = clock.live ? liveStretch(span) : 1
             for (const caster of slots) {
-                for (const { rock, sheet } of caster.castsTo) rock.value = sheet.value = 0
+                for (const enabled of caster.castsTo) enabled.value = 0
             }
             const masks: Mesh[] = []
             for (const { spec, slot } of active) {
@@ -332,12 +357,11 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                         slot.shadowMaps = view ? { renderer, key } : null
                     }
                     masks.push(shadow.resolve)
-                    for (const index of peers) slot.castsTo[index]!.rock.value = 1
                 } else {
-                    for (const index of peers) slot.castsTo[index]!.sheet.value = 1
                     const shadow = meshesNow(slot)?.shadow
                     if (shadow && (!live || shadowReady(renderer, camera, shadow))) masks.push(shadow)
                 }
+                for (const index of peers) slot.castsTo[index]!.value = 1
             }
             if (masks.length === 0) return
             castShadow(renderer, camera, side, masks)

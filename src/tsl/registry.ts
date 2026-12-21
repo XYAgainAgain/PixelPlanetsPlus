@@ -9,6 +9,8 @@ import { DEFAULT_KNOBS, coverThreshold, shownCover, type LayerTuning, type Plane
 import { SPHERE_CENTER_SLOPE, discTurns, layerPhasePerQuad, surfaceX, type UF } from './common'
 import { trimDisc } from './discMesh'
 import { createAtmosphereLayer, createAtmosphereUniforms } from './layers/atmosphereLayer'
+import { seededAsh } from './ashSpec'
+import { createVentAsh } from './layers/ventAsh'
 import {
     DEFAULT_DITHER, DEFAULT_LOOK, DITHER_MODES, MAX_LIGHTS, defaultLight, writeLightRig,
     type DitherMode, type LightRig, type LightSource, type PlanetLook,
@@ -28,7 +30,7 @@ import {
 } from './planets/legacyRingedGasGiant'
 import { createIceWorld, reseedIceWorld, setIceWorldCustomTime, updateIceWorldTime } from './planets/iceWorld'
 import { createIslands, reseedIslands, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
-import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWorldTime } from './planets/lavaWorld'
+import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWorldTime, type LavaWorldUniforms } from './planets/lavaWorld'
 import { createLegacyAsteroid, legacyAsteroidMetadata, reseedLegacyAsteroid, setLegacyAsteroidCustomTime, updateLegacyAsteroidTime } from './planets/legacyAsteroid'
 import { createNoAtmosphere, reseedNoAtmosphere, setNoAtmosphereCustomTime, updateNoAtmosphereTime } from './planets/noAtmosphere'
 import { createPulsar, pulsarMetadata } from './planets/pulsar'
@@ -90,6 +92,7 @@ export interface PlanetRuntime {
     spinPhase?: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => number
     setLayerVisible: (index: number, visible: boolean) => void
     palette: PaletteController
+    ashLayer: () => { readonly colors: readonly string[], readonly visible: boolean } | null
     /* Grows with every picture change except pixels, rotation, or time */
     revision: () => number
     // Only on a body that turns in 3D under a drag, where dragPhase and phasePerQuad don't apply
@@ -122,6 +125,7 @@ interface CommonUniforms {
 
 interface CreatedPlanet<U> {
     uniforms: U
+    ashPlanet?: LavaWorldUniforms
     // One object per entry in the metadata's layers
     buildLayers: () => Object3D[]
     // forSeed returns a threshold: 1 − cover
@@ -159,7 +163,7 @@ const meshesOf = (layer: Object3D): Mesh[] => {
 const STILL_PHASE_PER_QUAD = layerPhasePerQuad(PLANETS.islands.layers[1])
 
 // 4 decimals, as links carry
-const standingLight = (metadata: PlanetValues): LightSource => {
+export const standingLight = (metadata: PlanetValues): LightSource => {
     const [x, y] = metadata.layers[0]!.lightOrigin ?? [0.5, 0.5]
     const local = (value: number): number => Math.round((value - 0.5) * 1e4) / 1e4
     return defaultLight([local(x), local(y)])
@@ -232,9 +236,16 @@ const runtime = <U extends CommonUniforms>(
         }
         : created.paletteForSeed
     const surfaceSlotCount = paletteGroups.reduce((sum, group) => sum + group.length, 0)
+    let ash: ReturnType<typeof createVentAsh> | null = null
     const palette = createPaletteController(
         metadata.name, rootSeed,
-        allPaletteGroups.map((targets) => targets.map(({ read, write }) => ({ read, write: revises(write) }))),
+        allPaletteGroups.map((targets) => targets.map(({ read, write }) => ({
+            read,
+            write: revises((color) => {
+                write(color)
+                ash?.recolor()
+            }),
+        }))),
         paletteForSeed,
         atmosphereUniforms ? surfaceSlotCount : undefined,
     )
@@ -268,6 +279,28 @@ const runtime = <U extends CommonUniforms>(
     let currentSeed = rootSeed
     let pinnedCover: number | null = null
     let knobsSet = DEFAULT_KNOBS
+    let ashBase = seededAsh(type, rootSeed)
+    const syncAsh = (stale = false): void => {
+        if (!created.ashPlanet) return
+        const settings = { ...ashBase, ...knobsSet.ash }
+        if (ash && (!settings.on || stale)) {
+            const outgoing = ash.mesh
+            ash = null
+            outgoing.removeFromParent()
+            afterBuilds([outgoing], () => {
+                outgoing.geometry.dispose()
+                outgoing.material.dispose()
+            })
+        }
+        if (!settings.on) return
+        if (!ash) {
+            ash = createVentAsh(created.ashPlanet, currentSeed)
+            ash.mesh.renderOrder = layers.length * 2 - 1
+            group.add(ash.mesh)
+        }
+        ash.set(settings)
+        ash.update(knobsSet.tip)
+    }
     const ring = metadata.ringHost && rig ? createRingSystem({
         rig,
         span: stillSpan(type),
@@ -330,22 +363,41 @@ const runtime = <U extends CommonUniforms>(
         metadata,
         reseed: revises((seed: number) => {
             reseed(created.uniforms, seed)
-            if (tuning.setSeed(seed)) rebuild()
+            const stale = tuning.setSeed(seed)
+            if (stale) rebuild()
             palette.setSeed(seed)
             currentSeed = seed
+            ashBase = seededAsh(type, seed)
+            ash?.reseed(seed)
+            if (ash && stale && created.ashPlanet) {
+                const outgoing = ash.mesh
+                outgoing.removeFromParent()
+                afterBuilds([outgoing], () => {
+                    outgoing.geometry.dispose()
+                    outgoing.material.dispose()
+                })
+                ash = createVentAsh(created.ashPlanet, currentSeed)
+                ash.mesh.renderOrder = layers.length * 2 - 1
+                ash.set({ ...ashBase, ...knobsSet.ash })
+                ash.update(knobsSet.tip)
+                group.add(ash.mesh)
+            }
             applyCover()
             created.settle?.()
         }),
         updateTime: (time) => {
             updateTime(created.uniforms, time, pivot())
+            ash?.update(knobsSet.tip)
             ring?.setLiveTime(time)
         },
         setExportPhase: (phase) => {
-            setExportPhase(created.uniforms, phase, pivot())
+            setExportPhase(created.uniforms, ash?.mesh.visible ? phase - Math.floor(phase) : phase, pivot())
+            ash?.update(knobsSet.tip)
             ring?.setLoopPhase(phase)
         },
         setStillPhase: (phase) => {
             (created.stillOnCustomTime ? setExportPhase : updateTime)(created.uniforms, phase, pivot())
+            ash?.update(knobsSet.tip)
             if (created.stillOnCustomTime) ring?.setLoopPhase(phase)
             else ring?.setLiveTime(phase)
         },
@@ -366,6 +418,7 @@ const runtime = <U extends CommonUniforms>(
             const stale = tuning.set(knobs, settled)
             created.settle?.()
             syncAtmosphere(atmosphereActive(type, knobs))
+            syncAsh(stale)
             ring?.set(knobs.rings ?? [])
             if (stale) rebuild()
         }),
@@ -398,6 +451,7 @@ const runtime = <U extends CommonUniforms>(
             onLayerVisibilityChange(index, visible)
         }),
         palette,
+        ashLayer: () => ash && { colors: ash.colors, visible: ash.mesh.visible },
         revision: () => revision + (created.solid?.revision() ?? 0) + (created.revision?.() ?? 0) + (ring?.revision() ?? 0),
         ...(created.solid && { solid: created.solid }),
         ...((created.prepareFrame || ring) && {
@@ -411,7 +465,7 @@ const runtime = <U extends CommonUniforms>(
         knobs: () => knobsSet,
         dispose: () => {
             group.removeFromParent()
-            const extra = atmoMesh ? [atmoMesh] : []
+            const extra = [...(atmoMesh ? [atmoMesh] : []), ...(ash ? [ash.mesh] : [])]
             const ringMeshes: Mesh[] = []
             ring?.object.traverse((object) => { if (object instanceof Mesh) ringMeshes.push(object) })
             afterBuilds([...meshes, ...extra, ...ringMeshes], () => {
@@ -472,7 +526,7 @@ export const PLANET_FACTORIES = [
     } },
     { metadata: PLANETS.lavaWorld, create: (seed: number) => {
         const p = createLavaWorld(seed)
-        return runtime(PLANETS.lavaWorld, p, reseedLavaWorld, updateLavaWorldTime, setLavaWorldCustomTime,
+        return runtime(PLANETS.lavaWorld, { ...p, ashPlanet: p.uniforms }, reseedLavaWorld, updateLavaWorldTime, setLavaWorldCustomTime,
             [uniformTargets(p.uniforms.land.colors), uniformTargets(p.uniforms.craters.colors), uniformTargets(p.uniforms.lavaRivers.colors)], seed)
     } },
     { metadata: PLANETS.noAtmosphere, create: (seed: number) => {

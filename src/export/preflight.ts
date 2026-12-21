@@ -1,4 +1,5 @@
 import { TEXTURE_CEILING } from '../gpu'
+import { seededAsh } from '../tsl/ashSpec'
 import type { PlanetKnobs } from '../tsl/settings'
 import { isRocky } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
@@ -101,7 +102,9 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
     const outputBytes = outputPixels * 4
     // Hidden layers count too, so the estimate is an upper bound
     const ringPass = ringsOf(PLANETS[request.recipe.celestialType], request.recipe.knobs).filter((ring) => ring.on).length
-    const layerPasses = request.includeLayers ? PLANETS[request.recipe.celestialType].layers.length + ringPass : 0
+    const ashPass = request.recipe.celestialType === 'lavaWorld'
+        && ({ ...seededAsh('lavaWorld', request.recipe.seed), ...request.recipe.knobs?.ash }).on ? 1 : 0
+    const layerPasses = request.includeLayers ? PLANETS[request.recipe.celestialType].layers.length + ashPass + ringPass : 0
     const packageImages = format === 'scene-package' ? SCENE_PACKAGE_BASE_PASSES.length + layerPasses : 1
     const passBufferBytes = format === 'scene-package' ? outputBytes * packageImages : 0
     const renderTargetBytes = canonical * canonical * 4

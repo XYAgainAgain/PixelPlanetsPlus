@@ -7,6 +7,7 @@ import {
     DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, type DitherMode, type LightSource, tipLimits,
 } from '../tsl/settings'
 import { atmosphereActive, canHaveAtmosphere, defaultAtmosphere, seededAtmosphere } from '../tsl/atmosphereSpec'
+import { seededAsh } from '../tsl/ashSpec'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { CURVED_KEYS, CURVES, PALETTES, SEEDED_FIT, ringsFit, seededRing, standingRing } from '../tsl/ring/spec'
@@ -68,6 +69,12 @@ const roundTrip = (source: SharedWorld): string => {
 
 const light = (position: readonly [number, number], edits: Partial<LightSource> = {}): LightSource =>
     ({ position, color: '#ffffff', intensity: 1, focus: 20, falloff: 0.5, on: true, ...edits })
+
+it('round-trips Lava World ash overrides and omits the other seeded fields', () => {
+    const ash = { amount: 0.41, count: 1, height: 0.3, hidden: true }
+    roundTrip(world('lavaWorld', 42, { knobs: { ...DEFAULT_KNOBS, ash } }))
+    roundTrip(world('lavaWorld', 42, { knobs: { ...DEFAULT_KNOBS, ash: { on: !seededAsh('lavaWorld', 42).on } } }))
+})
 const THREE_LIGHTS = [
     light([-0.2134, -0.1987], { color: '#ffe2b0', intensity: 1.35, focus: 45 }),
     light([0.3821, 0.1604], { color: '#ff9a3c', intensity: 0.8, focus: 60 }),

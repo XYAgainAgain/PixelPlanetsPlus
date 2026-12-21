@@ -14,6 +14,7 @@ export interface LayerListOptions {
     /* Whether a locked card holds the colors */
     readonly colorsLocked: () => boolean
     readonly atmosphereShown: () => boolean
+    readonly setAshVisible: (visible: boolean) => void
 }
 
 export interface LayerList {
@@ -25,12 +26,13 @@ export interface LayerList {
 const layerName = (node: string): string => node.replace(/(?<=[a-z])(?=[A-Z0-9])/g, ' ')
 
 export const createLayerList = ({
-    picker, planet, onEdit, onVisibilityChange, colorsLocked, atmosphereShown,
+    picker, planet, onEdit, onVisibilityChange, colorsLocked, atmosphereShown, setAshVisible,
 }: LayerListOptions): LayerList => {
     const list = $('layer-options')
     const template = $<HTMLTemplateElement>('layer-row')
     const shown = $('layers-shown')
     let swatches: { readonly button: HTMLButtonElement, readonly name: string }[] = []
+    let ashSwatches: HTMLElement[] = []
 
     const activeColors = (): string[] => {
         const all = planet().palette.colors().map((color) => color.toHex())
@@ -45,6 +47,13 @@ export const createLayerList = ({
         swatches.forEach(({ button, name }, index) => {
             paintSwatch(button, name, colors[index] ?? '#000000')
             button.disabled = locked
+        })
+        const ash = planet().ashLayer()
+        ashSwatches.forEach((swatch, index) => {
+            const hex = ash?.colors[index]
+            if (!hex) return
+            swatch.style.setProperty('--swatch', hex)
+            swatch.title = hex
         })
     }
 
@@ -77,13 +86,16 @@ export const createLayerList = ({
     }
 
     const showCount = (): void => {
-        const { group, metadata } = planet()
+        const { group, metadata, ashLayer } = planet()
         const menu = metadata.layerMenu ?? metadata.layers.map((_, index) => index)
-        shown.hidden = menu.length === 0
-        shown.textContent = `${menu.filter((index) => group.children[index]?.visible ?? true).length}/${menu.length} On`
+        const ash = ashLayer()
+        const total = menu.length + Number(ash !== null)
+        const visible = menu.filter((index) => group.children[index]?.visible ?? true).length + Number(ash?.visible ?? false)
+        shown.hidden = total === 0
+        shown.textContent = `${visible}/${total} On`
     }
 
-    const createRow = (name: string, slots: number, layer: number | null, labels: readonly string[] = []): HTMLElement => {
+    const createRow = (name: string, slots: number, layer: number | 'ash' | null, labels: readonly string[] = []): HTMLElement => {
         const row = (template.content.cloneNode(true) as DocumentFragment).firstElementChild as HTMLElement
         const eye = part(row, 'eye', HTMLButtonElement)
         const group = part(row, 'swatches', HTMLElement)
@@ -95,11 +107,22 @@ export const createLayerList = ({
             return row
         }
         eye.ariaLabel = `${name} layer`
-        eye.ariaPressed = String(planet().group.children[layer]?.visible ?? true)
+        eye.ariaPressed = String((layer === 'ash' ? planet().ashLayer()?.visible : planet().group.children[layer]?.visible) ?? true)
+        if (layer === 'ash') {
+            ashSwatches = ['Ash', 'Smoke', 'Ember'].map((label) => {
+                const swatch = document.createElement('span')
+                swatch.className = 'ui-swatch'
+                swatch.setAttribute('role', 'img')
+                swatch.ariaLabel = label
+                return swatch
+            })
+            group.append(...ashSwatches)
+        }
         eye.addEventListener('click', () => {
             const visible = eye.ariaPressed !== 'true'
             eye.ariaPressed = String(visible)
-            planet().setLayerVisible(layer, visible)
+            if (layer === 'ash') setAshVisible(visible)
+            else planet().setLayerVisible(layer, visible)
             showCount()
             onVisibilityChange()
             onEdit(true)
@@ -110,12 +133,14 @@ export const createLayerList = ({
     const rebuild = (): void => {
         picker.close()
         swatches = []
+        ashSwatches = []
         const { metadata, palette } = planet()
         // Palette order: each layer's colors, then its dark colors.
         const rows = metadata.layers.map(({ node, colors, darkColors }, index) => createRow(
             layerName(node), colors.length + (darkColors?.length ?? 0), metadata.layerMenu?.includes(index) === false ? null : index,
             node === 'Pulsar' ? SLOTS : []))
         const extra = palette.colors().length - swatches.length
+        if (planet().ashLayer()) rows.push(createRow('Ash & Smoke', 0, 'ash'))
         if (extra > 0 && atmosphereShown()) rows.push(createRow('Atmosphere', extra, null))
         list.replaceChildren(...rows)
         showCount()

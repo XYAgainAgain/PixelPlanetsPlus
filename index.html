@@ -13,6 +13,7 @@
     <link href="css/theme.css" rel="stylesheet" type="text/css">
     <link href="css/pg-tailwind.css" rel="stylesheet" data-pg-only>
     <link rel="stylesheet" href="./src/app.css">
+    <link rel="stylesheet" href="./src/ui/loading.css">
     <script type="module" src="./src/main.ts"></script>
 </head>
 <body>
@@ -20,6 +21,14 @@
 
     <!-- Icons: <svg class="ui-icon"><use href="#icon-name"></use></svg> -->
     <svg width="0" height="0" class="absolute" aria-hidden="true">
+        <symbol id="loading-world" viewBox="0 0 24 18" shape-rendering="crispEdges">
+            <path fill="var(--color-accent)" d="M9 2h6v1h2v2h1v2h1v5h-1v1h-1v2h-2v1H9v-1H7v-2H6v-2H5V7h1V5h1V3h2z"></path>
+            <path fill="var(--color-accent-bright)" d="M9 2h6v1h1v2h-3v1H9v2H6V5h1V3h2z"></path>
+            <path fill="var(--color-accent-deep)" d="M17 6h1v1h1v5h-1v1h-1v2h-2v1H9v-1H8v-1h5v-1h2v-2h1V9h1z"></path>
+            <path fill="var(--color-void)" d="M8 8h1v2H8zm5-1h1v2h-1zm-3 2h2v1h-2z"></path>
+            <path fill="var(--color-spark)" d="M5 11v1H4v1H3v1h4v-1h4v-1h3v-1h3v-1h2V9h2V8h1V7h-2V6h3v1h1v2h-2v1h-2v1h-2v1h-2v1h-3v1h-3v1H7v1H1v-1H0v-1h1v-1h1v-1h1v-1z"></path>
+            <path fill="var(--color-ink)" d="M2 3h1V2h1v1h1v1H4v1H3V4H2zm18-2h1v1h-1zm1 13h1v1h1v1h-1v1h-1v-1h-1v-1h1z"></path>
+        </symbol>
         <symbol id="icon-dice" viewBox="0 0 16 16"><path d="M2 1h12v1h1v12h-1v1H2v-1H1V2h1zM3 3v10h10V3z" fill-rule="evenodd"></path><path d="M5 5h2v2H5zM9 5h2v2H9zM5 9h2v2H5zM9 9h2v2H9z"></path></symbol>
         <symbol id="icon-link" viewBox="0 0 16 16"><path d="M10 1h3v1H10zM9 2h5v1H9zM8 3h3v1H8zM13 3h2v1H13zM9 4h1v1H9zM13 4h2v1H13zM12 5h3v1H12zM5 6h4v1H5zM11 6h3v1H11zM4 7h3v1H4zM10 7h3v1H10zM3 8h3v1H3zM7 8h1v1H7zM9 8h3v1H9zM2 9h3v1H2zM6 9h5v1H6zM1 10h3v1H1zM1 11h2v1H1zM6 11h1v1H6zM1 12h2v1H1zM5 12h3v1H5zM2 13h5v1H2zM3 14h3v1H3z"></path></symbol>
         <symbol id="icon-check" viewBox="0 0 16 16"><path d="M2 8h2v2H2zM4 10h2v2H4zM6 8h2v2H6zM8 6h2v2H8zM10 4h2v2h-2zM12 2h2v2h-2z"></path></symbol>
@@ -38,7 +47,10 @@
             <div id="canvas-stack" class="absolute inset-0">
                 <canvas id="star-layer" hidden aria-hidden="true"></canvas>
             </div>
-            <p id="stage-placeholder" class="stage-placeholder">a tiny world will spin here soon</p>
+            <p id="stage-placeholder" class="stage-placeholder loading-start" role="status" aria-atomic="true">
+                <svg class="loading-world" width="96" height="72" aria-hidden="true"><use href="#loading-world"></use></svg>
+                <span id="loading-start-text">a tiny world will spin here soon</span>
+            </p>
             <p id="fps" class="stage-chip ui-frame">FPS: 0</p>
             <div id="stage-zoom" class="stage-zoom ui-frame" role="group" aria-label="Stage zoom">
                 <button id="zoom-out" type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-tip="zoomOut" aria-label="Zoom out">−</button>
@@ -48,6 +60,10 @@
                 <button id="zoom-reset" type="button" class="ui-btn ui-btn--sm" data-tip="zoomReset" disabled>Reset</button>
             </div>
             <div id="stage-notes" class="stage-notes">
+                <p id="loading-chip" class="stage-note ui-frame loading-chip" role="status" aria-atomic="true" hidden>
+                    <svg class="loading-world" width="24" height="18" aria-hidden="true"><use href="#loading-world"></use></svg>
+                    <span id="loading-chip-text"></span>
+                </p>
                 <p id="build-note" class="stage-note ui-frame" role="status" hidden></p>
                 <div id="link-note" class="stage-note ui-frame" role="status" hidden>
                     <span id="link-note-text"></span>
@@ -463,6 +479,46 @@
                                     <input id="atmosphere" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
                                 </div>
                                 <p id="atmosphere-hint" class="ui-hint" hidden>This type has no atmosphere</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-option">
+                                    <label class="ui-label" for="ash-on">Ash &amp; Smoke</label>
+                                    <button id="ash-tip" type="button" class="ui-tip" data-tip="ash" aria-label="About Ash and Smoke">?</button>
+                                    <input id="ash-on" class="ui-switch" type="checkbox" role="switch" disabled autocomplete="off">
+                                </div>
+                                <p id="ash-hint" class="ui-hint">Only Lava World has vents</p>
+                            </div>
+                            <div id="ash-sliders" class="space-y-3" hidden>
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="ash-amount">Amount</label>
+                                        <button type="button" class="ui-tip" data-tip="ash-amount" aria-label="About Amount">?</button>
+                                        <output id="ash-amount-value" class="ui-readout" for="ash-amount">0.88</output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="lava">
+                                        <input id="ash-amount" type="range" min="0" max="1" step="0.01" value="0.88" autocomplete="off">
+                                    </div>
+                                </div>
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="ash-count">Vent Count</label>
+                                        <button type="button" class="ui-tip" data-tip="ash-count" aria-label="About Vent Count">?</button>
+                                        <output id="ash-count-value" class="ui-readout" for="ash-count">7</output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="lava">
+                                        <input id="ash-count" type="range" min="1" max="8" step="1" value="7" autocomplete="off">
+                                    </div>
+                                </div>
+                                <div class="ui-field">
+                                    <div class="ui-row">
+                                        <label class="ui-label" for="ash-height">Plume Height</label>
+                                        <button type="button" class="ui-tip" data-tip="ash-height" aria-label="About Plume Height">?</button>
+                                        <output id="ash-height-value" class="ui-readout" for="ash-height">0.20</output>
+                                    </div>
+                                    <div class="ui-slider" data-planet="lava">
+                                        <input id="ash-height" type="range" min="0.05" max="0.30" step="0.01" value="0.20" autocomplete="off">
+                                    </div>
+                                </div>
                             </div>
                             <div class="ui-field">
                                 <div class="ui-row">

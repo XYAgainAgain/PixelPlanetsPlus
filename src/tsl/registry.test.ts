@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Color } from '../palette'
+import { seededAsh } from './ashSpec'
+import { projectVent } from './layers/ventAsh'
 import { ATMOSPHERE_ALPHAS, ATMOSPHERE_ODDS, canHaveAtmosphere, seededAtmosphere } from './atmosphereSpec'
 import { DEFAULT_KNOBS, KNOB_LIMITS, coverThreshold, createLayerTuning, shownCover } from './knobs'
 import { createPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
@@ -18,6 +20,53 @@ import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, 
 import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
 
 describe('planet runtime', () => {
+    it('keeps the ash mesh between lava and atmosphere, updates it in place, and removes it when off', () => {
+        const knobs = { ...DEFAULT_KNOBS, atmosphere: true, ash: { on: true } }
+        const planet = createPlanet('Lava World', 42, knobs)
+        const find = (name: string) => planet.group.children.find((child) => child.name === name)!
+        const ash = find('Ash & Smoke')
+        expect(ash.renderOrder).toBeGreaterThan(4)
+        expect(ash.renderOrder).toBeLessThan(find('Atmosphere').renderOrder)
+        planet.setKnobs({ ...knobs, ash: { on: true, amount: 0.5, hidden: true } })
+        expect(find('Ash & Smoke')).toBe(ash)
+        expect(planet.ashLayer()?.visible).toBe(false)
+        planet.setKnobs({ ...knobs, ash: { on: false } })
+        expect(planet.ashLayer()).toBeNull()
+        expect(ash.parent).toBeNull()
+        planet.dispose()
+    })
+
+    it('keeps the existing ash mesh on reseed even when the new seed has ash off', () => {
+        let offSeed = 1
+        while (seededAsh('lavaWorld', offSeed).on) offSeed += 1
+        const planet = createPlanet('Lava World', 42, { ...DEFAULT_KNOBS, ash: { on: true } })
+        const ash = planet.group.children.find((child) => child.name === 'Ash & Smoke')!
+        expect(ash).toBeDefined()
+        planet.reseed(offSeed)
+        expect(planet.group.children.find((child) => child.name === 'Ash & Smoke')).toBe(ash)
+        planet.setKnobs(DEFAULT_KNOBS)
+        expect(planet.ashLayer()).toBeNull()
+        expect(ash.parent).toBeNull()
+        planet.dispose()
+    })
+
+    it('projects vents onto the radius-0.5 sphere across tip angles', () => {
+        const samples = [
+            { x: 0, y: 0.1, phase: 0.25 },
+            { x: 0.35, y: -0.14, phase: 0.5 },
+            { x: -0.8, y: 0.12, phase: 0.75 },
+        ]
+        for (const degrees of [0, 45, 90]) {
+            for (const vent of samples) {
+                for (const cycle of [0, 0.3, 0.7]) {
+                    const [x, y, z, phase] = projectVent(vent, cycle, degrees)
+                    expect(x * x + y * y + z * z).toBeCloseTo(0.25, 12)
+                    expect(phase).toBe(vent.phase)
+                }
+            }
+        }
+    })
+
     it('keeps translucent palette slots translucent when a hex palette is applied', () => {
         for (const name of ['Archipelago World', 'Evaporite World', 'Gas Giant'] as const) {
             const planet = createPlanet(name, 1)

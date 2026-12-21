@@ -5,6 +5,9 @@ import { STAGE_HEIGHT, bodyFrameCells, bodyFrameExtent, canonicalFrameSize } fro
 import { createLiveView } from './liveView'
 import { chooseLiveWindow, chooseScreenWindow, coveredZoom, liveTargetSide, visibleCellsAtUnitZoom } from './liveWindow'
 import { createPlanet } from './tsl/registry'
+import { createPlanetCache } from './planetCache'
+import { defaultRing } from './tsl/ring/spec'
+import { defaultLight, DEFAULT_DITHER, DEFAULT_LOOK } from './tsl/lightRig'
 import { DEFAULT_KNOBS } from './tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
 
@@ -108,6 +111,147 @@ describe('live window', () => {
 })
 
 describe('live planet switches', () => {
+    it('reuses materials without bringing back edited colors, lights, dither, look, hidden layers, or rings', () => {
+        const cache = createPlanetCache()
+        const name = PLANETS.evaporite.name
+        const planet = createPlanet(name, 1, { ...DEFAULT_KNOBS, rings: [defaultRing()] })
+        const fresh = createPlanet(name, 42)
+        const layer = planet.group.children[0] as Mesh
+        const material = layer.material
+        const setDither = vi.spyOn(planet, 'setDither')
+        const setLook = vi.spyOn(planet, 'setLook')
+        planet.palette.randomize()
+        planet.lights!.set([defaultLight([0.2, 0.3])])
+        planet.setDither('bayer8')
+        planet.setLook({ drama: 0.9, tintStrength: 0.8, highlight: 0.7 })
+        planet.pixels.value = 256
+        planet.rotation.value = 0.75
+        planet.ring!.setRingHidden(true)
+        planet.setLayerVisible(2, false)
+        setDither.mockClear()
+        setLook.mockClear()
+        cache.retire(planet)
+        const next = cache.take(name, 42, DEFAULT_KNOBS)
+        expect(next).toBe(planet)
+        expect(layer.material).toBe(material)
+        expect(next.pixels.value).toBe(next.metadata.layers[0]!.pixels / next.metadata.layers[0]!.quadScale)
+        expect(next.rotation.value).toBe(0)
+        expect(setDither).toHaveBeenCalledWith(DEFAULT_DITHER)
+        expect(setLook).toHaveBeenCalledWith(DEFAULT_LOOK)
+        expect(next.palette.colors()).toEqual(fresh.palette.colors())
+        expect(next.lights!.get()).toEqual(fresh.lights!.get())
+        expect(next.group.children[2]!.visible).toBe(true)
+        expect(next.ring!.present()).toBe(false)
+        next.setKnobs({ ...DEFAULT_KNOBS, rings: [defaultRing()] })
+        expect(next.ring!.shown()).toBe(true)
+        next.dispose()
+        fresh.dispose()
+    })
+
+    it('updates a cached preview only when shader-affecting knobs change', () => {
+        const cache = createPlanetCache()
+        const first = cache.preview(PLANETS.islands, 1, { ...DEFAULT_KNOBS, atmosphere: false })!
+        expect(first.group.getObjectByName('Atmosphere')).toBeUndefined()
+        const setKnobs = vi.spyOn(first, 'setKnobs')
+        expect(cache.preview(PLANETS.islands, 1, { ...DEFAULT_KNOBS, atmosphere: false })).toBe(first)
+        expect(setKnobs).not.toHaveBeenCalled()
+        expect(cache.preview(PLANETS.islands, 1, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(first)
+        expect(setKnobs).toHaveBeenCalledOnce()
+        expect(first.group.getObjectByName('Atmosphere')).toBeDefined()
+        cache.clear()
+    })
+
+    it('refreshes LRU order on preview and never returns a disposed planet after eviction', () => {
+        const cache = createPlanetCache()
+        const first = cache.preview(PLANETS.islands, 1, DEFAULT_KNOBS)!
+        const second = cache.preview(PLANETS.terranWet, 1, DEFAULT_KNOBS)!
+        const firstDisposed = vi.spyOn(first, 'dispose')
+        const secondDisposed = vi.spyOn(second, 'dispose')
+        expect(cache.preview(PLANETS.islands, 2, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(first)
+        cache.retire(createPlanet(PLANETS.iceWorld.name, 1))
+        expect(secondDisposed).toHaveBeenCalledOnce()
+        expect(firstDisposed).not.toHaveBeenCalled()
+        cache.clear()
+    })
+
+    it('catches a synchronous compileAsync throw in warm and restores renderer state', () => {
+        const view = createLiveView(new PerspectiveCamera())
+        const planet = createPlanet(PLANETS.islands.name, 1)
+        const mesh = planet.ring!.warmMesh('bands')!
+        let target: RenderTarget | null = null
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const renderer = {
+            compileAsync: () => { throw new Error('sync boom') },
+            depth: false,
+            getRenderTarget: () => target,
+            setRenderTarget: (next: RenderTarget | null) => { target = next },
+        } as unknown as WebGPURenderer
+        try {
+            view.show(planet)
+            expect(view.warm(renderer, mesh, true)).toBeNull()
+            expect(mesh.visible).toBe(false)
+            expect(target).toBeNull()
+            expect(renderer.depth).toBe(false)
+            expect(errorSpy).toHaveBeenCalledOnce()
+        } finally {
+            errorSpy.mockRestore()
+            view.dispose()
+        }
+    })
+
+    it('evicts the oldest world and leaves checked-out materials alive on a cache clear', () => {
+        const cache = createPlanetCache()
+        const first = cache.preview(PLANETS.islands, 1, DEFAULT_KNOBS)!
+        const second = createPlanet(PLANETS.terranWet.name, 1)
+        const evicted = vi.spyOn(first, 'dispose')
+        const kept = vi.spyOn(second, 'dispose')
+        cache.retire(second)
+        cache.retire(createPlanet(PLANETS.iceWorld.name, 1))
+        expect(evicted).toHaveBeenCalledOnce()
+        expect(cache.take(second.metadata.name, 1, DEFAULT_KNOBS)).toBe(second)
+        cache.clear()
+        expect(kept).not.toHaveBeenCalled()
+        second.dispose()
+    })
+
+    it('warms a hidden ring against the depth target and joins the build when it becomes visible', async () => {
+        const view = createLiveView(new PerspectiveCamera())
+        const planet = createPlanet(PLANETS.islands.name, 1)
+        const mesh = planet.ring!.warmMesh('bands')!
+        let finish!: () => void
+        const wait = new Promise<void>((resolve) => { finish = resolve })
+        let target: RenderTarget | null = null
+        const compileAsync = vi.fn((object: Mesh) => {
+            if (object !== mesh) return Promise.resolve()
+            expect(target?.depthBuffer).toBe(true)
+            expect(mesh.visible).toBe(true)
+            return wait
+        })
+        const renderer = {
+            compileAsync, depth: false, getRenderTarget: () => target,
+            setRenderTarget: (next: RenderTarget | null) => { target = next },
+        } as unknown as WebGPURenderer
+        vi.stubGlobal('window', globalThis)
+        try {
+            view.show(planet)
+            const warm = view.warm(renderer, mesh, true)
+            expect(warm).not.toBeNull()
+            expect(mesh.visible).toBe(false)
+            expect(target).toBeNull()
+            expect(renderer.depth).toBe(false)
+            planet.setKnobs({ ...DEFAULT_KNOBS, rings: [defaultRing()] })
+            const build = view.build(renderer)
+            finish()
+            await Promise.all([warm, build])
+            await view.build(renderer)
+            expect(compileAsync.mock.calls.filter(([object]) => object === mesh)).toHaveLength(1)
+        } finally {
+            finish()
+            view.dispose()
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('retains the displayed planet’s shader resources until a replacement draws', async () => {
         const view = createLiveView(new PerspectiveCamera())
         const knobs = { ...DEFAULT_KNOBS, atmosphere: true }

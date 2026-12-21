@@ -157,6 +157,9 @@ export const createExportSession = async (
     try {
         runtime = createPlanet(planetName, recipe.seed, recipe.knobs)
         applyRecipe(runtime, recipe)
+        const ashLayerId = 'Ash & Smoke'
+        const ashMesh = runtime.group.children.find((child) => child.name === ashLayerId)
+        const ashOn = ashMesh?.visible === true
         if (runtime.solid) await abortable(abortable(runtime.solid.ready(), options.signal), context.lost)
 
         const scene = new Scene()
@@ -213,15 +216,17 @@ export const createExportSession = async (
                 const { metadata, ring } = runtime!
                 const selected = ring ? (runtime!.knobs().rings ?? []).findIndex((spec, index) => spec.on && ringLayerId(index) === layerId) : -1
                 const ringAlone = selected >= 0
-                const index = layerId === null || ringAlone
+                const ashAlone = ashOn && layerId === ashLayerId
+                const index = layerId === null || ringAlone || ashAlone
                     ? -1
                     : metadata.layers.findIndex((layer) => layer.node === layerId)
-                if (layerId !== null && !ringAlone && index < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
+                if (layerId !== null && !ringAlone && !ashAlone && index < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
                 metadata.layers.forEach((layer, childIndex) => {
                     const child = runtime!.group.children[childIndex]
                     const configured = recipe.layers.find((entry) => entry.id === layer.node)
-                    if (child) child.visible = configured?.visible === true && !ringAlone && (layerId === null || childIndex === index)
+                    if (child) child.visible = configured?.visible === true && !ringAlone && !ashAlone && (layerId === null || childIndex === index)
                 })
+                if (ashMesh) ashMesh.visible = ashOn && (layerId === null || ashAlone)
                 ring?.setRingHidden(layerId !== null && !ringAlone, ringAlone ? selected : undefined)
             },
             visibleLayerIds: () => [
@@ -229,6 +234,7 @@ export const createExportSession = async (
                     .filter((layer, index) => recipe.layers.find((entry) => entry.id === layer.node)?.visible === true
                         && runtime!.group.children[index] !== undefined)
                     .map((layer) => layer.node),
+                ...(ashOn ? [ashLayerId] : []),
                 ...(runtime!.ring ? (runtime!.knobs().rings ?? []).flatMap((ring, index) => ring.on ? [ringLayerId(index)] : []) : []),
             ],
             renderFrame: async (phase, frameOptions) => {

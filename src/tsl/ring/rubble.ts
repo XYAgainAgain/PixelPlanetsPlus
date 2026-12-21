@@ -71,7 +71,7 @@ export const createRubble = (
     // Match the sample at the top left of the planet's art pixel.
     const onGrid = (spot: NV2): NV2 => spot.add(vec2(0.5, -0.5).div(scene.pixels))
 
-    const createView = (): MeshBasicNodeMaterial => {
+    const createView = (lighting: SceneUniforms): MeshBasicNodeMaterial => {
         const material = new MeshBasicNodeMaterial({ transparent: true })
         const viewed = placed().toVar()
         const position = varying(viewed, 'vRockPosition')
@@ -106,7 +106,7 @@ export const createRubble = (
                     const distance = max(dot(normal, toLight).mul(-0.52).add(0.5), 0)
                     const toward = scene.lights[slot]!.sub(position).toVar()
                     const reach = max(length(toward), 1e-4).toVar()
-                    const shadow = peerCoverage(scene, cell, position, toward.div(reach), reach, slot)
+                    const shadow = peerCoverage(lighting, cell, position, toward.div(reach), reach, slot)
                     return distance.add(max(select(behind.greaterThan(0), umbra.mul(1.2), 0), shadow.min(1).mul(1.2)))
                 },
                 seam: 1 / PALETTE_STEPS, softest: 0.7,
@@ -119,7 +119,10 @@ export const createRubble = (
     }
 
     const shadow = createRockShadow(scene, slot, placed)
-    const material = createView()
+    const solo = createView({ ...scene, peerShadows: [] })
+    let shared: MeshBasicNodeMaterial | undefined
+    let casters: SceneUniforms['peerShadows'] | undefined
+    let material = solo
     const view = new Object3D()
     let drawn: InstancedBufferGeometry[] = []
     let written = ''
@@ -180,6 +183,16 @@ export const createRubble = (
     return {
         view,
         shadow,
+        setPeers: (peers: boolean): void => {
+            if (peers && casters !== scene.peerShadows) {
+                const old = shared
+                casters = scene.peerShadows
+                shared = createView({ ...scene })
+                if (old) afterBuilds([...meshes(), ...retiring], () => old.dispose())
+            }
+            material = peers ? shared! : solo
+            for (const mesh of view.children as Mesh[]) mesh.material = material
+        },
         release: (): void => {
             releaseInstances()
             shadow.shrink(0)
@@ -202,7 +215,8 @@ export const createRubble = (
             afterBuilds([...meshes(), ...retiring, shadow.resolve], () => {
                 for (const geometry of drawn) geometry.dispose()
                 for (const { geometry } of levels ?? []) geometry.dispose()
-                material.dispose()
+                solo.dispose()
+                shared?.dispose()
                 shadow.dispose()
                 noise?.dispose()
             })

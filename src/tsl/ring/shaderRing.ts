@@ -257,36 +257,45 @@ const createShadow = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, rin
 }
 
 /* A ring drawn per pixel in the shader. `slot` is 0–2. */
-export const createShaderRing = (scene: SceneUniforms, slot: number) => {
+export const createShaderRing = (scene: SceneUniforms, slot: number, afterBuilds: (meshes: readonly Mesh[], free: () => void) => void) => {
     const u = createUniforms()
     const styles = Object.fromEntries(Object.entries(SHADER_STYLES).map(([id, create]) => [id, create(u)])) as Record<SheetStyle, Style>
-    const built = new Map<SheetStyle, { view: Mesh, shadow: Mesh }>()
-    const ids = Object.keys(styles) as SheetStyle[]
-    const styleIndex = uniform(0)
+    const solo = { ...scene, peerShadows: [] }
+    const built = new Map<string, { view: Mesh, shadow: Mesh, peers: SceneUniforms['peerShadows'] }>()
+    const shadows = new Map<SheetStyle, Mesh>()
+    const free = (mesh: Mesh): void => {
+        mesh.geometry.dispose()
+        ;(mesh.material as MeshBasicNodeMaterial).dispose()
+    }
     let lastBraid = ''
     let lastFit = ''
     return {
-        shadePeer: (cell: NV2, point: NV3, toLight: NV3, reach: NF, enabled: NF): NF => {
-            const shade = float(0).toVar()
-            If(enabled.greaterThan(0), () => {
-                const threshold = coverThreshold(cell, scene.rig.ditherMode, slot).toVar()
-                for (const [index, id] of ids.entries()) {
-                    If(styleIndex.equal(index), () => {
-                        const { built } = walk(u, styles[id], {
-                            from: point, way: toLight, start: u.artTexel.mul(0.5), stop: reach,
-                            most: min(u.most, SHADOW_STEPS), stride: u.stride.mul(1.5), offset: float(0.5), needed: null,
-                        })
-                        shade.assign(step(threshold, float(1).sub(exp(built.negate()))))
+        shadePeer: (style: SheetStyle, cell: NV2, point: NV3, toLight: NV3, reach: NF): NF => {
+            const threshold = coverThreshold(cell, scene.rig.ditherMode, slot).toVar()
+            const { built } = walk(u, styles[style], {
+                from: point, way: toLight, start: u.artTexel.mul(0.5), stop: reach,
+                most: min(u.most, SHADOW_STEPS), stride: u.stride.mul(1.5), offset: float(0.5), needed: null,
+            })
+            return step(threshold, float(1).sub(exp(built.negate())))
+        },
+        meshes: (style: SheetStyle, peers: boolean): { view: Mesh, shadow: Mesh } => {
+            const key = peers ? style + '-peers' : style
+            let meshes = built.get(key)
+            const source = peers ? scene : solo
+            if (meshes?.peers !== source.peerShadows) {
+                if (meshes) {
+                    const { view } = meshes
+                    view.visible = false
+                    afterBuilds([view], () => {
+                        view.removeFromParent()
+                        free(view)
                     })
                 }
-            })
-            return shade
-        },
-        meshes: (style: SheetStyle): { view: Mesh, shadow: Mesh } => {
-            let meshes = built.get(style)
-            if (!meshes) {
-                meshes = { view: createView(u, scene, style, slot), shadow: createShadow(u, scene, style, slot) }
-                built.set(style, meshes)
+                const shadow = shadows.get(style) ?? createShadow(u, scene, style, slot)
+                shadows.set(style, shadow)
+                // A pending shader must keep the caster list it started with.
+                meshes = { view: createView(u, { ...source }, style, slot), shadow, peers: source.peerShadows }
+                built.set(key, meshes)
             }
             return meshes
         },
@@ -294,7 +303,6 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
         /* `fragments` is the frame's fragments across the planet, which a capped live target makes fewer than its art pixels. */
         write: (ring: RingSpec, host: Host, stretch: number, fragments: number, tiled = false): void => {
             if (isRocky(ring.style)) return
-            styleIndex.value = ids.indexOf(ring.style)
             u.tiledGlints.value = Number(tiled)
             const { along, pole } = tiltOf(ring, host)
             const half = halfHeight(ring, host)
@@ -360,12 +368,8 @@ export const createShaderRing = (scene: SceneUniforms, slot: number) => {
         },
         setPhase: (phase: number): void => { u.phase.value = phase },
         dispose: (): void => {
-            for (const pair of built.values()) {
-                for (const mesh of [pair.view, pair.shadow]) {
-                    mesh.geometry.dispose()
-                    ;(mesh.material as MeshBasicNodeMaterial).dispose()
-                }
-            }
+            for (const shadow of shadows.values()) free(shadow)
+            for (const { view } of built.values()) free(view)
         },
     }
 }
