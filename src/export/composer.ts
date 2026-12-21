@@ -25,8 +25,13 @@ import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { openingZoom } from './openingZoom'
 import { exportCompositePng } from './png'
 import { exportCompositeSvg } from './svg'
-import { isRingRefusal, preflightRenderRequest, previewRefusal, proposeFit, type PreflightLimits } from './preflight'
-import { validateSceneRecipe } from './recipe'
+import {
+    BROWSER_STILL_LIMIT, BROWSER_STILL_LIMIT_REASON, isCompositeStill, isRingRefusal,
+    compositePreviewSide, preflightRenderRequest, previewRefusal, proposeFit, type PreflightLimits,
+} from './preflight'
+import { MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS, validateSceneRecipe } from './recipe'
+import { scanStillArt } from './still'
+import { exportTileSide } from './tiles'
 import { bodyLocalToLightUv, createExportSession, lightUvToBodyLocal, type ExportFrame } from './runtime'
 import { ditherModeOf, lightsOf, sameLights, withDither, withLights } from './sceneLook'
 import { exportScenePackage } from './scenePackage'
@@ -190,7 +195,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     let previewHeld = false
     let previewBackdropCanvas: HTMLCanvasElement | null = null
     let previewBackdropKey = ''
-    let previewArt: { key: string, cells: number, box: ArtBox | null } | null = null
+    let previewArt: { key: string, cells: number, box: ArtBox | null, exact: boolean } | null = null
     let fitPending = false
     let relightQueued = false
     let relightWanted = false
@@ -281,14 +286,20 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         }
     }
 
-    const recipeFromControls = (): SceneRecipeV2 => {
+    const canvasFitsRecipe = ({ width, height }: SceneRecipeV2['canvas']): boolean =>
+        width * height <= MAX_EXPORT_PIXELS && Math.max(width, height) <= MAX_EXPORT_DIMENSION
+
+    const canvasDeviceRefusal = 'That size is too big for this device. Try a smaller canvas or a lower scale.'
+    const recipeFromControls = (canvas = canvasFromControls()): SceneRecipeV2 => {
+        if (!canvasFitsRecipe(canvas)) throw new RangeError(isCompositeStill(selectedExportFormat())
+            ? BROWSER_STILL_LIMIT_REASON : canvasDeviceRefusal)
         const framesPerSecond = format === 'gif' ? Math.min(GIF_MAX_FRAMES_PER_SECOND, integerValue('export-fps', 1)) : state.export.framesPerSecond
         return facingSuns(withDither(validateSceneRecipe({
             ...state,
             // A disabled box shows "off" without erasing the choice
             effects: chromaticInput.disabled ? state.effects : withChromaticAberration(state.effects, chromaticInput.checked),
             pixels: pixelsFromControls(),
-            canvas: { width: integerValue('export-width', 1), height: integerValue('export-height', 1) },
+            canvas,
             body: {
                 ...state.body,
                 center: [numberValue('export-body-x'), numberValue('export-body-y')],
@@ -308,6 +319,11 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 framesPerSecond,
             },
         }), ditherInput.value as DitherMode))
+    }
+
+    const recipeForFit = (): SceneRecipeV2 => {
+        const canvas = canvasFromControls()
+        return recipeFromControls(canvasFitsRecipe(canvas) ? canvas : state.canvas)
     }
 
     const exportRecipe = (recipe: SceneRecipeV2): SceneRecipeV2 =>
@@ -528,13 +544,17 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     }
 
     const admissionMessage = (result: ReturnType<typeof preflightRenderRequest>): string =>
-        result.reasons.find(isRingRefusal) ?? result.reasons.find((reason) => reason.includes('memory')) ?? result.reasons[0] ?? ''
+        result.reasons.find((reason) => reason === BROWSER_STILL_LIMIT_REASON || isRingRefusal(reason))
+        ?? result.reasons.find((reason) => reason.includes('memory')) ?? result.reasons[0] ?? ''
 
     const updateAdmission = (candidateRecipe?: SceneRecipeV2): void => {
         let selectedReasons: readonly string[] = []
         let recipe: SceneRecipeV2
         try {
-            recipe = candidateRecipe ?? recipeFromControls()
+            const canvas = canvasFromControls()
+            recipe = canvasFitsRecipe(canvas)
+                ? candidateRecipe ?? recipeFromControls(canvas)
+                : { ...(candidateRecipe ?? recipeFromControls(state.canvas)), canvas }
         } catch (error) {
             admissionOutput.textContent = visitorMessage(error, 'Those settings do not work together. Try adjusting them.')
             setHidden(admissionOutput, false)
@@ -589,7 +609,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         return previewArt?.cells === canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs) ? previewArt.box : null
     }
 
-    const previewArtFresh = (recipe: SceneRecipeV2): boolean => previewArt?.key === artKey(recipe)
+    const previewArtFresh = (recipe: SceneRecipeV2): boolean => previewArt?.exact === true && previewArt.key === artKey(recipe)
 
     const previewFrame = (recipe: SceneRecipeV2): { width: number, height: number } => {
         if (format === 'png') return { width: recipe.canvas.width, height: recipe.canvas.height }
@@ -824,15 +844,19 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         previewController = previewAbort
         let recipe: SceneRecipeV2
         try {
-            recipe = recipeFromControls()
-            state = recipe
+            const validCanvas = canvasFitsRecipe(canvasFromControls())
+            recipe = fitPending ? recipeForFit() : recipeFromControls()
+            if (validCanvas) state = recipe
             // The first preview after opening is no edit, so it must not rewrite the link.
-            if (changedSinceOpen) options.onRecipeChange(recipe, false)
+            if (changedSinceOpen && validCanvas) options.onRecipeChange(recipe, false)
             updateAdmission(recipe)
             syncLookControls(recipe)
         } catch (error) {
             fitPending = false
-            showError(visitorMessage(error, 'Those settings do not work together. Try adjusting them.'), 'preview')
+            const message = visitorMessage(error, 'Those settings do not work together. Try adjusting them.')
+            if (message === BROWSER_STILL_LIMIT_REASON || message === canvasDeviceRefusal) clearError('preview')
+            else showError(message, 'preview')
+            updateAdmission()
             download.disabled = true
             return
         }
@@ -844,8 +868,13 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             updateAdmission()
         }
         try {
+            const currentLimits = limits()
+            const cells = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs)
+            const still = isCompositeStill(selectedExportFormat())
+            const side = still ? compositePreviewSide(recipe.celestialType, recipe.pixels, currentLimits, recipe.knobs) : cells
             const structure = JSON.stringify({
                 generation: options.gpu.current().generation,
+                side,
                 celestialType: recipe.celestialType, seed: recipe.seed, pixels: recipe.pixels,
                 palette: recipe.palette, layers: recipe.layers, dither: ditherModeOf(recipe), look: recipe.look, knobs: recipe.knobs,
             })
@@ -855,17 +884,20 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 previewBody = null
                 previewStructure = structure
             }
-            const refusal = previewSession ? '' : previewRefusal(recipe.celestialType, recipe.pixels, limits(), recipe.knobs)
+            const refusal = still
+                ? cells > BROWSER_STILL_LIMIT ? BROWSER_STILL_LIMIT_REASON
+                    : side === 0 ? 'This preview needs more memory. Try fewer pixels.' : ''
+                : previewRefusal(recipe.celestialType, recipe.pixels, currentLimits, recipe.knobs)
             if (refusal) {
                 previewArt = null
-                showError(refusal, 'preview')
+                if (!still || cells <= BROWSER_STILL_LIMIT) showError(refusal, 'preview')
                 giveUpFit()
                 drawPreview(state)
                 return
             }
             if (!previewSession) {
                 if (previewAbort.signal.aborted || generation !== previewGeneration) return
-                const session = await createExportSession(recipe, options.gpu, { signal: previewAbort.signal })
+                const session = await createExportSession(recipe, options.gpu, { signal: previewAbort.signal, previewSide: side })
                 if (previewAbort.signal.aborted || generation !== previewGeneration) {
                     session.dispose()
                     return
@@ -879,6 +911,27 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             if (previewAbort.signal.aborted || generation !== previewGeneration) return
             acceptFrame(frame, recipe)
             if (fitPending) {
+                if (side < cells && !previewArtFresh(recipe)) {
+                    drawPreview(state)
+                    const tileSide = exportTileSide(currentLimits.maxTextureDimension2D)
+                    if (!tileSide) throw new Error('This device cannot render the tiles needed to fit the canvas.')
+                    previewSession.dispose()
+                    previewSession = null
+                    let box: ArtBox | null
+                    try {
+                        await options.gpu.current().queue.idle()
+                        if (previewAbort.signal.aborted || generation !== previewGeneration) return
+                        box = await scanStillArt(recipe, { gpu: options.gpu, signal: previewAbort.signal }, tileSide)
+                    } finally {
+                        if (!previewAbort.signal.aborted && generation === previewGeneration) {
+                            const restored = await createExportSession(recipe, options.gpu, { signal: previewAbort.signal, previewSide: side })
+                            if (previewAbort.signal.aborted || generation !== previewGeneration) restored.dispose()
+                            else previewSession = restored
+                        }
+                    }
+                    if (previewAbort.signal.aborted || generation !== previewGeneration) return
+                    previewArt = { key: artKey(recipe), cells, box, exact: true }
+                }
                 fitPending = false
                 applyFit()
                 return
@@ -899,7 +952,18 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     function acceptFrame(frame: ExportFrame, recipe: SceneRecipeV2): void {
         previewBody = frameCanvas(frame)
         const previous = previewArt
-        previewArt = { key: artKey(recipe), cells: frame.width, box: alphaBounds(frame.pixels, frame.width, frame.height) }
+        const key = artKey(recipe)
+        const cells = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs)
+        const exact = frame.width === cells
+        if (!exact && previous?.key === key && previous.exact) return
+        let box = alphaBounds(frame.pixels, frame.width, frame.height)
+        if (!exact && box) {
+            const scale = cells / frame.width
+            const x = Math.floor(box.x * scale)
+            const y = Math.floor(box.y * scale)
+            box = { x, y, width: Math.ceil((box.x + box.width) * scale) - x, height: Math.ceil((box.y + box.height) * scale) - y }
+        }
+        previewArt = { key, cells, box, exact }
         if (previous?.cells !== previewArt.cells || JSON.stringify(previous.box) !== JSON.stringify(previewArt.box)) updateAdmission()
     }
 
@@ -1272,7 +1336,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     function applyFit(): void {
         let recipe: SceneRecipeV2
         try {
-            recipe = recipeFromControls()
+            recipe = recipeForFit()
         } catch {
             updateAdmission()
             return
@@ -1300,7 +1364,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         changedSinceOpen = true
         let recipe: SceneRecipeV2
         try {
-            recipe = recipeFromControls()
+            recipe = recipeForFit()
         } catch {
             return
         }

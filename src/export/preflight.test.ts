@@ -4,7 +4,7 @@ declare const describe: typeof describeFunction
 declare const expect: typeof expectFunction
 declare const it: typeof itFunction
 
-import { gifKeptFrameBytes, preflightRenderRequest, previewRefusal, proposeFit } from './preflight'
+import { BROWSER_STILL_LIMIT_REASON, compositePreviewSide, gifKeptFrameBytes, preflightRenderRequest, previewRefusal, proposeFit } from './preflight'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import type { RenderRequest, SceneRecipeV2 } from './types'
@@ -40,16 +40,73 @@ const request = (overrides: Partial<SceneRecipeV2['canvas'] & { pixels: number, 
 })
 
 describe('export preflight', () => {
+    it('falls back to streaming for working or file memory at the texture ceiling', () => {
+        const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
+        for (const format of ['png', 'svg'] as const) {
+            const base = request({ width: 8192, height: 8192 }, format)
+            const solid: RenderRequest = {
+                ...base,
+                recipe: { ...base.recipe, backdrop: { base: { kind: 'solid', color: '#000000' }, stars: null } },
+            }
+            const result = preflightRenderRequest(solid, limits)
+            expect(result.admitted).toBe(true)
+            expect(result.estimate.streamedStill).toBe(true)
+            expect(preflightRenderRequest(solid, { maxTextureDimension2D: 8192 }).estimate.streamedStill).toBe(false)
+        }
+        const constrained = preflightRenderRequest(request({ width: 2048, height: 2048 }), {
+            maxTextureDimension2D: 8192, maxBlobBytes: 8 * 1024 ** 2,
+        })
+        expect(constrained.admitted).toBe(true)
+        expect(constrained.estimate.streamedStill).toBe(true)
+    })
+
+    it('tiles streamed stills when their full target or readback would exceed the memory budget', () => {
+        const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
+        for (const format of ['png', 'svg'] as const) {
+            const large = request({ pixels: 8000, width: 16000, height: 16000 }, format)
+            const result = preflightRenderRequest(large, limits)
+            expect(result.admitted).toBe(true)
+            expect(result.estimate.tileSide).toBe(512)
+        }
+        const invalid = preflightRenderRequest(request({ pixels: 8193 }), { maxTextureDimension2D: -1 })
+        expect(invalid.admitted).toBe(false)
+        expect(invalid.estimate.renderTarget.width).toBeGreaterThan(0)
+    })
+
+    it('requires a useful file budget before starting a large PNG', () => {
+        const limits = { maxTextureDimension2D: 8192, maxBlobBytes: 512 * 1024 }
+        const result = preflightRenderRequest(request({ width: 16384, height: 16384 }), limits)
+        expect(result.admitted).toBe(false)
+        expect(result.reasons[0]).toMatch(/more memory/)
+        expect(result.estimate.blobBytes).toBeGreaterThan(limits.maxBlobBytes)
+    })
+
+    it('reduces the still preview while fitting the canvas from full-resolution bounds', () => {
+        const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
+        expect(compositePreviewSide('terranWet', 15378, limits)).toBe(1024)
+        expect(compositePreviewSide('terranWet', 1300, limits)).toBe(1300)
+        expect(compositePreviewSide('terranWet', 16385, limits)).toBe(0)
+        const wide = request({ pixels: 15378 }, 'svg')
+        expect(proposeFit(wide, { x: 12, y: 1000, width: 15000, height: 12000 }, limits))
+            .toEqual({ canvas: { width: 15000, height: 12000 } })
+    })
+
     it('admits an obviously safe request', () => {
         expect(preflightRenderRequest(request(), { maxTextureDimension2D: 4096 }).admitted).toBe(true)
     })
 
-    it('caps every edge at the 8192 ceiling even when the device reports more', () => {
-        const result = preflightRenderRequest(request({ width: 8193 }), { maxTextureDimension2D: 16384 })
-        expect(result.admitted).toBe(false)
-        expect(result.reasons).toEqual(['That size is too big for this device. Try a smaller canvas or a lower scale.'])
-        expect(result.details.join(' ')).toMatch(/Output width 8193px exceeds the export ceiling of 8192px/)
-        expect(preflightRenderRequest(request({ width: 8192, height: 8192 }), { maxTextureDimension2D: 16384 }).admitted).toBe(true)
+    it('admits composite stills through 16384 and keeps Scene Packages at the texture limit', () => {
+        const limits = { maxTextureDimension2D: 16384, maxWorkingBytes: 512 * 1024 ** 2, maxBlobBytes: 512 * 1024 ** 2 }
+        for (const format of ['png', 'svg'] as const) {
+            const result = preflightRenderRequest(request({ width: 16384, height: 16384 }, format), limits)
+            expect(result.admitted).toBe(true)
+            expect(result.estimate.streamedStill).toBe(true)
+            expect(result.estimate.peakWorkingBytes).toBeLessThanOrEqual(limits.maxWorkingBytes)
+            expect(preflightRenderRequest(request({ width: 16385 }, format), limits).reasons[0]).toBe(BROWSER_STILL_LIMIT_REASON)
+        }
+        const packed = preflightRenderRequest(request({ width: 8193 }, 'scene-package'), limits)
+        expect(packed.admitted).toBe(false)
+        expect(packed.details.join(' ')).toMatch(/Output width 8193px exceeds the export ceiling of 8192px/)
     })
 
     it('answers the same for a WebGPU default-limit device and a big WebGL2 device', () => {
@@ -61,11 +118,17 @@ describe('export preflight', () => {
         }
     })
 
-    it('still honors a device limit below the ceiling', () => {
-        const result = preflightRenderRequest(request({ pixels: 2049 }), { maxTextureDimension2D: 2048 })
-        expect(result.admitted).toBe(false)
-        expect(result.reasons).toEqual(['That size is too big for this device. Try a smaller canvas or a lower scale.'])
-        expect(result.details.join(' ')).toMatch(/Canonical render-target width 2049px exceeds the export ceiling of 2048px/)
+    it('sizes the tiled allocation independently of the canonical frame and keeps the preview ceiling', () => {
+        const limits = { maxTextureDimension2D: 2048 }
+        const large = request({ pixels: 8193, width: 16384, height: 16384 }, 'svg')
+        const result = preflightRenderRequest(large, limits)
+        expect(result.admitted).toBe(true)
+        expect(result.estimate).toMatchObject({ renderTarget: { width: 512, height: 512 }, frame: { width: 8193, height: 8193 } })
+        expect(result.estimate.encoderBytes).toBeGreaterThan(8193 * 512 * 4)
+        expect(preflightRenderRequest(large, { ...limits, maxWorkingBytes: result.estimate.peakWorkingBytes - 1 }).reasons[0])
+            .toMatch(/more memory/)
+        expect(previewRefusal('terranWet', 8193, limits)).toMatch(/too big to preview/)
+        expect(preflightRenderRequest(request({ pixels: 2049 }, 'gif'), limits).admitted).toBe(false)
     })
 
     it('sizes a Ping-Pong sheet by its cells and counts every frame of a sequence packed beside it', () => {
@@ -194,7 +257,7 @@ describe('export preflight', () => {
             for (const pixels of [626, 1024, 2048]) {
                 const base = request({ width: 64, height: 64, pixels })
                 const still = preflightRenderRequest({ ...base, recipe: { ...base.recipe, celestialType: type } }, limits)
-                expect(previewRefusal(type, pixels, limits) === '').toBe(still.admitted)
+                if (!still.estimate.tileSide) expect(previewRefusal(type, pixels, limits) === '').toBe(still.admitted)
             }
         }
         expect(previewRefusal('legacyRingedGasGiant', 2048, limits)).toBe('')
@@ -207,7 +270,7 @@ describe('export preflight', () => {
         }
         const limits = { maxTextureDimension2D: 8192 }
         expect(proposeFit(zoomed(24), null, limits)).toEqual({
-            refusal: 'A fitted canvas would be 49152 × 49152 px, too big to export on this device. Try a lower zoom or fewer pixels.',
+            refusal: BROWSER_STILL_LIMIT_REASON,
         })
         expect(proposeFit(zoomed(1), { x: 10, y: 20, width: 300, height: 200 }, limits)).toEqual({ canvas: { width: 300, height: 200 } })
     })

@@ -1,5 +1,5 @@
 import {
-    AlwaysDepth, Group, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, NearestFilter, PlaneGeometry, RenderTarget,
+    AlwaysDepth, Group, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, NearestFilter, PerspectiveCamera, PlaneGeometry, RenderTarget,
     type Camera, type Object3D, type Scene, type WebGPURenderer,
 } from 'three/webgpu'
 import { Fn, depth, dot, floor, length, max, screenCoordinate, select, sqrt, vec4 } from 'three/tsl'
@@ -91,6 +91,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     let working: readonly LightSource[] = []
     let clock: { live: true, time: number } | { live: false, phase: number } = { live: true, time: 0 }
     let revision = 0
+    let shadowMaps: { renderer: WebGPURenderer, key: string } | null = null
     const builds = new WeakMap<object, WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>>()
 
     const shown = (): boolean => !!ring?.on && !ringHidden
@@ -181,6 +182,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     return {
         object,
         set: (next) => {
+            shadowMaps = null
             ring = next
             revision += 1
             syncVisibility()
@@ -197,7 +199,9 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         setLighting: (lights, look, dither) => {
             writeLightRig(scene.rig, lights, look, dither)
             // The rig packs its working lights together, so the places skip the same ones.
+            const previousCount = working.length
             working = effectiveLights(lights).map(({ light }) => light)
+            if (working.length < previousCount) shadowMaps = null
             rubble?.shadow.shrink(working.length)
         },
         setLiveTime: (time) => { clock = { live: true, time } },
@@ -219,10 +223,14 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             const cells = frameCells()
             const fragments = windowCells === undefined ? art * side / cells : art * (side / windowCells)
             const origin = (side - fragments) / 2
+            const view = !live && camera instanceof PerspectiveCamera && camera.view?.enabled ? camera.view : null
             const host = currentHost()
             scene.pixels.value = fragments
             scene.radius.value = HOST_RADIUS
-            scene.origin.value.set(origin, origin)
+            scene.origin.value.set(
+                view ? (view.fullWidth - fragments) / 2 - view.offsetX : origin,
+                view ? (view.fullHeight - fragments) / 2 - view.offsetY : origin,
+            )
             const height = rocks ? halfHeight(ring, host) : ring.width * ring.thickness + ring.scale
             scene.depth.value = Math.max(1, outerEdge(ring, host) + height) + 1
             globe.scale.setScalar(cells / art + 1)
@@ -233,7 +241,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                 rocks.write(ring, host, stretch, fragments)
                 rocks.setPhase(phase)
             } else {
-                shader.write(ring, host, stretch, fragments)
+                shader.write(ring, host, stretch, fragments, view !== null)
                 shader.setPhase(phase - Math.floor(phase))
             }
             if (!ring.on || !ring.shadow || working.length === 0) return
@@ -247,7 +255,11 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                     const maskReady = shadowReady(renderer, camera, shadow.resolve)
                     if (!mapReady || !maskReady) return
                 }
-                shadow.draw(renderer, working.length, host.pixels, live)
+                const key = view ? JSON.stringify([phase, host.pixels, host.tilt, host.tip, working.map(({ position }) => position)]) : ''
+                if (!view || shadowMaps?.renderer !== renderer || shadowMaps.key !== key) {
+                    shadow.draw(renderer, working.length, host.pixels, live)
+                    shadowMaps = view ? { renderer, key } : null
+                }
                 castShadow(renderer, camera, side, shadow.resolve)
             } else {
                 const shadow = meshesNow()?.shadow
@@ -255,7 +267,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                 castShadow(renderer, camera, side, shadow)
             }
             rig.ringShadowSide.value = fragments
-            rig.ringShadowFrom.value.set(origin, origin)
+            rig.ringShadowFrom.value.copy(scene.origin.value)
         },
         revision: () => revision,
         dispose: () => {

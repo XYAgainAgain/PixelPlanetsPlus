@@ -89,7 +89,7 @@ const parseColor = (color: string): readonly [number, number, number] => {
     return [Number.parseInt(hex.slice(0, 2), 16), Number.parseInt(hex.slice(2, 4), 16), Number.parseInt(hex.slice(4, 6), 16)]
 }
 
-const paintGradient = (output: Uint8ClampedArray, width: number, height: number, phase: number): void => {
+const gradientPixels = (phase: number): Uint8ClampedArray => {
     const pixels = new Uint8ClampedArray(GRADIENT_RESOLUTION * GRADIENT_RESOLUTION * 4)
     // One export phase spans the live gradient's full 2π rotation cycle.
     const liveTime = phase * Math.PI * 10
@@ -114,12 +114,19 @@ const paintGradient = (output: Uint8ClampedArray, width: number, height: number,
             pixels[offset + 3] = 255
         }
     }
-    for (let y = 0; y < height; y += 1) {
-        const sourceY = Math.min(GRADIENT_RESOLUTION - 1, Math.floor(y * GRADIENT_RESOLUTION / height))
+    return pixels
+}
+
+const paintGradient = (
+    output: Uint8ClampedArray, width: number, height: number, pixels: Uint8ClampedArray, startY: number, rows: number,
+): void => {
+    const source = new Uint32Array(pixels.buffer)
+    const target = new Uint32Array(output.buffer)
+    for (let y = 0; y < rows; y += 1) {
+        const sourceY = Math.min(GRADIENT_RESOLUTION - 1, Math.floor((startY + y) * GRADIENT_RESOLUTION / height))
         for (let x = 0; x < width; x += 1) {
             const sourceX = Math.min(GRADIENT_RESOLUTION - 1, Math.floor(x * GRADIENT_RESOLUTION / width))
-            const sourceOffset = (sourceY * GRADIENT_RESOLUTION + sourceX) * 4
-            output.set(pixels.subarray(sourceOffset, sourceOffset + 4), (y * width + x) * 4)
+            target[y * width + x] = source[sourceY * GRADIENT_RESOLUTION + sourceX]!
         }
     }
 }
@@ -161,6 +168,8 @@ const paintStars = (
     height: number,
     backdrop: BackdropStarsV2,
     frames: Map<string, StarFrame>,
+    startY: number,
+    rows: number,
 ): void => {
     const rng = createRng(deriveSeed(backdrop.seed, STAR_SEED_SALT))
     const count = Math.max(0, Math.round(BASE_STAR_COUNT * backdrop.density))
@@ -186,7 +195,7 @@ const paintStars = (
         const centerX = width / 2 + focal * x / distance
         const centerY = height / 2 - focal * y / distance
         const image = size < 6 ? variant.brightImage : variant.image
-        drawFrame(output, width, height, image, Math.round(centerX - size / 2), Math.round(centerY - size / 2), size,
+        drawFrame(output, width, rows, image, Math.round(centerX - size / 2), Math.round(centerY - size / 2) - startY, size,
             Math.max(0, Math.min(1, backdrop.brightness)))
     }
 }
@@ -201,24 +210,31 @@ export const createBackdropRasterizer = async (
     height: number,
     loadedFrames?: Map<string, StarFrame>,
     signal?: AbortSignal,
+    stream = false,
 ): Promise<BackdropRasterizer> => {
     const { base, stars } = backdrop
     if (base.kind === 'transparent' && !stars) {
         return { renderBand: (_startY, rowCount) => new Uint8ClampedArray(width * rowCount * 4) }
     }
-    const output = new Uint8ClampedArray(width * height * 4)
-    if (base.kind === 'solid') {
-        const color = parseColor(base.color)
-        for (let offset = 0; offset < output.length; offset += 4) {
-            output[offset] = color[0]
-            output[offset + 1] = color[1]
-            output[offset + 2] = color[2]
-            output[offset + 3] = 255
+    const color = base.kind === 'solid' ? parseColor(base.color) : null
+    const gradient = base.kind === 'gradient' ? gradientPixels(base.phase) : null
+    const frames = stars ? loadedFrames ?? await abortable(getStarFrames(), signal) : null
+    const renderBand = (startY: number, rows: number): Uint8ClampedArray => {
+        const output = new Uint8ClampedArray(width * rows * 4)
+        if (color) {
+            for (let offset = 0; offset < output.length; offset += 4) {
+                output[offset] = color[0]
+                output[offset + 1] = color[1]
+                output[offset + 2] = color[2]
+                output[offset + 3] = 255
+            }
         }
-    } else if (base.kind === 'gradient') {
-        paintGradient(output, width, height, base.phase)
+        if (gradient) paintGradient(output, width, height, gradient, startY, rows)
+        if (stars && frames) paintStars(output, width, height, stars, frames, startY, rows)
+        return output
     }
-    if (stars) paintStars(output, width, height, stars, loadedFrames ?? await abortable(getStarFrames(), signal))
+    if (stream) return { renderBand }
+    const output = renderBand(0, height)
     return {
         renderBand: (startY, rowCount) => output.slice(startY * width * 4, (startY + rowCount) * width * 4),
     }

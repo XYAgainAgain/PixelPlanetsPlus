@@ -60,17 +60,34 @@ export const composeBand = (
         : backdropRasterizer?.renderBand(startY, rowCount)
             ?? new Uint8ClampedArray(width * rowCount * 4)
     if (mode === 'background' || !body || !placement) return output
+    paintBodyBand(output, width, body, startY, rowCount, placement, mode === 'mask')
+    // Only the flattened composite carries the effect; passes stay clean for recombination and masks.
+    if (mode === 'composite') applyChromaticAberration(output, width, rowCount, effectiveChromaticAberration(recipe, width))
+    return output
+}
+
+export const paintBodyBand = (
+    output: Uint8ClampedArray,
+    width: number,
+    body: ExportFrame,
+    startY: number,
+    rowCount: number,
+    placement: BodyPlacement,
+    mask = false,
+    sourceTop = 0,
+    sourceHeight = body.height,
+): void => {
     const { left, top, size } = placement
     for (let localY = 0; localY < rowCount; localY += 1) {
         const canvasY = startY + localY
-        const sourceY = Math.floor((canvasY - top) * body.height / size)
+        const sourceY = Math.floor((canvasY - top) * sourceHeight / size) - sourceTop
         if (sourceY < 0 || sourceY >= body.height) continue
         for (let canvasX = Math.max(0, left); canvasX < Math.min(width, left + size); canvasX += 1) {
             const sourceX = Math.floor((canvasX - left) * body.width / size)
             const sourceOffset = (sourceY * body.width + sourceX) * 4
             const targetOffset = (localY * width + canvasX) * 4
             if (body.pixels[sourceOffset + 3] === 0) continue
-            if (mode === 'mask') {
+            if (mask) {
                 output[targetOffset] = 255
                 output[targetOffset + 1] = 255
                 output[targetOffset + 2] = 255
@@ -80,9 +97,6 @@ export const composeBand = (
             blendOver(output, targetOffset, body.pixels, sourceOffset)
         }
     }
-    // Only the flattened composite carries the effect; passes stay clean for recombination and masks.
-    if (mode === 'composite') applyChromaticAberration(output, width, rowCount, effectiveChromaticAberration(recipe, width))
-    return output
 }
 
 interface EncodeOptions {
@@ -91,7 +105,8 @@ interface EncodeOptions {
     height: number
     signal?: AbortSignal
     onProgress?: (progress: RenderProgress) => void
-    band: (startY: number, rowCount: number) => Uint8ClampedArray
+    band: (startY: number, rowCount: number, signal?: AbortSignal) => Uint8ClampedArray | Promise<Uint8ClampedArray>
+    maxBytes?: number
     // Reused across images and terminated by the caller; without one, each image starts and stops a worker.
     worker?: Worker
 }
@@ -102,7 +117,9 @@ export const encodePngBands = async (options: EncodeOptions): Promise<Blob> => {
     throwIfAborted(options.signal)
     const worker = options.worker ?? createPngWorker()
     const listeners = new AbortController()
+    const bandController = new AbortController()
     const chunks: BlobPart[] = []
+    let chunkBytes = 0
     let completed = 0
     let resolveEvent: (() => void) | null = null
     let rejectEvent: ((reason: unknown) => void) | null = null
@@ -139,7 +156,17 @@ export const encodePngBands = async (options: EncodeOptions): Promise<Blob> => {
     options.signal?.addEventListener('abort', abort, { once: true })
     worker.addEventListener('message', (event: MessageEvent<PngResponse>) => {
         const response = event.data
-        if (response.type === 'chunk') chunks.push(response.chunk)
+        if (response.type === 'chunk') {
+            if (pendingError) return
+            chunkBytes += response.chunk.byteLength
+            if (options.maxBytes !== undefined && chunkBytes > options.maxBytes) {
+                const error = new RangeError('This PNG exceeds the available file memory. Try a smaller canvas or lower scale.')
+                bandController.abort(error)
+                settleReject(error)
+                pendingError = error
+                post({ type: 'cancel' })
+            } else chunks.push(response.chunk)
+        }
         else if (response.type === 'error') settleReject(pngEncodingError(response.message))
         else if (response.type === 'done') {
             done = true
@@ -157,7 +184,9 @@ export const encodePngBands = async (options: EncodeOptions): Promise<Blob> => {
         for (let startY = 0; startY < options.height; startY += BAND_ROWS) {
             throwIfAborted(options.signal)
             const rowCount = Math.min(BAND_ROWS, options.height - startY)
-            const rows = options.band(startY, rowCount)
+            const rows = await options.band(startY, rowCount, bandController.signal)
+            throwIfAborted(options.signal)
+            if (pendingError) throw pendingError
             post({ type: 'band', rows, rowCount }, [rows.buffer])
             await wait()
             completed += rowCount

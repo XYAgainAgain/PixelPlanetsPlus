@@ -272,6 +272,10 @@ describe('export packaging', () => {
             .filter(index => raster[index * 4 + 3]! > 0)
 
         expect(sameBytes((await createBackdropRasterizer(backdrop, 512, 512, frames)).renderBand(0, 512), low)).toBe(true)
+        const streamed = await createBackdropRasterizer(backdrop, 512, 512, frames, undefined, true)
+        for (let y = 0; y < 512; y += 128) {
+            expect(sameBytes(streamed.renderBand(y, 128), low.subarray(y * 512 * 4, (y + 128) * 512 * 4))).toBe(true)
+        }
         expect(populated(high).length).toBeGreaterThan(populated(low).length)
         expect(populated(low).every(index => high[index * 4 + 3]! > 0)).toBe(true)
         expect(sameBytes(other, low)).toBe(false)

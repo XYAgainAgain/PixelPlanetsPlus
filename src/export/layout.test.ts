@@ -168,9 +168,12 @@ describe('export layout', () => {
         expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, ring })).toBe(canonicalFrameSize('star', 100))
         const request: RenderRequest = {
             id: 'ring', format: 'png', includeMetadata: false, includeLayers: false,
-            recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 4 } } }),
+            recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, ring: { ...ring, width: 2 } } }),
         }
-        expect(preflightRenderRequest(request, { maxTextureDimension2D: 8192 }).reasons.join()).toMatch(/With its ring/)
+        const result = preflightRenderRequest(request, { maxTextureDimension2D: 8192 })
+        expect(result.admitted).toBe(true)
+        expect(result.estimate.tileSide).toBe(512)
+        expect(preflightRenderRequest({ ...request, format: 'gif' }, { maxTextureDimension2D: 8192 }).reasons.join()).toMatch(/With its ring/)
     })
 
     it('grows the frame for thick rings across every style', () => {

@@ -1,8 +1,7 @@
 import type { ExportRunOptions, ExportRunner } from './contract'
 import { preflightRenderRequest, type PreflightLimits } from './preflight'
-import { composeBand, encodePngBands, placeRenderedBody, throwIfAborted } from './raster'
-import { createExportSession } from './runtime'
-import { createBackdropRasterizer } from './backdrop'
+import { encodePngBands, throwIfAborted } from './raster'
+import { prepareStill } from './still'
 import { exportFilename } from './filenames'
 
 export interface PngExportRunOptions extends ExportRunOptions {
@@ -18,9 +17,12 @@ const runtimeLimits = (options: ExportRunOptions): PreflightLimits => {
     }
 }
 
-export const assertPngAdmission = (request: Parameters<ExportRunner>[0], options: PngExportRunOptions): void => {
-    const result = preflightRenderRequest(request, options.preflightLimits ?? runtimeLimits(options))
+export const assertPngAdmission = (request: Parameters<ExportRunner>[0], options: PngExportRunOptions) => {
+    const limits = options.preflightLimits ?? runtimeLimits(options)
+    const maxTextureDimension2D = Math.min(limits.maxTextureDimension2D, options.gpu.current().textureLimit)
+    const result = preflightRenderRequest(request, { ...limits, maxTextureDimension2D })
     if (!result.admitted) throw Object.assign(new RangeError(result.reasons[0]), { details: result.details })
+    return result.estimate
 }
 
 export const exportCompositePng = async (
@@ -30,31 +32,24 @@ export const exportCompositePng = async (
     if (request.format !== 'png') throw new Error(`exportCompositePng cannot run ${request.format} requests.`)
     throwIfAborted(options.signal)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 0, total: 1 })
-    assertPngAdmission(request, options)
+    const estimate = assertPngAdmission(request, options)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 1, total: 1 })
-    const session = await createExportSession(request.recipe, options.gpu, { signal: options.signal })
+    const still = await prepareStill(request, options, estimate)
     try {
-        const body = await session.renderFrame(request.recipe.body.phase, {
-            requestId: request.id,
-            signal: options.signal,
-            onProgress: options.onProgress,
-        })
-        throwIfAborted(options.signal)
-        const backdrop = await createBackdropRasterizer(request.recipe.backdrop, request.recipe.canvas.width, request.recipe.canvas.height, undefined, options.signal)
-        const placement = placeRenderedBody(request.recipe, body)
         const data = await encodePngBands({
             requestId: request.id,
             width: request.recipe.canvas.width,
             height: request.recipe.canvas.height,
             signal: options.signal,
             onProgress: options.onProgress,
-            band: (startY, rowCount) => composeBand(request.recipe, body, startY, rowCount, 'composite', backdrop, placement),
+            band: still.band,
+            maxBytes: estimate.streamedStill ? estimate.blobBytes : undefined,
         })
         return {
             files: [{ filename: exportFilename(request.recipe, 'png'), mediaType: 'image/png', data }],
             warnings: [],
         }
     } finally {
-        session.dispose()
+        still.dispose()
     }
 }

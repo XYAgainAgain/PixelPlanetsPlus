@@ -41,6 +41,7 @@ export interface RenderFrameOptions {
     onProgress?: RenderProgressListener
     // Overrides the session's timing for this frame; null renders a still.
     timing?: FrameTiming | null
+    tile?: { x: number, y: number }
 }
 
 export interface ExportSession {
@@ -58,6 +59,8 @@ export interface ExportSession {
 
 export interface CreateExportSessionOptions {
     signal?: AbortSignal
+    tileSide?: number
+    previewSide?: number
     // See animationTiming in timing.ts; without it every frame is a still
     timing?: FrameTiming
 }
@@ -147,6 +150,7 @@ export const createExportSession = async (
     throwIfAborted(context.lost)
     const width = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs)
     const height = width
+    const side = options.tileSide ?? options.previewSide ?? width
     let runtime: PlanetRuntime | undefined
     let target: RenderTarget | undefined
 
@@ -162,7 +166,7 @@ export const createExportSession = async (
         runtime.group.scale.setScalar(cameraHeight / bodyFrameExtent(runtime.metadata, recipe.pixels, recipe.knobs))
         scene.add(runtime.group)
 
-        target = new RenderTarget(width, height, { depthBuffer: runtime.depthBuffer(), stencilBuffer: false })
+        target = new RenderTarget(side, side, { depthBuffer: runtime.depthBuffer(), stencilBuffer: false })
         target.texture.colorSpace = LinearSRGBColorSpace
         let disposed = false
         let disposeRequested = false
@@ -230,6 +234,8 @@ export const createExportSession = async (
                 if (disposeRequested) throw disposedError()
                 throwIfAborted(frameOptions.signal)
                 if (context.lost.aborted || gpu.current() !== context) throw lostError()
+                const { tile } = frameOptions
+                if (Boolean(tile) !== (options.tileSide !== undefined)) throw new Error('Invalid export tile request.')
                 // The queue must see device loss, so a waiter that gives up hands its slot on in order.
                 const waiting = frameOptions.signal ? AbortSignal.any([frameOptions.signal, context.lost]) : context.lost
                 const release = await context.queue.acquire(waiting)
@@ -254,7 +260,8 @@ export const createExportSession = async (
                     let broken: Mesh | null = null
                     let scoped: Promise<string | null>
                     try {
-                        activeRuntime.prepareFrame?.(renderer, camera, width, timing)
+                        if (tile) camera.setViewOffset(width, height, tile.x, tile.y, side, side)
+                        activeRuntime.prepareFrame?.(renderer, camera, side, timing, false, tile ? side : undefined)
                         renderer.setClearColor(0x000000, 0)
                         renderer.setRenderTarget(target!)
                         try {
@@ -268,7 +275,7 @@ export const createExportSession = async (
                     } finally {
                         scoped = closeScopes()
                     }
-                    const pending = renderer.readRenderTargetPixelsAsync(target!, 0, 0, width, height)
+                    const pending = renderer.readRenderTargetPixelsAsync(target!, 0, 0, side, side)
                     readbackWork = pending
                     void pending.then(release, release)
                     nudgeWhilePending(renderer, pending, context.lost)
@@ -284,9 +291,9 @@ export const createExportSession = async (
                     if (broken || gpuError !== null) {
                         throw exportRenderError(`A shader failed to build for ${planetName} (${broken?.name || 'unnamed layer'}).`, gpuError ?? undefined)
                     }
-                    const pixels = straightenReadback(readback, width, height, context.backend === 'webgl')
+                    const pixels = straightenReadback(readback, side, side, context.backend === 'webgl')
                     frameOptions.onProgress?.({ requestId: frameOptions.requestId, stage: 'render', completed: 1, total: 1 })
-                    return { width, height, pixels }
+                    return { width: side, height: side, pixels }
                 } finally {
                     if (!readbackWork) release()
                 }

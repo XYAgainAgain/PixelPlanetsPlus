@@ -1,5 +1,5 @@
 import {
-    Group, FloatType, LinearSRGBColorSpace, NearestFilter, RenderTarget, type Camera, type Mesh, type Object3D, type Scene,
+    Group, FloatType, LinearSRGBColorSpace, NearestFilter, PerspectiveCamera, RenderTarget, type Camera, type Mesh, type Object3D, type Scene,
     type WebGPURenderer,
 } from 'three/webgpu'
 import { bodyFrameCells } from '../../export/layout'
@@ -143,15 +143,16 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     }
 
     const prepareFrame = (
-        renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, _live?: boolean, windowCells?: number,
+        renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live?: boolean, windowCells?: number,
     ): void => {
         const pixels = u.pixels.value
         const fullCells = bodyFrameCells(pulsarMetadata, pixels, planetKnobs)
         const frame = fullCells / Math.max(1, pixels)
         u.frame.value = frame
         const cells = windowCells ?? fullCells
+        const tiled = !live && camera instanceof PerspectiveCamera && camera.view?.enabled
         u.texelArt.value = cells / side
-        u.ditherCropOffset.value = Math.round((fullCells - cells) * (side / cells) / 2)
+        u.ditherCropOffset.value = tiled ? 0 : Math.round((fullCells - cells) * (side / cells) / 2)
         const spec = shown()
         const { exposure, phase } = moment(timing)
         writePulsar(u, spec, seed, exposure, phase)
@@ -170,7 +171,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         let scene: Object3D = layer
         while (scene.parent) scene = scene.parent
         // Exports never wait on a build; their pipelines build inside render(), under the export's error scopes.
-        const wanted = exposure.whole && side <= bakeLimit && layer.visible && floatTargets(renderer)
+        const wanted = exposure.whole && (tiled ? fullCells : side) <= bakeLimit && layer.visible && floatTargets(renderer)
             && (!clock.live || bakeReady(renderer, camera, scene))
         u.beamsBaked.value = wanted ? 1 : 0
         if (!wanted) {

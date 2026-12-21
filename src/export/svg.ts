@@ -1,8 +1,7 @@
 import type { ExportRunner } from './contract'
 import { assertPngAdmission, type PngExportRunOptions } from './png'
-import { BAND_ROWS, composeBand, placeRenderedBody, throwIfAborted } from './raster'
-import { createExportSession } from './runtime'
-import { createBackdropRasterizer } from './backdrop'
+import { BAND_ROWS, throwIfAborted } from './raster'
+import { prepareStill } from './still'
 import { exportFilename } from './filenames'
 import { PLANETS } from '../tsl/values'
 import type { SvgWorkerResponse } from './svg.worker'
@@ -14,7 +13,9 @@ const megabytes = (bytes: number): string => {
 }
 
 export const svgTooBigMessage = (bytes: number, atLeast: boolean): string =>
-    `This picture would make ${atLeast ? 'an SVG of at least' : 'a'} ${megabytes(bytes)}${atLeast ? '' : ' SVG'}, and the limit is ${megabytes(SVG_MAX_BYTES)}. Lower Pixels, turn Dither off, or pick a plainer backdrop.`
+    `${atLeast || megabytes(bytes) === megabytes(SVG_MAX_BYTES)
+        ? `This picture exceeds the ${megabytes(SVG_MAX_BYTES)} SVG file limit.`
+        : `This picture would make a ${megabytes(bytes)} SVG. The file limit is ${megabytes(SVG_MAX_BYTES)}.`} Lower Pixels, turn Dither off, or pick a plainer backdrop.`
 
 const svgEncodingError = (details: string): Error => Object.assign(
     new Error('Something went wrong while saving the export.'),
@@ -28,11 +29,11 @@ export const exportCompositeSvg = async (
     if (request.format !== 'svg') throw new Error(`exportCompositeSvg cannot run ${request.format} requests.`)
     throwIfAborted(options.signal)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 0, total: 1 })
-    assertPngAdmission(request, options)
+    const estimate = assertPngAdmission(request, options)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 1, total: 1 })
     const { recipe } = request
     const { width, height } = recipe.canvas
-    const session = await createExportSession(recipe, options.gpu, { signal: options.signal })
+    const still = await prepareStill(request, options, estimate)
     const listeners = new AbortController()
     let worker: Worker | null = null
     try {
@@ -65,18 +66,11 @@ export const exportCompositeSvg = async (
             if (answer.type === 'too-big') throw new RangeError(svgTooBigMessage(answer.bytes, answer.atLeast))
             return answer
         }
-        const body = await session.renderFrame(recipe.body.phase, {
-            requestId: request.id,
-            signal: options.signal,
-            onProgress: options.onProgress,
-        })
         throwIfAborted(options.signal)
-        const backdrop = await createBackdropRasterizer(recipe.backdrop, width, height, undefined, options.signal)
-        const placement = placeRenderedBody(recipe, body)
         await call({ type: 'start', width, height, maxBytes: SVG_MAX_BYTES })
         for (let startY = 0; startY < height; startY += BAND_ROWS) {
             const rowCount = Math.min(BAND_ROWS, height - startY)
-            const rows = composeBand(recipe, body, startY, rowCount, 'composite', backdrop, placement)
+            const rows = await still.band(startY, rowCount)
             await call({ type: 'band', rows, rowCount }, [rows.buffer])
             options.onProgress?.({ requestId: request.id, stage: 'encode', completed: startY + rowCount, total: height })
         }
@@ -89,6 +83,6 @@ export const exportCompositeSvg = async (
     } finally {
         listeners.abort()
         worker?.terminate()
-        session.dispose()
+        still.dispose()
     }
 }

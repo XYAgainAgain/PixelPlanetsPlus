@@ -155,14 +155,14 @@ export interface BodyPlacement {
 }
 
 /* Deep-Fold's quantize samples texel corners, so a disc fills texels 1…N−1: the art sits half a texel right and down of center. */
-export function alphaBounds(pixels: ArrayLike<number>, width: number, height: number): ArtBox | null {
+export function alphaBounds(pixels: ArrayLike<number>, width: number, height: number, stride = width): ArtBox | null {
     let minX = width
     let minY = height
     let maxX = -1
     let maxY = -1
     for (let y = 0; y < height; y += 1) {
         for (let x = 0; x < width; x += 1) {
-            if (pixels[(y * width + x) * 4 + 3] === 0) continue
+            if (pixels[(y * stride + x) * 4 + 3] === 0) continue
             if (x < minX) minX = x
             if (x > maxX) maxX = x
             if (y < minY) minY = y
@@ -198,7 +198,7 @@ export function fitCanvasToArt(frameCells: number, scale: number, art: ArtBox | 
     return { width: box.width * scale, height: box.height * scale }
 }
 
-/* Moves the art by whole canvas pixels, centered in its rounding window, so a 4-decimal center lands on the same pixel below 10,000 px (exports cap at 8192). */
+/* Centers the move in the rounding window, so a 4-decimal center lands on the same pixel below 10,000 px. */
 export function nudgeNormalizedCenter(
     center: Vec2, canvasWidth: number, canvasHeight: number, deltaX: number, deltaY: number, artSpan: Vec2,
 ): Vec2 {

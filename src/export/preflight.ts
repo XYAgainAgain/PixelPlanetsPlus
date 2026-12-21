@@ -1,12 +1,18 @@
 import { TEXTURE_CEILING } from '../gpu'
 import type { PlanetKnobs } from '../tsl/settings'
+import { isRocky } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
 import { canonicalFrameSize, fitCanvasToArt, ringOf, type ArtBox } from './layout'
 import { BAND_ROWS } from './raster'
 import { SVG_MAX_BYTES, SVG_RECT_STORE_BYTES } from './svgPaths'
 import { animatedFrameCounts } from './timing'
+import { exportTileSide } from './tiles'
 import type { RenderRequest } from './types'
+
+export const BROWSER_STILL_LIMIT = 16_384
+export const BROWSER_STILL_LIMIT_REASON = 'The browser can export PNG or SVG up to 16,384 pixels per side. Try fewer pixels, a smaller canvas, or a lower scale.'
+export const isCompositeStill = (format: RenderRequest['format']): boolean => format === 'png' || format === 'svg'
 
 export interface PreflightLimits {
     // Device limit; capped at TEXTURE_CEILING
@@ -16,6 +22,8 @@ export interface PreflightLimits {
 }
 
 export interface PreflightEstimate {
+    streamedStill: boolean
+    tileSide?: number
     renderTarget: { width: number, height: number }
     frame: { width: number, height: number }
     output: { width: number, height: number, pixels: number }
@@ -63,7 +71,7 @@ export const gifKeptFrameBytes = (frameSide: number, frameCount: number): number
     return size <= GIF_KEPT_FRAMES_LIMIT ? size : 0
 }
 
-const dimensions = (request: RenderRequest): PreflightEstimate => {
+const dimensions = (request: RenderRequest, textureLimit: number, limits: PreflightLimits): PreflightEstimate => {
     const canonical = canonicalFrameSize(request.recipe.celestialType, request.recipe.pixels, request.recipe.knobs)
     const scale = request.recipe.export.scale
     const frameWidth = canonical * scale
@@ -115,22 +123,60 @@ const dimensions = (request: RenderRequest): PreflightEstimate => {
     const sheetCellPngs = sequence ? cells * pngBound(frameBytes) : 0
     const sheetFramePngs = sequence ? frames * pngBound(frameBytes) : 0
     // A stored ZIP's parts are those same arrays, so it adds nothing
-    const compressedOutputBytes = format === 'svg' ? SVG_MAX_BYTES
+    let compressedOutputBytes = format === 'svg' ? SVG_MAX_BYTES
         : format === 'gif' ? gifFileBytes
             : format === 'png-sequence' ? frames * pngBound(frameBytes) + 65_536
                 : format === 'spritesheet' ? pngBound(outputBytes) + sheetCellPngs + 65_536
                     : Math.ceil(outputBytes * packageImages * 1.01) + 65_536
-    const blobBytes = format === 'spritesheet' ? pngBound(outputBytes) + sheetFramePngs + 65_536 : compressedOutputBytes
+    let blobBytes = format === 'spritesheet' ? pngBound(outputBytes) + sheetFramePngs + 65_536 : compressedOutputBytes
     /* gifenc grows its buffer 2× below 1 MiB and 1.125× above. A resize's old plus new buffers total less than the capacity, its trimmed copy, and the end Blob. */
     const gifEncoderBytes = format === 'gif' ? Math.ceil(gifFileBytes * 1.125) + 2 * 1024 ** 2 : 0
-    const peakWorkingBytes = gpuTextureBytes + encoderBytes + gifEncoderBytes + passBufferBytes + compressedOutputBytes + blobBytes
+    const singlePeak = gpuTextureBytes + encoderBytes + compressedOutputBytes + blobBytes
+    const streamedStill = isCompositeStill(format) && (Math.max(canonical, outputWidth, outputHeight) > textureLimit
+        || singlePeak > (limits.maxWorkingBytes ?? Infinity) || blobBytes > (limits.maxBlobBytes ?? Infinity))
+    let tileSide: number | undefined
+    let targetBytes = gpuTextureBytes
+    let workBytes = encoderBytes + gifEncoderBytes
+    if (streamedStill) {
+        const ring = ringOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)
+        // Up to three light-space shadow targets, each with color and depth.
+        const rockMaps = ring?.on && ring.shadow && isRocky(ring.style) ? 3 * 1024 ** 2 * 8 : 0
+        const bandBytes = outputWidth * BAND_ROWS * 4
+        const encoding = format === 'svg' ? SVG_RECT_STORE_BYTES : bandBytes + 2 * 1024 ** 2
+        const minimumPng = Math.min(compressedOutputBytes, Math.max(65_536, Math.ceil(outputPixels * 0.01)))
+        const measure = (side: number, tiled: boolean) => ({
+            target: frameTargetBytes(request.recipe.celestialType, side, request.recipe.knobs) + rockMaps,
+            // Padded staging and readback, straightened pixels, and at most one stitched row.
+            work: (2 * Math.ceil(side / 64) * 64 + side) * side * 4
+                + (tiled ? canonical * side * 4 : 0) + 2 * bandBytes + encoding + 2 * 1024 ** 2,
+        })
+        const full = measure(canonical, false)
+        const fileReserve = format === 'png' ? 2 * minimumPng : 2 * SVG_MAX_BYTES
+        const candidate = exportTileSide(textureLimit)
+        if (candidate < canonical && (canonical > textureLimit
+            || full.target + full.work + fileReserve > (limits.maxWorkingBytes ?? Infinity))) {
+            tileSide = candidate || undefined
+        }
+        const chosen = tileSide ? measure(tileSide, true) : full
+        targetBytes = chosen.target
+        workBytes = chosen.work
+        if (format === 'png') {
+            const available = Math.floor(((limits.maxWorkingBytes ?? Infinity) - targetBytes - workBytes) / 2)
+            // The encoder enforces this reserve as chunks arrive. Compression varies with the scene.
+            blobBytes = Math.min(compressedOutputBytes, Math.max(minimumPng, Math.min(limits.maxBlobBytes ?? Infinity, available)))
+            compressedOutputBytes = blobBytes
+        }
+    }
+    const peakWorkingBytes = targetBytes + workBytes + passBufferBytes + compressedOutputBytes + blobBytes
 
     return {
-        renderTarget: { width: canonical, height: canonical },
+        streamedStill,
+        tileSide,
+        renderTarget: { width: tileSide ?? canonical, height: tileSide ?? canonical },
         frame: { width: frameWidth, height: frameHeight },
         output: { width: outputWidth, height: outputHeight, pixels: outputPixels },
-        gpuTextureBytes,
-        encoderBytes: encoderBytes + gifEncoderBytes,
+        gpuTextureBytes: targetBytes,
+        encoderBytes: workBytes,
         passBufferBytes,
         compressedOutputBytes,
         blobBytes,
@@ -139,10 +185,10 @@ const dimensions = (request: RenderRequest): PreflightEstimate => {
 }
 
 export const preflightRenderRequest = (request: RenderRequest, limits: PreflightLimits): PreflightResult => {
-    const estimate = dimensions(request)
+    const textureLimit = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
+    const estimate = dimensions(request, textureLimit, limits)
     const reasons: string[] = []
     const details: string[] = []
-    const textureLimit = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
     const deviceReason = 'That size is too big for this device. Try a smaller canvas or a lower scale.'
     const memoryReason = 'That export needs more memory than this device has. Try a smaller canvas, fewer frames, or a lower scale.'
     const reject = (reason: string, detail: string): void => {
@@ -153,18 +199,25 @@ export const preflightRenderRequest = (request: RenderRequest, limits: Preflight
     if (!Number.isInteger(textureLimit) || textureLimit < 1) {
         reject(deviceReason, `Device texture/render-target limit must be a positive integer; received ${textureLimit}.`)
     } else {
+        const canonical = estimate.frame.width / request.recipe.export.scale
         const edges: readonly [string, number][] = [
-            ['Canonical render-target width', estimate.renderTarget.width],
-            ['Canonical render-target height', estimate.renderTarget.height],
+            ['Canonical render-target width', canonical],
+            ['Canonical render-target height', canonical],
             ['Output width', estimate.output.width],
             ['Output height', estimate.output.height],
         ]
+        const still = isCompositeStill(request.format)
+        const ceiling = still ? BROWSER_STILL_LIMIT : textureLimit
         const ring = ringOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)
-        if (ring && estimate.renderTarget.width > textureLimit) {
-            reject(ringReason(estimate.renderTarget.width, textureLimit), `The ring's frame is ${estimate.renderTarget.width}px across.`)
+        if (!still && ring && canonical > textureLimit) {
+            reject(ringReason(canonical, textureLimit), `The ring's frame is ${canonical}px across.`)
+        }
+        if (still && canonical > textureLimit && !estimate.tileSide) {
+            reject('This device cannot render the tiles needed for this PNG or SVG. The browser limit is 16,384 pixels per side.',
+                `The device limit of ${textureLimit}px cannot fit an 8px dither-aligned tile.`)
         }
         for (const [label, value] of edges) {
-            if (value > textureLimit) reject(deviceReason, `${label} ${value}px exceeds the export ceiling of ${textureLimit}px.`)
+            if (value > ceiling) reject(still ? BROWSER_STILL_LIMIT_REASON : deviceReason, `${label} ${value}px exceeds the export ceiling of ${ceiling}px.`)
         }
     }
 
@@ -182,7 +235,20 @@ export const isRingRefusal = (reason: string): boolean => reason.startsWith('Wit
 const ringReason = (side: number, limit: number): string =>
     `With its ring, this planet's picture is ${side.toLocaleString('en-US')} pixels across, past this device's ${limit.toLocaleString('en-US')}. Try fewer pixels, or a closer or narrower ring.`
 
-/* '' when the composer can preview this planet. Previews render only the canonical frame. */
+export const compositePreviewSide = (
+    celestialType: PlanetTypeId, pixels: number, limits: PreflightLimits, knobs?: PlanetKnobs,
+): number => {
+    const canonical = canonicalFrameSize(celestialType, pixels, knobs)
+    const max = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
+    if (canonical > BROWSER_STILL_LIMIT || max < 1) return 0
+    const fits = (side: number): boolean => stillFrameBytes(celestialType, side, knobs) <= (limits.maxWorkingBytes ?? Infinity)
+    if (canonical <= max && fits(canonical)) return canonical
+    let side = Math.min(max, 1024)
+    while (side > 0 && !fits(side)) side = Math.floor(side / 2)
+    return side
+}
+
+/* '' when an untiled format can preview the canonical frame. */
 export const previewRefusal = (celestialType: PlanetTypeId, pixels: number, limits: PreflightLimits, knobs?: PlanetKnobs): string => {
     const side = canonicalFrameSize(celestialType, pixels, knobs)
     const limit = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
@@ -191,7 +257,7 @@ export const previewRefusal = (celestialType: PlanetTypeId, pixels: number, limi
             ? ringReason(side, limit)
             : `At ${pixels} pixels this planet is too big to preview on this device. Try fewer pixels.`
     }
-    // Counted as a still export is, so a planet PNG admits always previews
+    // The same bytes a still export counts, so an admitted still always previews
     const bytes = stillFrameBytes(celestialType, side, knobs)
     return limits.maxWorkingBytes !== undefined && bytes > limits.maxWorkingBytes
         ? `At ${pixels} pixels this planet needs more memory to preview than this device has. Try fewer pixels.`
@@ -206,7 +272,9 @@ export const proposeFit = (
     const { recipe } = request
     const canvas = fitCanvasToArt(canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs), recipe.export.scale, art)
     const fitted = { ...request, recipe: { ...recipe, canvas, body: { ...recipe.body, center: [0.5, 0.5] as const } } }
-    return preflightRenderRequest(fitted, limits).admitted
+    const result = preflightRenderRequest(fitted, limits)
+    return result.admitted
         ? { canvas }
-        : { refusal: `A fitted canvas would be ${canvas.width} × ${canvas.height} px, too big to export on this device. Try a lower zoom or fewer pixels.` }
+        : { refusal: result.reasons.includes(BROWSER_STILL_LIMIT_REASON) ? BROWSER_STILL_LIMIT_REASON
+            : `A fitted canvas would be ${canvas.width} × ${canvas.height} px, too big to export on this device. Try a lower zoom or fewer pixels.` }
 }
