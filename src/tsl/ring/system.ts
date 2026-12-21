@@ -111,7 +111,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     const builds = new WeakMap<object, WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>>()
 
     for (const caster of slots) {
-        const shadePeer = Fn(([cell, point, toLight, reach, light, sheet, rock]: [NV2, NV3, NV3, NF, NF, NF, NF]) => {
+        const createPeerShadow = () => Fn(([cell, point, toLight, reach, light, sheet, rock]: [NV2, NV3, NV3, NF, NF, NF, NF]) => {
             const shade = caster.shader.shadePeer(cell, point, toLight, reach, sheet).toVar()
             If(rock.greaterThan(0), () => {
                 for (let i = 0; i < caster.scene.lights.length; i += 1) {
@@ -127,10 +127,17 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                 { name: 'sheet', type: 'float' }, { name: 'rock', type: 'float' },
             ],
         })
+        // Three caches layout functions with the first shader's uniform names. Each fragment build shares one cell across its lights and glints.
+        const byCell = new WeakMap<NV2, ReturnType<typeof createPeerShadow>>()
         for (const receiver of slots) {
             if (receiver === caster) continue
             const { sheet, rock } = caster.castsTo[receiver.index]!
             receiver.scene.peerShadows.push((cell, point, toLight, reach, light) => {
+                let shadePeer = byCell.get(cell)
+                if (!shadePeer) {
+                    shadePeer = createPeerShadow()
+                    byCell.set(cell, shadePeer)
+                }
                 const shaded = float(0).toVar()
                 If(sheet.add(rock).greaterThan(0), () => {
                     shaded.assign(shadePeer(cell, point, toLight, reach, float(light), sheet, rock))
