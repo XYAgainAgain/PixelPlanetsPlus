@@ -2,7 +2,7 @@ import type { ExportEffectV1, SceneRecipeV3 } from './types'
 
 export const CHROMATIC_ABERRATION_ID = 'chromaticAberration'
 export const CHROMATIC_ABERRATION_VERSION = 1
-// Share of the stage width, as the live filter shifts (index.html, GUI.tscn's post shader)
+// Share of the stage width, from GUI.tscn's post shader; the live view uses it too
 export const CHROMATIC_ABERRATION_FRACTION = 0.001
 /* Below this width the split rounds to 0 px, and a sub-pixel split would smear the pixel art. */
 export const CHROMATIC_ABERRATION_MIN_WIDTH = 500
@@ -37,7 +37,7 @@ export const chromaticAberrationOffset = (width: number): number =>
 export const effectiveChromaticAberration = (recipe: SceneRecipeV3, width: number): number =>
     chromaticAberrationSetting(recipe.effects) === true ? chromaticAberrationOffset(width) : 0
 
-/* Red left, blue right, like the live SVG filter; alpha is untouched, borrowed channels fade by the alpha ratio, and edge samples clamp. */
+/* Red left, blue right, like the live view; alpha is untouched, borrowed channels fade by the alpha ratio, and edge samples clamp. */
 export const applyChromaticAberration = (
     pixels: Uint8ClampedArray,
     width: number,

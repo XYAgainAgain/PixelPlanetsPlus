@@ -14,11 +14,10 @@
   --font-mono: 'Departure Mono', ui-monospace, monospace;
   --layout-panel-inline: clamp(22rem, 24vw, 25.5rem);
   --layout-panel-inline-short: 20rem;
-  --layout-stage-block: clamp(11rem, 42dvh, 25rem);
-  --layout-stage-block-export: clamp(10rem, 36dvh, 22rem);
+  --layout-stage-block: max(11rem, 50dvh);
 }
 
-/* Stage height with Export closed, 0 where Export doesn't shrink it; main.ts reads it in px */
+/* Stage height above an open panel, 0 beside one and in deep zoom; main.ts reads it in px */
 @property --live-block {
   syntax: '<length>';
   inherits: false;
@@ -127,6 +126,11 @@ body {
   text-align: center;
 }
 
+/* Only where the bar collapses; opens the rest of it */
+#zoom-toggle {
+  display: none;
+}
+
 .editor-stage:has(#export-workspace:not([hidden])) .stage-zoom {
   display: none;
 }
@@ -161,17 +165,12 @@ body {
   background: var(--color-danger-deep);
 }
 
-/* The OG GUI's RGB shift; canvases only, so text stays crisp */
-#canvas-stack {
-  filter: url('#chromatic-aberration');
-}
-
-/* Fixed-px shift for the wordmark; the stage uses the objectBoundingBox variant */
+/* The OG GUI's RGB shift for the wordmark; the stage splits its colors as it draws */
 h1 {
   filter: url('#chromatic-aberration-text');
 }
 
-body.ca-off :is(#canvas-stack, h1) {
+body.ca-off h1 {
   filter: none;
 }
 
@@ -235,6 +234,10 @@ body.ca-off :is(#canvas-stack, h1) {
     font-size: 0.875rem;
     letter-spacing: 0.02em;
   }
+}
+
+.theme-peony {
+  display: none;
 }
 
 .panel-name {
@@ -599,10 +602,6 @@ body.ca-off :is(#canvas-stack, h1) {
 @media (width < 58rem) {
   .editor {
     grid-template: var(--layout-stage-block) minmax(0, 1fr) / minmax(0, 1fr);
-
-    &:has(#export-workspace:not([hidden])) {
-      grid-template-rows: var(--layout-stage-block-export) minmax(0, 1fr);
-    }
   }
 
   .editor-stage {
@@ -655,11 +654,8 @@ body.ca-off :is(#canvas-stack, h1) {
 /* Short and wide (phone on its side, zoomed laptop): a stage on top leaves no room to scroll */
 @media (width >= 36rem) and (width < 58rem) and (height < 34rem) {
   .editor {
+    --side-panel: var(--layout-panel-inline-short);
     grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--layout-panel-inline-short);
-
-    &:has(#export-workspace:not([hidden])) {
-      grid-template-rows: minmax(0, 1fr);
-    }
   }
 
   .editor-stage {
@@ -679,6 +675,131 @@ body.ca-off :is(#canvas-stack, h1) {
 
   .panel-name > p {
     display: none;
+  }
+}
+
+/* Pressing the open tab tucks a stacked panel down to its tab row, plus Export's footer */
+@media (width < 36rem), (width < 58rem) and (height >= 34rem) {
+  .editor:has(> [data-tucked]) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .editor-panel[data-tucked] > .panel-scroll {
+    display: none;
+  }
+
+  .ui-tab[aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0.4rem;
+    inline-size: 0.5rem;
+    block-size: 0.25rem;
+    margin-inline: auto;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  [data-tucked] .ui-tab[aria-selected='true']::after {
+    scale: 1 -1;
+  }
+}
+
+@media (width < 36rem), (width < 64rem) and (height < 34rem) {
+  #zoom-toggle {
+    --edge: transparent;
+    --inset: 0 0 #0000;
+    display: inline-flex;
+    min-inline-size: 3.1rem;
+    padding-inline: 0.3rem;
+    background: transparent;
+    color: var(--color-readout);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stage-zoom-value,
+  .stage-zoom:has(> [aria-expanded='false']) > .ui-btn:not(#zoom-toggle) {
+    display: none;
+  }
+}
+
+/* Two corner buttons replace the header, except in deep zoom, where fixed ones would cover the scrolling page */
+@media ((width < 58rem) or ((width < 64rem) and (height < 34rem))) and (not ((width < 36rem) and (height < 18rem))) and (not ((width < 36rem) and (height < 26rem) and (pointer: fine))) {
+  .stage-notes {
+    inset-block-start: 0.5rem;
+    inset-inline: 3.75rem;
+  }
+
+  /* A query container would anchor the fixed buttons to the head, not the screen */
+  .panel-head {
+    container-type: normal;
+  }
+
+  .panel-brand {
+    display: contents;
+
+    > .panel-logo,
+    .panel-copy-words {
+      display: none;
+    }
+  }
+
+  .panel-name {
+    position: fixed;
+    inset: 0 auto auto 0;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  #theme,
+  #link-copy {
+    position: fixed;
+    inset-block-start: 0.5rem;
+    z-index: 6;
+    inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    margin: 0;
+    padding: 0;
+  }
+
+  #theme {
+    --edge: transparent;
+    --inset: 0 0 #0000;
+    --drop: 0 0 #0000;
+    inset-inline-start: 0.5rem;
+    background: transparent;
+
+    &::before,
+    > [data-part='name'] {
+      display: none;
+    }
+
+    > .theme-peony {
+      display: block;
+      flex: none;
+    }
+
+    &[data-named] > [data-part='name'] {
+      display: block;
+      position: absolute;
+      inset-inline-start: calc(100% + 0.5rem);
+      padding: 0.3rem 0.5rem;
+      background: var(--color-panel);
+      box-shadow: 0 0 0 2px var(--color-line-strong);
+      color: var(--color-readout);
+    }
+  }
+
+  #link-copy {
+    inset-inline-end: calc(var(--side-panel, 0px) + 0.5rem);
+    background: color-mix(in srgb, var(--color-panel) 88%, transparent);
+  }
+
+  @media (width >= 58rem) {
+    .editor {
+      --side-panel: var(--layout-panel-inline);
+    }
   }
 }
 

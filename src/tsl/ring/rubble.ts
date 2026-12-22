@@ -180,17 +180,21 @@ export const createRubble = (
         })
     }
 
+    const peerMaterial = (): MeshBasicNodeMaterial => {
+        if (shared && casters === scene.peerShadows) return shared
+        const old = shared
+        casters = scene.peerShadows
+        shared = createView({ ...scene })
+        if (old) afterBuilds([...meshes(), ...retiring], () => old.dispose())
+        return shared
+    }
+
     return {
         view,
         shadow,
+        peerMaterial,
         setPeers: (peers: boolean): void => {
-            if (peers && casters !== scene.peerShadows) {
-                const old = shared
-                casters = scene.peerShadows
-                shared = createView({ ...scene })
-                if (old) afterBuilds([...meshes(), ...retiring], () => old.dispose())
-            }
-            material = peers ? shared! : solo
+            material = peers ? peerMaterial() : solo
             for (const mesh of view.children as Mesh[]) mesh.material = material
         },
         release: (): void => {

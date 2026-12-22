@@ -167,6 +167,7 @@ describe('live planet switches', () => {
         const second = cache.preview(PLANETS.terranWet, 1, DEFAULT_KNOBS)!
         const firstDisposed = vi.spyOn(first, 'dispose')
         const secondDisposed = vi.spyOn(second, 'dispose')
+        cache.preview(PLANETS.noAtmosphere, 1, DEFAULT_KNOBS)
         expect(cache.preview(PLANETS.islands, 2, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(first)
         cache.retire(createPlanet(PLANETS.iceWorld.name, 1))
         expect(secondDisposed).toHaveBeenCalledOnce()
@@ -199,6 +200,19 @@ describe('live planet switches', () => {
         }
     })
 
+    it('keeps previewing new types once visited worlds fill the cache, replacing old previews first', () => {
+        const cache = createPlanetCache()
+        const visited = [PLANETS.islands, PLANETS.terranWet, PLANETS.iceWorld].map(({ name }) => createPlanet(name, 1))
+        const disposals = visited.map((planet) => vi.spyOn(planet, 'dispose'))
+        visited.forEach(cache.retire)
+        const preview = vi.spyOn(cache.preview(PLANETS.noAtmosphere, 1, DEFAULT_KNOBS)!, 'dispose')
+        expect(disposals.map((dispose) => dispose.mock.calls.length)).toEqual([1, 0, 0])
+        expect(cache.preview(PLANETS.evaporite, 1, DEFAULT_KNOBS)).toBeDefined()
+        expect(preview).toHaveBeenCalledOnce()
+        expect(disposals.map((dispose) => dispose.mock.calls.length)).toEqual([1, 0, 0])
+        cache.clear()
+    })
+
     it('evicts the oldest world and leaves checked-out materials alive on a cache clear', () => {
         const cache = createPlanetCache()
         const first = cache.preview(PLANETS.islands, 1, DEFAULT_KNOBS)!
@@ -207,6 +221,7 @@ describe('live planet switches', () => {
         const kept = vi.spyOn(second, 'dispose')
         cache.retire(second)
         cache.retire(createPlanet(PLANETS.iceWorld.name, 1))
+        cache.retire(createPlanet(PLANETS.noAtmosphere.name, 1))
         expect(evicted).toHaveBeenCalledOnce()
         expect(cache.take(second.metadata.name, 1, DEFAULT_KNOBS)).toBe(second)
         cache.clear()

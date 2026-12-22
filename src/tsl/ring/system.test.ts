@@ -125,3 +125,36 @@ it('updates visibility across 3-ring, 2-ring, and 1-ring transitions and dispose
     expect(visibleNames()).toEqual(['Ring 1'])
     rings.dispose()
 })
+
+it('keeps solo shaders while rings are level, and the crossing ones through a drag back to level', () => {
+    const rings = create()
+    const shownRing = (name: string) => rings.object.children.find((mesh) => mesh.visible && mesh.name === name) as Mesh
+    const inner = defaultRing()
+    const outer = { ...defaultRing(), distance: 1.2 }
+    const rocks = { ...outer, style: 'rubble' as const }
+    const tilted = { equatorial: false, pitch: 40 }
+    rings.set([inner])
+    const solo = shownRing('Ring 1')
+    rings.set([inner, outer])
+    expect(shownRing('Ring 1')).toBe(solo)
+    const [first, second] = rings.warmPeers().map(({ mesh }) => mesh)
+    expect([first!.visible, second!.visible]).toEqual([false, false])
+    rings.set([inner, { ...outer, ...tilted, shadow: false }])
+    expect(shownRing('Ring 2')).toBe(second)
+    expect(shownRing('Ring 1')).toBe(solo)
+    rings.set([inner, { ...outer, ...tilted }])
+    expect([shownRing('Ring 1'), shownRing('Ring 2')]).toEqual([first, second])
+    expect(rings.warmPeers()).toEqual([])
+    rings.set([inner, outer])
+    expect(shownRing('Ring 1')).toBe(first)
+
+    rings.set([inner, rocks])
+    const belt = rings.object.getObjectByName('Rocky ring') as Mesh
+    const worn = belt.material
+    const { mesh, material } = rings.warmPeers().find((build) => build.mesh === belt)!
+    expect(material).not.toBe(worn)
+    expect(mesh.material).toBe(worn)
+    rings.set([inner, { ...rocks, ...tilted }])
+    expect((rings.object.getObjectByName('Rocky ring') as Mesh).material).toBe(material)
+    rings.dispose()
+})

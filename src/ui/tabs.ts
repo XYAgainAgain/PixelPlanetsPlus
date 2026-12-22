@@ -3,8 +3,10 @@ export interface Tabs {
     select: (name: string) => void
 }
 
-/* Wires a role="tablist" whose tabs carry data-tab and aria-controls. onChange runs after the panels switch. */
-export const setupTabs = (list: HTMLElement, onChange: (name: string, previous: string) => void = () => {}): Tabs => {
+/* Wires a role="tablist" whose tabs carry data-tab and aria-controls. onChange runs after the panels switch, onRepeat on a press of the open tab. */
+export const setupTabs = (
+    list: HTMLElement, onChange: (name: string, previous: string) => void = () => {}, onRepeat: () => void = () => {},
+): Tabs => {
     const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')]
     const nameOf = (tab: HTMLElement | undefined): string => tab?.dataset['tab'] ?? ''
     let current = nameOf(tabs.find((tab) => tab.getAttribute('aria-selected') === 'true') ?? tabs[0])
@@ -29,7 +31,9 @@ export const setupTabs = (list: HTMLElement, onChange: (name: string, previous: 
 
     list.addEventListener('click', (event) => {
         const tab = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="tab"]') : null
-        if (tab) select(nameOf(tab))
+        if (!tab) return
+        if (nameOf(tab) === current) onRepeat()
+        else select(nameOf(tab))
     })
     list.addEventListener('keydown', (event) => {
         if (event.ctrlKey || event.altKey || event.metaKey) return

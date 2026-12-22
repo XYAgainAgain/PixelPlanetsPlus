@@ -13,7 +13,8 @@ import {
     type Material,
     type WebGPURenderer,
 } from 'three/webgpu'
-import { Fn, If, dFdx, dFdy, int, mix, screenSize, select, texture, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { Fn, If, dFdx, dFdy, int, max, mix, screenSize, select, texture, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { CHROMATIC_ABERRATION_FRACTION } from './export/effects'
 import { STAGE_HEIGHT, bodyFrameCells, bodyFrameExtent, liveFramingScale } from './export/layout'
 import { buildFailed, lossWait } from './gpu'
 import { chooseLiveWindow, chooseScreenWindow, coveredZoom, visibleCellsAtUnitZoom, type LiveWindow } from './liveWindow'
@@ -33,12 +34,14 @@ export interface LiveView {
     show: (planet: PlanetRuntime) => void
     syncBody: (maxSide: number, bufferWidth: number, bufferHeight: number, textureLimit: number) => void
     setZoom: (zoom: number, destination: number, resting: boolean) => void
+    setAberration: (on: boolean) => void
     /* Returns false while shaders build. A failed build also keeps the last picture. */
     render: (renderer: WebGPURenderer, redrawTarget?: boolean) => boolean
     /* Rejects when a shader fails or the device is lost. */
     build: (renderer: WebGPURenderer) => Promise<void>
-    warm: (renderer: WebGPURenderer, mesh: Mesh, depthBuffer: boolean) => Promise<void> | null
-    /* Grows on a finished build, refit, or zoom change, which triggers a redraw. */
+    /* Pass `layer` to build a material the mesh doesn't wear yet. */
+    warm: (renderer: WebGPURenderer, mesh: Mesh, depthBuffer: boolean, layer?: Material) => Promise<void> | null
+    /* Grows when a change inside the view calls for a redraw. */
     revision: () => number
     /* Grows only when the planet target itself must re-render. */
     bodyRevision: () => number
@@ -104,8 +107,9 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
     const stageFraction = uniform(0)
     const targetSide = uniform(1)
     const zoomResting = uniform(1)
+    // In blit UV; 0 keeps red and blue on green.
+    const channelShift = uniform(0)
     material.fragmentNode = Fn(() => {
-        const texel = blitUv.mul(targetSide).toVar()
         const dx = dFdx(blitUv).toVar()
         const dy = dFdy(blitUv).toVar()
         const footprint = dx.abs().add(dy.abs()).mul(targetSide).max(0.000001).toVar()
@@ -113,22 +117,33 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
         const scale = stageFraction.mul(screenSize.y).div(targetSide).toVar()
         const wholeScale = scale.round().toVar()
         const snapped = zoomResting.greaterThan(0.5).and(wholeScale.greaterThanEqual(1)).and(scale.sub(wholeScale).abs().lessThan(scale.mul(SNAP_EPSILON)))
-        const color = vec4().toVar()
+        const picked = (shift: number) => {
+            const at = blitUv.add(vec2(channelShift.mul(shift), 0)).toVar()
+            const color = vec4().toVar()
+            If(snapped.or(footprint.x.max(footprint.y).greaterThan(1)), () => {
+                // Zero gradients force native nearest at snapped scales, including half-pixel alignment.
+                color.assign(source.sample(at).grad(select(snapped, vec2(0), dx), select(snapped, vec2(0), dy)))
+            }).Else(() => {
+                // A ramp one device pixel wide around each texel edge leaves solid texel interiors.
+                const texel = at.mul(targetSide).toVar()
+                const edge = texel.add(0.5).floor().toVar()
+                const weight = texel.sub(edge).div(footprint).add(0.5).clamp(0, 1).toVar()
+                const first = edge.sub(0.5).toVar()
+                const tap = (x: number, y: number) => source.sample(first.add(vec2(x, y)).div(targetSide)).level(int(0))
+                const top = mix(tap(0, 0), tap(1, 0), weight.x)
+                const bottom = mix(tap(0, 1), tap(1, 1), weight.x)
+                color.assign(mix(top, bottom, weight.y))
+            })
+            return color
+        }
 
-        If(snapped.or(footprint.x.max(footprint.y).greaterThan(1)), () => {
-            // Zero gradients force native nearest at snapped scales, including half-pixel alignment.
-            color.assign(source.grad(select(snapped, vec2(0), dx), select(snapped, vec2(0), dy)))
-        }).Else(() => {
-            // A ramp one device pixel wide around each texel edge leaves solid texel interiors.
-            const edge = texel.add(0.5).floor().toVar()
-            const weight = texel.sub(edge).div(footprint).add(0.5).clamp(0, 1).toVar()
-            const first = edge.sub(0.5).toVar()
-            const tap = (x: number, y: number) => source.sample(first.add(vec2(x, y)).div(targetSide)).level(int(0))
-            const top = mix(tap(0, 0), tap(1, 0), weight.x)
-            const bottom = mix(tap(0, 1), tap(1, 1), weight.x)
-            color.assign(mix(top, bottom, weight.y))
+        const color = picked(0)
+        If(channelShift.greaterThan(0), () => {
+            const red = picked(1)
+            const blue = picked(-1)
+            // Premultiplied color can't exceed its alpha.
+            color.assign(vec4(red.r, color.g, blue.b, max(color.a, red.a, blue.a)))
         })
-
         return color
     })()
     material.blending = NoBlending
@@ -145,6 +160,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
     let zoom = 1
     let destination = 1
     let resting = true
+    let aberration = false
     // Skip duplicate revision bumps while a picture is waiting to draw.
     let requestedWindow: LiveWindow | null = null
     let wasScreenResolution = false
@@ -337,6 +353,11 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
             screenCap = Math.min(textureLimit, Math.max(width, height))
             fitBody()
         },
+        setAberration: (on) => {
+            if (on === aberration) return
+            aberration = on
+            zoomRevision += 1
+        },
         setZoom: (next, nextDestination, nextResting) => {
             if (!(Number.isFinite(next) && next > 0 && Number.isFinite(nextDestination) && nextDestination > 0)) return
             if (next === zoom && nextDestination === destination && nextResting === resting) return
@@ -384,6 +405,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
                 stageFraction.value = quad.scale.y / STAGE_HEIGHT
                 targetSide.value = picture.side
                 zoomResting.value = resting ? 1 : 0
+                channelShift.value = aberration ? CHROMATIC_ABERRATION_FRACTION * STAGE_HEIGHT * camera.aspect / quad.scale.x : 0
                 renderer.setClearColor(0x000000, 0)
                 // Null across the blit: a throwing one must leave hit tests on neither a disposed planet nor an unseen one.
                 shownView = null
@@ -393,17 +415,17 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
             return settled
         },
         build,
-        warm: (renderer, mesh, depthBuffer) => {
+        warm: (renderer, mesh, depthBuffer, layer = mesh.material as Material) => {
             const target = depthBuffer ? solidTarget : flatTarget
             const state = buildsOf(renderer, target)
-            const layer = mesh.material as Material
             if (state.ready.has(layer) || state.failed.has(layer) || state.building.has(layer) || state.attempted.has(layer)) return null
             state.attempted.add(layer)
             const { depth } = renderer
             const previous = renderer.getRenderTarget()
-            const visible = mesh.visible
+            const { visible, material: worn } = mesh
             try {
                 mesh.visible = true
+                mesh.material = layer
                 renderer.setRenderTarget(target)
                 renderer.depth = depthBuffer
                 return startBuild(state, mesh, bodyCamera, scene, true)
@@ -412,6 +434,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
                 return null
             } finally {
                 mesh.visible = visible
+                mesh.material = worn
                 renderer.depth = depth
                 renderer.setRenderTarget(previous)
             }

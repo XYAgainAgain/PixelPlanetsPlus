@@ -1,6 +1,6 @@
 import {
     AlwaysDepth, Group, LinearSRGBColorSpace, Mesh, MeshBasicNodeMaterial, NearestFilter, PerspectiveCamera, PlaneGeometry, RenderTarget,
-    Vector3, type Camera, type Object3D, type Scene, type WebGPURenderer,
+    Vector3, type Camera, type Material, type Object3D, type Scene, type WebGPURenderer,
 } from 'three/webgpu'
 import { Fn, If, depth, dot, float, floor, length, max, screenCoordinate, select, sqrt, uniform, vec4 } from 'three/tsl'
 import { MAX_RINGS } from '../settings'
@@ -51,6 +51,8 @@ export interface RingSystem {
     present: () => boolean
     shown: () => boolean
     warmMesh: (style: StyleId) => Mesh | null
+    /* Builds to warm for each solo ring that has a shadow-casting ring beside it. */
+    warmPeers: () => { readonly mesh: Mesh, readonly material: Material }[]
     shadowPending: () => boolean
     /* A live frame never waits on a shadow build: it draws without the shadow until the build lands. */
     prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, live: boolean, windowCells?: number) => void
@@ -71,6 +73,9 @@ const crosses = (a: RingSpec, b: RingSpec, host: Host): boolean => {
     const bPole = new Vector3(...tiltOf(b, host).pole)
     return aPole.cross(bPole).lengthSq() >= 1e-8
 }
+
+// Rubble and Broken share their shaders.
+const kindOf = (style: StyleId): string => isRocky(style) ? 'rock' : style
 
 export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afterBuilds, hold, tip }: RingSystemOptions): RingSystem => {
     const scene = createScene()
@@ -99,7 +104,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         const rubble = createRubble(local, index, afterBuilds)
         object.add(rubble.view, rubble.shadow.resolve)
         return {
-            index, scene: local, shader: createShaderRing(local, index, afterBuilds), peerKey: '',
+            index, scene: local, shader: createShaderRing(local, index, afterBuilds), peerKey: '', peered: false,
             ring: undefined as RingSpec | undefined, rubble,
             castsTo: Array.from({ length: MAX_RINGS }, () => uniform(0)),
             shadowMaps: null as { renderer: WebGPURenderer, key: string } | null,
@@ -110,7 +115,6 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     let working: readonly LightSource[] = []
     let clock: { live: true, time: number } | { live: false, phase: number } = { live: true, time: 0 }
     let revision = 0
-    let peersEnabled = false
     let peerFnSerial = 0
     const pending = new Map<object, WebGPURenderer>()
     const builds = new WeakMap<object, WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>>()
@@ -148,19 +152,27 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         }
     }
 
-    const syncPeers = (receiver: Slot): void => {
-        const peers = slots.filter((caster) => caster !== receiver && caster.ring?.on)
-        // Key encodes every caster choice baked into peerShadows; keeping it when solo lets a return skip rebuilds.
-        const key = peers.map(({ index, ring }) => index + (isRocky(ring!.style) ? 'rock' : ring!.style)).join()
-        if (key && receiver.peerKey !== key) {
-            receiver.peerKey = key
-            receiver.scene.peerShadows = peers.map((caster) => peerShadow(caster, receiver, caster.ring!.style))
-        }
-        if (receiver.ring && isRocky(receiver.ring.style)) receiver.rubble.setPeers(peersEnabled)
+    // Isolating a layer hides the other rings but keeps their shadows.
+    const castersOf = (receiver: Slot): Slot[] => slots.filter((caster) => caster !== receiver && caster.ring?.on)
+    // Encodes every caster choice baked into peerShadows, so a matching key needs no rebuild.
+    const keyOf = (casters: readonly Slot[]): string => casters.map(({ index, ring }) => index + kindOf(ring!.style)).join()
+    const bindPeers = (receiver: Slot, casters: readonly Slot[]): void => {
+        const key = keyOf(casters)
+        if (receiver.peerKey === key) return
+        receiver.peerKey = key
+        receiver.scene.peerShadows = casters.map((caster) => peerShadow(caster, receiver, caster.ring!.style))
+    }
+    const syncPeers = (receiver: Slot, ring: RingSpec, host: Host): void => {
+        const casters = castersOf(receiver)
+        // A drag back through level keeps the crossing shaders, since the solo ones may not be built.
+        receiver.peered = casters.some((caster) => caster.ring!.shadow && crosses(caster.ring!, ring, host))
+            || (receiver.peered && receiver.peerKey === keyOf(casters))
+        if (receiver.peered) bindPeers(receiver, casters)
+        if (isRocky(ring.style)) receiver.rubble.setPeers(receiver.peered)
     }
     const visible = ({ ring, index }: Slot): boolean => !!ring?.on && !ringHidden && (only === undefined || only === index)
     const shown = (): boolean => slots.some(visible)
-    const meshesNow = ({ ring, shader }: Slot) => ring?.on && !isRocky(ring.style) ? shader.meshes(ring.style, peersEnabled) : null
+    const meshesNow = ({ ring, shader, peered }: Slot) => ring?.on && !isRocky(ring.style) ? shader.meshes(ring.style, peered) : null
     const syncVisibility = (): void => {
         for (const slot of slots) {
             const { ring, shader } = slot
@@ -251,13 +263,14 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         object,
         set: (next) => {
             if (next.length > MAX_RINGS) throw new RangeError('Too many rings.')
-            // Isolating a layer hides the other rings but keeps their shadows.
-            peersEnabled = next.filter((ring) => ring.on).length > 1
             for (const slot of slots) {
-                slot.ring = next[slot.index]
+                const ring = next[slot.index]
+                if (!ring?.on || !slot.ring || kindOf(ring.style) !== kindOf(slot.ring.style)) slot.peered = false
+                slot.ring = ring
                 slot.shadowMaps = null
             }
-            for (const slot of slots) if (slot.ring?.on) syncPeers(slot)
+            const host = currentHost()
+            for (const slot of slots) if (slot.ring?.on) syncPeers(slot, slot.ring, host)
             revision += 1
             syncVisibility()
             for (const { ring, rubble } of slots) {
@@ -290,11 +303,24 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
         present: () => slots.some(({ ring }) => ring !== undefined),
         shown,
         warmMesh: (style) => {
-            if (peersEnabled || isRocky(style)) return null
+            if (slots[0]!.peered || isRocky(style)) return null
             const { view } = slots[0]!.shader.meshes(style, false)
             if (!view.parent) syncVisibility()
             return view
         },
+        warmPeers: () => slots.flatMap((slot) => {
+            const { ring, peered, shader, rubble } = slot
+            const casters = castersOf(slot)
+            if (!ring?.on || peered || !casters.some((caster) => caster.ring!.shadow)) return []
+            bindPeers(slot, casters)
+            if (isRocky(ring.style)) {
+                const mesh = rubble.view.children[0] as Mesh | undefined
+                return mesh ? [{ mesh, material: rubble.peerMaterial() }] : []
+            }
+            const { view } = shader.meshes(ring.style, true)
+            if (!view.parent) syncVisibility()
+            return [{ mesh: view, material: view.material as Material }]
+        }),
         shadowPending: () => pending.size > 0,
         prepareFrame: (renderer, camera, side, live, windowCells) => {
             if (live) pending.clear()

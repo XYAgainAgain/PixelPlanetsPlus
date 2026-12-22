@@ -1,3 +1,4 @@
+import { CHROMATIC_ABERRATION_FRACTION } from './export/effects'
 import { createRng, deriveSeed, type Rng } from './rng'
 
 export const BACKGROUND_MODES = ['None', 'Stars', 'Gradient', 'Stars on Gradient'] as const
@@ -8,6 +9,9 @@ const STAR_SEED_SALT = 0x53544152
 const GRADIENT_RESOLUTION = 128
 const GRADIENT_INTERVAL = 1 / 12
 const TURN = Math.PI * 2
+// Red moves left and blue right, as in liveView.ts and the exports.
+const SPLIT_CHANNELS = [['#ff0000', -1], ['#00ff00', 0], ['#0000ff', 1]] as const
+const MAX_SPLIT_SIDE = 2048
 
 const loadImage = (url: URL): Promise<HTMLImageElement> => new Promise((resolve, reject) => {
     const image = new Image()
@@ -77,6 +81,7 @@ export interface BackgroundRuntime {
     mode: BackgroundMode
     reseed: (seed: number) => void
     resize: (width: number, height: number, pixels: number) => void
+    setAberration: (on: boolean) => void
     update: (time: number, delta: number) => void
     dispose: () => void
 }
@@ -88,7 +93,7 @@ export const createBackground = (
 ): BackgroundRuntime => {
     if (mode === 'None') {
         backdropCanvas.hidden = true
-        return { mode, reseed: () => {}, resize: () => {}, update: () => {}, dispose: () => {} }
+        return { mode, reseed: () => {}, resize: () => {}, setAberration: () => {}, update: () => {}, dispose: () => {} }
     }
     const hasStars = mode === 'Stars' || mode === 'Stars on Gradient'
     const hasGradient = mode === 'Gradient' || mode === 'Stars on Gradient'
@@ -103,6 +108,11 @@ export const createBackground = (
 
     let starSeed = seed
     let starResolution = 256
+    let sized = false
+    let aberration = false
+    let displaySize = 0
+    let stageWidth = 0
+    let splits: { image: HTMLCanvasElement, direction: number }[] | null = null
     let disposed = false
     let frames: Map<string, StarFrame> | null = null
     let lastGradientTime = Number.NEGATIVE_INFINITY
@@ -141,19 +151,52 @@ export const createBackground = (
         gradientContext.putImageData(image, 0, 0)
     }
 
+    // The split is finer than a star pixel, so it needs a canvas at screen resolution.
+    const sideWanted = (): number => aberration && hasStars
+        ? Math.min(MAX_SPLIT_SIDE, Math.max(starResolution, Math.round(displaySize * (window.devicePixelRatio || 1)))) : starResolution
+
+    const splitStars = (): { image: HTMLCanvasElement, direction: number }[] => SPLIT_CHANNELS.map(([color, direction]) => {
+        const image = document.createElement('canvas')
+        image.width = image.height = starResolution
+        const context = image.getContext('2d')
+        if (!context) throw new Error('Canvas 2D is unavailable')
+        context.drawImage(starRaster, 0, 0)
+        context.globalCompositeOperation = 'multiply'
+        context.fillStyle = color
+        context.fillRect(0, 0, starResolution, starResolution)
+        // Multiply also paints the empty sky.
+        context.globalCompositeOperation = 'destination-in'
+        context.drawImage(starRaster, 0, 0)
+        return { image, direction }
+    })
+
     const compose = (time: number): void => {
-        if (disposed) return
-        backdropContext.clearRect(0, 0, starResolution, starResolution)
+        if (disposed || !sized) return
+        const side = sideWanted()
+        if (backdropCanvas.width !== side || backdropCanvas.height !== side) backdropCanvas.width = backdropCanvas.height = side
+        backdropContext.clearRect(0, 0, side, side)
         backdropContext.imageSmoothingEnabled = false
         if (hasGradient) {
             drawGradient(time)
-            backdropContext.drawImage(gradientCanvas, 0, 0, starResolution, starResolution)
+            backdropContext.drawImage(gradientCanvas, 0, 0, side, side)
         }
-        if (hasStars && frames) backdropContext.drawImage(starRaster, 0, 0)
+        if (!hasStars || !frames) return
+        if (!aberration) {
+            backdropContext.drawImage(starRaster, 0, 0)
+            return
+        }
+        const shift = CHROMATIC_ABERRATION_FRACTION * stageWidth / displaySize * side
+        // Cut the gradient out under the stars first; adding onto it would wash them out.
+        backdropContext.globalCompositeOperation = 'destination-out'
+        backdropContext.drawImage(starRaster, 0, 0, side, side)
+        backdropContext.globalCompositeOperation = 'lighter'
+        for (const { image, direction } of splits ??= splitStars()) backdropContext.drawImage(image, direction * shift, 0, side, side)
+        backdropContext.globalCompositeOperation = 'source-over'
     }
 
     const rasterizeStars = (): boolean => {
         if (!hasStars || disposed || !frames) return false
+        splits = null
         starRaster.width = starResolution
         starRaster.height = starResolution
         starContext.clearRect(0, 0, starResolution, starResolution)
@@ -204,17 +247,24 @@ export const createBackground = (
             restar()
         },
         resize: (width, height, pixels) => {
-            const displaySize = Math.max(width, height)
+            const reshaped = width !== stageWidth || Math.max(width, height) !== displaySize
+            stageWidth = width
+            displaySize = Math.max(width, height)
             backdropCanvas.style.inlineSize = `${displaySize}px`
             backdropCanvas.style.blockSize = `${displaySize}px`
             const nextResolution = Math.max(128, Math.min(1024, Math.round(pixels)))
-            if (nextResolution !== starResolution || backdropCanvas.width !== nextResolution) {
+            const stale = !sized || nextResolution !== starResolution
+            sized = true
+            if (stale) {
                 starResolution = nextResolution
-                backdropCanvas.width = starResolution
-                backdropCanvas.height = starResolution
                 rasterizeStars()
-                compose(Math.max(0, lastGradientTime))
             }
+            if (stale || backdropCanvas.width !== sideWanted() || (reshaped && aberration && hasStars)) compose(Math.max(0, lastGradientTime))
+        },
+        setAberration: (on) => {
+            if (on === aberration) return
+            aberration = on
+            compose(Math.max(0, lastGradientTime))
         },
         update: (time) => {
             if (!hasGradient || time - lastGradientTime < GRADIENT_INTERVAL) return

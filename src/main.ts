@@ -1,4 +1,4 @@
-import { LinearSRGBColorSpace, Mesh, PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
+import { LinearSRGBColorSpace, Mesh, PerspectiveCamera, type Material, type WebGPURenderer } from 'three/webgpu'
 import { createBackground, type BackgroundMode } from './background'
 import { completePipelines, createGpuContext, deviceLoss, onDeviceLoss, type GpuHost } from './gpu'
 import { createLiveView, type LiveView } from './liveView'
@@ -57,7 +57,7 @@ import { defaultColors } from './share/planets'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
 import { setupColorPicker } from './ui/colorPicker'
 import { setupCopyLink } from './ui/copyLink'
-import { announce, setDescribed } from './ui/dom'
+import { announce, part, setDescribed } from './ui/dom'
 import { setAvailable } from './ui/hint'
 import { setupNumberField } from './ui/numberField'
 import { setupSections } from './ui/sections'
@@ -255,9 +255,13 @@ async function init(): Promise<LinkSource> {
     let planet = createStartPlanet()
     loading.show('first')
     liveView.show(planet)
+    let aberration = world.aberration
+    liveView.setAberration(aberration)
     const safeBackground = (mode: BackgroundMode, backgroundSeed: number) => {
         try {
-            return createBackground(mode, backgroundSeed, starCanvas)
+            const created = createBackground(mode, backgroundSeed, starCanvas)
+            created.setAberration(aberration)
+            return created
         } catch (error: unknown) {
             console.error('Background initialization failed; continuing with black.', error)
             return createBackground('None', backgroundSeed, starCanvas)
@@ -278,6 +282,8 @@ async function init(): Promise<LinkSource> {
     const zoomFitButton = $<HTMLButtonElement>('zoom-fit')
     const zoomResetButton = $<HTMLButtonElement>('zoom-reset')
     const zoomReadout = $('zoom-readout')
+    const zoomToggle = $<HTMLButtonElement>('zoom-toggle')
+    const zoomToggleValue = part(zoomToggle, 'value', HTMLElement)
     const syncZoomOverlay = (): void => { stageZoomBar.hidden = isComposing() }
 
     const stageZoom = createStageZoom({
@@ -302,7 +308,7 @@ async function init(): Promise<LinkSource> {
         onChange: (zoom, target, [min, max], { fitted: atFit, atDefault, resting }) => {
             liveView.setZoom(zoom, target, resting)
             const text = formatZoom(zoom)
-            if (zoomReadout.textContent !== text) zoomReadout.textContent = text
+            if (zoomReadout.textContent !== text) zoomReadout.textContent = zoomToggleValue.textContent = text
             const atMin = target <= min + 1e-4
             const atMax = target >= max - 1e-4
             const active = document.activeElement
@@ -324,6 +330,7 @@ async function init(): Promise<LinkSource> {
     zoomInButton.addEventListener('click', () => { if (!isComposing()) stageZoom.step(1) })
     zoomFitButton.addEventListener('click', () => { if (!isComposing()) stageZoom.fit() })
     zoomResetButton.addEventListener('click', () => { if (!isComposing()) stageZoom.reset() })
+    zoomToggle.addEventListener('click', () => { zoomToggle.ariaExpanded = String(zoomToggle.ariaExpanded !== 'true') })
     syncZoomOverlay()
 
     const syncBody = (): void => {
@@ -410,6 +417,7 @@ async function init(): Promise<LinkSource> {
     await presentOrFallBack(() => {
         liveView.dispose()
         liveView = createLiveView(camera, cache.retire)
+        liveView.setAberration(aberration)
         liveView.setZoom(stageZoom.current(), stageZoom.target(), stageZoom.resting())
         planet = createStartPlanet()
         liveView.show(planet)
@@ -872,7 +880,8 @@ async function init(): Promise<LinkSource> {
         setRings: (rings, settled) => {
             const changed = rings.find((ring, i) => ring.on && (!knobs.rings?.[i]?.on || ring.style !== knobs.rings[i]?.style))?.style
             if (changed) pendingStyle = changed
-            else if (!drawing || !rings.some((ring) => ring.on)) pendingStyle = undefined
+            // Tilting a ring until it crosses another can start a build too.
+            else if (!drawing || !rings.some((ring) => ring.on)) pendingStyle = rings.find((ring, i) => ring.on && ring !== knobs.rings?.[i])?.style
             const first = rings[0]
             const flat = !knobs.rings?.length && first?.equatorial && Math.abs(knobs.tip) < 8 && !poseLock.locked() && planet.solid === undefined
             setKnobs({ rings: rings.length ? rings : undefined, ...(flat && { tip: first.pitch }) }, settled, syncBody)
@@ -903,8 +912,8 @@ async function init(): Promise<LinkSource> {
     for (const event of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'input', 'change', 'visibilitychange']) {
         document.addEventListener(event, deferWarmup, { capture: true, passive: true })
     }
-    const warmOne = (mesh: Mesh, depth: boolean): boolean => {
-        const build = liveView.warm(renderer, mesh, depth)
+    const warmOne = (mesh: Mesh, depth: boolean, layer?: Material): boolean => {
+        const build = liveView.warm(renderer, mesh, depth, layer)
         if (!build) return false
         warming = build
         void build.then(() => {
@@ -939,7 +948,10 @@ async function init(): Promise<LinkSource> {
             return
         }
         if (tabs.current !== 'orbit' || !planet.ring) return
-        if ((knobs.rings?.filter((ring) => ring.on).length ?? 0) > 1) return
+        if ((knobs.rings?.filter((ring) => ring.on).length ?? 0) > 1) {
+            planet.ring.warmPeers().some(({ mesh, material }) => warmOne(mesh, true, material))
+            return
+        }
         const styles: StyleId[] = knobs.rings?.length ? ['braid', 'ice', 'bands', 'dust', 'classic'] : [seededRing(seed, paletteHex()).style]
         for (const style of styles) {
             const mesh = planet.ring.warmMesh(style)
@@ -1496,8 +1508,10 @@ async function init(): Promise<LinkSource> {
     })
 
     const syncAberration = (): void => {
-        // Body-level so one toggle covers the stage and the header
-        document.body.classList.toggle('ca-off', !caToggle.checked)
+        aberration = caToggle.checked
+        document.body.classList.toggle('ca-off', !aberration)
+        liveView.setAberration(aberration)
+        background.setAberration(aberration)
     }
     caToggle.addEventListener('change', () => {
         syncAberration()
@@ -1650,7 +1664,7 @@ async function init(): Promise<LinkSource> {
     syncWorld()
 
     const liveExportCanvasSize = (): { width: number, height: number } => {
-        // Export shrinks a phone's stage, and the size behind a link must not follow it.
+        // Tucking the panel away grows the stage, and the size behind a link must not follow it.
         const block = Math.round(parseFloat(getComputedStyle(stage).getPropertyValue('--live-block')))
         const aspect = stage.clientWidth / Math.max(1, block > 0 ? block : stage.clientHeight)
         return aspect >= 1
@@ -1983,13 +1997,33 @@ async function init(): Promise<LinkSource> {
     return { payload: currentPayload, settled }
 }
 
+/* Only a panel under the stage has somewhere to tuck. */
+const panelStacked = (): boolean => $('control-panel').offsetTop > $('stage').offsetTop
+const tuckPanel = (tuck: boolean): void => {
+    const panel = $('control-panel')
+    if (panel.hasAttribute('data-tucked') === tuck) return
+    const list = $('tabs')
+    const from = list.getBoundingClientRect().top
+    panel.toggleAttribute('data-tucked', tuck)
+    for (const tab of list.children) tab.ariaExpanded = tuck && tab.ariaSelected === 'true' ? 'false' : null
+    const by = from - list.getBoundingClientRect().top
+    if (stillMotion.matches || !by) return
+    for (const element of [list, $('panel-scroll')]) {
+        element.animate({ translate: [`0 ${by}px`, '0 0'] }, { duration: 180, easing: 'steps(8)' })
+    }
+}
+
 // Tabs switch while the planet is still starting, and init takes over what else they do.
 let onTabChange = (_name: string, _previous: string): void => {}
 const tabs = setupTabs($('tabs'), (name, previous) => {
     $('panel-scroll').scrollTop = 0
     $('control-panel').scrollTop = 0
+    tuckPanel(false)
     onTabChange(name, previous)
+}, () => {
+    if (panelStacked()) tuckPanel(!$('control-panel').hasAttribute('data-tucked'))
 })
+window.addEventListener('resize', () => { if (!panelStacked()) tuckPanel(false) })
 // A link to the panel would put #control-panel in the address, where a shared planet goes.
 $('skip').addEventListener('click', () => { $(`tab-${tabs.current}`).focus() })
 setupThemes($<HTMLButtonElement>('theme'))

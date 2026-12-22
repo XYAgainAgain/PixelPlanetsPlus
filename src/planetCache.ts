@@ -5,7 +5,7 @@ import type { PlanetKnobs } from './tsl/settings'
 import type { PlanetValues } from './tsl/values'
 
 // Drivers don't expose pipeline sizes. Bound both the number of worlds and their retained meshes.
-const MAX_WORLDS = 2
+const MAX_WORLDS = 3
 const MAX_MESHES = 24
 const eligible = (body: PlanetValues): boolean => !body.solid && !body.beamBake
 
@@ -19,17 +19,20 @@ const previewKeyOf = (seed: number, knobs: PlanetKnobs): string =>
     JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null])
 
 export const createPlanetCache = () => {
-    const saved = new Map<string, { planet: PlanetRuntime, meshes: number, previewKey: string | null }>()
+    const saved = new Map<string, { planet: PlanetRuntime, meshes: number, previewKey: string | null, visited: boolean }>()
     const discard = (name: string): void => {
         saved.get(name)?.planet.dispose()
         saved.delete(name)
     }
+    /* Evicts preview-only worlds before visited ones, oldest first, and never the newest. */
     const evict = (): void => {
+        const older = [...saved].slice(0, -1)
+        const order = [...older.filter(([, { visited }]) => !visited), ...older.filter(([, { visited }]) => visited)]
         let total = [...saved.values()].reduce((sum, entry) => sum + entry.meshes, 0)
-        for (const [key, entry] of saved) {
+        for (const [name, { meshes }] of order) {
             if (saved.size <= MAX_WORLDS && total <= MAX_MESHES) break
-            total -= entry.meshes
-            discard(key)
+            total -= meshes
+            discard(name)
         }
     }
     const retire = (planet: PlanetRuntime): void => {
@@ -40,7 +43,7 @@ export const createPlanetCache = () => {
         const meshes = countMeshes(planet)
         if (meshes > MAX_MESHES) return planet.dispose()
         discard(name)
-        saved.set(name, { planet, meshes, previewKey: null })
+        saved.set(name, { planet, meshes, previewKey: null, visited: true })
         evict()
     }
     return {
@@ -64,19 +67,17 @@ export const createPlanetCache = () => {
                     }
                     evict()
                 }
-                return saved.get(body.name)?.planet
+                return existing.planet
             }
-            if (saved.size < MAX_WORLDS) {
-                const planet = createPlanet(body.name, seed, { ...knobs, rings: undefined })
-                const meshes = countMeshes(planet)
-                if (meshes > MAX_MESHES) {
-                    planet.dispose()
-                    return
-                }
-                saved.set(body.name, { planet, meshes, previewKey: key })
-                evict()
+            const planet = createPlanet(body.name, seed, { ...knobs, rings: undefined })
+            const meshes = countMeshes(planet)
+            if (meshes > MAX_MESHES) {
+                planet.dispose()
+                return
             }
-            return saved.get(body.name)?.planet
+            saved.set(body.name, { planet, meshes, previewKey: key, visited: false })
+            evict()
+            return planet
         },
         take: (name: string, seed: number, knobs: PlanetKnobs): PlanetRuntime => {
             const planet = saved.get(name)?.planet

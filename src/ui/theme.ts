@@ -10,6 +10,7 @@ export const THEMES = [
 export type Theme = typeof THEMES[number]
 
 const THEME_KEY = 'theme'
+const NAME_MS = 1600
 
 const themeById = (id: string | null): Theme => THEMES.find((theme) => theme.id === id) ?? THEMES[0]
 
@@ -25,10 +26,15 @@ export const setupThemes = (button: HTMLButtonElement, onChange: (theme: Theme) 
     const sweeper = themeSweeper<Theme>(pageSweepHost(use, () => button))
     let active = themeById(recall(THEME_KEY))
     use(active)
+    let naming = 0
     button.addEventListener('click', () => {
         const from = active
         active = THEMES[(THEMES.indexOf(active) + 1) % THEMES.length] ?? THEMES[0]
         remember(THEME_KEY, active.id)
+        // Where the button is only Prince Peony, the new theme's name appears beside him for a moment.
+        button.toggleAttribute('data-named', true)
+        clearTimeout(naming)
+        naming = window.setTimeout(() => { button.removeAttribute('data-named') }, NAME_MS)
         sweeper.sweep({ from, to: active })
     })
 }

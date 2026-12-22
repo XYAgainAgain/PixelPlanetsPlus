@@ -58,6 +58,7 @@
                 <button id="zoom-in" type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-tip="zoomIn" aria-label="Zoom in">+</button>
                 <button id="zoom-fit" type="button" class="ui-btn ui-btn--sm" data-tip="zoomFit">Fit</button>
                 <button id="zoom-reset" type="button" class="ui-btn ui-btn--sm" data-tip="zoomReset" disabled>Reset</button>
+                <button id="zoom-toggle" type="button" class="ui-btn ui-btn--sm" aria-expanded="false" aria-controls="stage-zoom"><span class="ui-spoken">Zoom</span> <span data-part="value">100%</span></button>
             </div>
             <div id="stage-notes" class="stage-notes">
                 <p id="loading-chip" class="stage-note ui-frame loading-chip" role="status" aria-atomic="true" hidden>
@@ -125,7 +126,10 @@
                             <button id="link-code" type="button" class="ui-btn ui-btn--sm" data-part="shorten" data-show="copied refused failed failed-refused">Get a short code</button>
                         </div>
                     </div>
-                    <button id="theme" type="button" class="ui-btn ui-btn--sm ui-btn--theme" data-tip="theme" aria-label="Next theme. Active theme: Nebula Indigo"><span data-part="name">Indigo</span></button>
+                    <button id="theme" type="button" class="ui-btn ui-btn--sm ui-btn--theme" data-tip="theme" aria-label="Next theme. Active theme: Nebula Indigo">
+                        <svg class="theme-peony" width="40" height="30" aria-hidden="true"><use href="#loading-world"></use></svg>
+                        <span data-part="name">Indigo</span>
+                    </button>
                 </header>
                 <div id="tabs" class="ui-tabs" role="tablist" aria-label="Editor tabs">
                     <button type="button" id="tab-world" class="ui-tab" role="tab" aria-selected="true" aria-controls="panel-world" data-tab="world">World</button>
@@ -1532,17 +1536,8 @@
         </aside>
     </div>
 
-    <!-- Chromatic aberration filters; see app.css -->
+    <!-- The wordmark's chromatic aberration; see app.css -->
     <svg width="0" height="0" class="absolute" aria-hidden="true" focusable="false">
-        <filter id="chromatic-aberration" primitiveUnits="objectBoundingBox" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
-            <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
-            <feOffset in="red" dx="-0.001" dy="0" result="red-shift"/>
-            <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="green"/>
-            <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="blue"/>
-            <feOffset in="blue" dx="0.001" dy="0" result="blue-shift"/>
-            <feBlend in="red-shift" in2="green" mode="screen" result="red-green"/>
-            <feBlend in="red-green" in2="blue-shift" mode="screen"/>
-        </filter>
         <filter id="chromatic-aberration-text" color-interpolation-filters="sRGB">
             <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
             <feOffset in="red" dx="-0.6" dy="0" result="red-shift"/>
