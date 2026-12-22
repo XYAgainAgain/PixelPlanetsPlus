@@ -218,10 +218,11 @@ body.ca-off :is(#canvas-stack, h1) {
   padding: 0.5rem 0.6rem;
   border-block-end: 2px solid var(--color-line);
 
-  > img {
+  > .panel-logo {
     inline-size: 2rem;
-    block-size: 2rem;
-    image-rendering: pixelated;
+    block-size: auto;
+    aspect-ratio: 4 / 3;
+    flex: none;
   }
 
   h1,
