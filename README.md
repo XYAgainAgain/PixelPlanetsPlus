@@ -30,7 +30,7 @@ Check out some side-by-sides! Timur310's JS port on the left, PPP on the right. 
 
 ## Current Status
 
-The rewrite is alive and you can go play with it RIGHT MEOW! Every one of Deep-Fold's planets made the jump to the new engine, and they brought friends: salt-crusted Evaporite Worlds, an asteroid that's an actual lumpy 3D rock tumbling through space, and a pulsar swinging its big ol' lighthouse beams around. Slap up to three lights on 'em, mess with every color, export to your heart's content, and share your creation with a link or a teeny 5-character code. Next up: rings for EVERYBODY. Workin' on it, honest!
+The rewrite is alive and you can go play with it RIGHT MEOW! Every one of Deep-Fold's planets made the jump to the new engine, and they brought friends: salt-crusted Evaporite Worlds, an asteroid that's an actual lumpy 3D rock tumbling through space, and a pulsar swinging its big ol' lighthouse beams around. Slap up to three lights on 'em, mess with every color, export to your heart's content, and share your creation with a link or a teeny 5-character code. And also now you can put rings on basically everything!
 
 ## Flight Plan
 
@@ -48,7 +48,7 @@ No dates or deadlines, only destinations!
 - **Engine:** My precious darling [Three.js](https://threejs.org/) WebGPU renderer with shaders written in TSL makes it go vroom, falls back to WebGL2 automatically
 - **Site:** Vite + Tailwind, vanilla TypeScript, static hosting on GitHub Pages (the only backend is a lil database that remembers short codes)
 - **Determinism:** One seed drives every random decision, so identical seeds render identical worlds on any machine that cares to display them
-- **The Space Magic:** *There are no spheres.* Each planet is a stack of flat quads whose fragment shaders quantize, spherify, noise, and dither themselves into looking like tiny rotating worlds. Neat, right?
+- **The Space Magic:** *The planets are lying to you.* Every one is a stack of flat quads whose fragment shaders quantize, spherify, noise, and dither themselves into looking like a tiny rotating world. The rocks are real, though! Asteroids and rubbly rings are actual 3D lumps, squished down into the same chunky pixels so nobody feels left out.
 
 ## Got Feedback?
 
