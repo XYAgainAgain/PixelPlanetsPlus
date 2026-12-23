@@ -149,7 +149,7 @@ describe('scene recipe validation', () => {
             const islands = { ...wet, celestialType: 'islands' as const }
             expect(validateSceneRecipe({ ...islands, knobs: { ...DEFAULT_KNOBS, atmosphere: false } }).knobs?.atmosphere).toBe(false)
             expect(validateSceneRecipe({ ...islands, knobs: { ...DEFAULT_KNOBS, atmosphere: true } })).not.toHaveProperty('knobs')
-            const star = { ...wet, celestialType: 'star' as const }
+            const star = { ...wet, celestialType: 'legacyStar' as const }
             expect(validateSceneRecipe({ ...star, knobs: { ...DEFAULT_KNOBS, atmosphere: true } })).not.toHaveProperty('knobs')
             expectSceneRecipeError(() => validateSceneRecipe({ ...wet, knobs: { ...DEFAULT_KNOBS, atmosphere: 'on' as unknown as boolean } }))
         })

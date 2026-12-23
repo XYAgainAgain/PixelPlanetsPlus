@@ -9,7 +9,7 @@ import type { LightRig } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* LavaWorld/Rivers.gdshader; statement order follows Godot's fragment */
+/* LavaWorld/Rivers.gdshader, in Godot's statement order */
 
 // River noise cells per bend-noise cell; at 0.5 one loop (2 × size) is exactly one wrap
 export const RIVER_SCALE = 0.5
@@ -56,10 +56,10 @@ export const createLavaRiversLayer = (v: LayerValues, u: LavaRiversUniforms): Me
         const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
         const base = (v.tip ? scrolled.add(tipGuard(size)) : scrolled).toVar()
         const bend = fbm(base, u.seed, size).mul(2 * Math.PI).toVar()
-        // Godot reads fbm(uv + fbm1 * 2.5), fixed to the screen; this scrolls and bends around an arc
+        // Godot's fbm(uv + fbm1 * 2.5) is fixed to the screen; this scrolls and bends around an arc
         const riverFbm = rivers(base.mul(RIVER_SCALE).add(vec2(cos(bend), sin(bend)).mul(RIVER_BEND)), u.seed, size).toVar()
 
-        // Godot's d_light contrast step, using the pre-step river fbm
+        // Godot's contrast step, on the river fbm before its cutoff
         const dLight = light.distance.pow(2.0).mul(0.4).toVar()
         dLight.subAssign(dLight.mul(riverFbm))
 
@@ -69,7 +69,7 @@ export const createLavaRiversLayer = (v: LayerValues, u: LavaRiversUniforms): Me
         If(dLight.greaterThan(u.lightBorder1), () => { col.assign(u.colors[1]) })
         If(dLight.greaterThan(u.lightBorder2), () => { col.assign(u.colors[2]) })
 
-        // Godot's double step, kept verbatim; a no-op for a cutoff in (0, 1]
+        // Godot's double step, a no-op for a cutoff in (0, 1]
         alpha.mulAssign(step(u.riverCutoff, riverFbm))
         // Half the light color, so blue light can't turn lava to mud
         return vec4(mix(col.xyz, light.shade(col.xyz), 0.5), alpha.mul(col.w))

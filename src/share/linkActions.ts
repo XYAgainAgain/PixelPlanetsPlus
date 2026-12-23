@@ -2,7 +2,7 @@ import { decodeShare } from './codec'
 import { codeLink, readShareLink, worldLink } from './links'
 import { createShortCodes, type ShortCodeFailure, type ShortCodes } from './shortCode'
 
-// Forks set their Firebase project here, with Anonymous sign-in on, or null to ship full links only. The web API key is public by design.
+// Forks set their Firebase project here, with Anonymous sign-in on, or null for full links only. The web API key is public by design.
 const SHORT_CODE_PROJECT = { projectId: 'pixelplanetsplus', apiKey: 'AIzaSyDB5g-cjsEb0H4xHuNrHsHcgfbRPLGw3mk' } as { projectId: string, apiKey: string } | null
 
 const opens = (payload: string): boolean => {
@@ -27,7 +27,7 @@ export const openingMessage = (reason: ShortCodeFailure, code: string): string =
         ? `No planet is saved under ${code}.`
         : `${QUIET} Reload in a little while to see the planet behind ${code}.`
 
-/* Knows nothing about the page; both actions fail with a user-facing message. */
+/* Both actions fail with a user-facing message */
 export const createLinkActions = (getPayload: () => string, base: () => string) => ({
     getLink: (): string => {
         let payload: string

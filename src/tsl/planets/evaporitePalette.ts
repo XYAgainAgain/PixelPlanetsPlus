@@ -54,10 +54,8 @@ const draw = (rng: () => number): string[] => {
     return compose(pick(rng, SALTS), pick(rng, LANDS), BRINES[first], BRINES[second])
 }
 
-/* The colors a seed starts with, in the order of the layers' palette slots. */
 export const evaporitePalette = (seed: number): Color[] => draw(createRng(deriveSeed(seed, 23)).next).map(Color.fromHex)
 
-/* For the Random button: the same ramps with the land and each brine turned to new hues. */
 export const randomEvaporitePalette = (rng: () => number): Color[] => {
     const turn = (ramp: Ramp, by: number): Ramp => ramp.map((hex) => {
         const color = Color.fromHex(hex)
@@ -65,7 +63,6 @@ export const randomEvaporitePalette = (rng: () => number): Color[] => {
         return color.toHex()
     })
     const [first, second] = pick(rng, PAIRS)
-    // The two brines stay at least 100° apart.
     const hue = rng()
     const apart = range(rng, 0.28, 0.72)
     const to = (ramp: Ramp, wanted: number): Ramp => turn(ramp, wanted - Color.fromHex(ramp[2]!).h)

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ALLOWANCE, createShortCodes, fullCode, normalizeCode } from './shortCode'
 
 const PAYLOAD = '4k8Tz'
-// Stands in for decodeShare
 const UNOPENABLE = '00000'
 
 const memory = () => {
@@ -10,7 +9,7 @@ const memory = () => {
     return { getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => { entries.set(key, value) } }
 }
 
-/* Holds codes, accounts, and counters. `taken` is its answer to a create over a code, and a `late` code appears just after its first read. */
+/* `taken` is its answer to a create over a code; a `late` code appears just after its first read */
 const server = (taken = 409) => {
     const codes = new Map<string, string>()
     const late = new Set<string>()
@@ -95,7 +94,6 @@ describe('short codes', () => {
         expect(await opener.shorten(PAYLOAD)).toEqual({ ok: true, code })
         expect(calls).toEqual(['read'])
 
-        // Another project shares the browser's storage but not its codes.
         expect(await client(fetch, () => storage, 'fork').shorten(PAYLOAD)).toEqual({ ok: true, code })
         expect(await client(fetch, () => storage, 'fork').lookup(code)).toEqual({ ok: true, code, payload: PAYLOAD })
         expect(calls).toEqual(['read', 'read'])

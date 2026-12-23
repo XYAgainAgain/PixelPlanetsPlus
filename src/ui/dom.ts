@@ -50,11 +50,10 @@ const EDGE = 8
 
 export interface Placement {
     readonly side: 'above' | 'below'
-    /* The anchor's center, in px from the box's left edge */
+    /* px from the box's left edge */
     readonly arrow: number
 }
 
-/* Inside the viewport, on the preferred side when it fits, else the roomier one */
 export const placeBeside = (box: HTMLElement, anchor: Element, prefer: Placement['side'], gap = 10): Placement => {
     const at = anchor.getBoundingClientRect()
     const { width, height } = box.getBoundingClientRect()

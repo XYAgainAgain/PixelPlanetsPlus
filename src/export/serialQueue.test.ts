@@ -61,7 +61,6 @@ describe('export render queue', () => {
         const waiter = queue.acquire(controller.signal)
         controller.abort(new DOMException('stop', 'AbortError'))
         await expect(waiter).rejects.toThrow('stop')
-        // The slot frees only once the work ahead does
         expect(queue.busy()).toBe(true)
         release()
         release()

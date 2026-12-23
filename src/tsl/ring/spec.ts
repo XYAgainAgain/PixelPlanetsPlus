@@ -1,15 +1,18 @@
 /* Free of three.js, so the link codec can share it. Lengths are planet widths unless marked. */
 import { createRng, deriveSeed } from '../../rng'
+import type { DiskDetails } from '../disk/spec'
 import { toHex, toLch } from '../oklch'
 import { RING_LIMITS } from '../settings'
 
-// Links store a style by its place here: add new ones at the end and never reorder.
-export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid', 'rubble', 'broken', 'ice'] as const
+// Links store a style by its place here: only append
+export const STYLE_IDS = ['classic', 'bands', 'dust', 'braid', 'rubble', 'broken', 'ice', 'disk'] as const
 export type StyleId = typeof STYLE_IDS[number]
 
 type RockyStyle = 'rubble' | 'broken'
-export type SheetStyle = Exclude<StyleId, RockyStyle>
+export type SheetStyle = Exclude<StyleId, RockyStyle | 'disk'>
 export const isRocky = (style: StyleId): style is RockyStyle => style === 'rubble' || style === 'broken'
+/* A body wears one at most */
+export const isDisk = (ring: RingSpec): ring is DiskRing => ring.style === 'disk'
 
 export const STRANDS = 5
 export const braidStrands = (detail: number): number => 2 + Math.round(detail * (STRANDS - 2))
@@ -20,10 +23,10 @@ export interface RingSpec {
     readonly style: StyleId
     readonly on: boolean
     readonly shadow: boolean
-    // From the planet's surface to the inner edge
+    // From HostBody.radius to the inner edge
     readonly distance: number
     readonly width: number
-    // Height against width: 1 is a round torus
+    // Height against width: 1 is a round torus. On a Disk, its flare.
     readonly thickness: number
     readonly density: number
     readonly scale: number
@@ -34,11 +37,14 @@ export interface RingSpec {
     readonly equatorial: boolean
     // Degrees, clockwise from the planet's tilt
     readonly roll: number
-    // Degrees: 0 is edge-on, 90 is face-on, and negative tips the near half up
+    // Degrees: 0 edge-on, 90 face-on, negative tips the near half up. An equatorial Disk counts from the equator.
     readonly pitch: number
     readonly seed: number
     readonly colors: Swatches
+    // Only on a Disk, whose knobs are read through disk/spec.ts
+    readonly disk?: DiskDetails
 }
+export type DiskRing = RingSpec & { readonly disk: DiskDetails }
 
 export const PALETTES = {
     sand: ['#eec39a', '#b37a50', '#8f563b', '#553036', '#322337', '#222034'],
@@ -55,7 +61,7 @@ export type PaletteId = keyof typeof PALETTES
 // Link steps per unit of every curved value
 export const RING_UNITS = 100_000
 
-/* A slider's 0–1000 position against its value, so equal drags feel equal across a wide range. */
+/* A slider's position against its value, so equal drags feel equal across a wide range */
 export interface Curve { read: (position: number) => number, place: (value: number) => number }
 const STEPS = 1000
 // 3 significant digits, then the link's step, so every slider value survives a link exactly
@@ -84,60 +90,71 @@ export const CURVED_KEYS = Object.keys(CURVES) as CurvedKey[]
 // Turns per loop of the inner edge at full speed
 export const FULL_SPEED = 1.5
 export const MATCH_PLANET_SPEED = Math.round(-RING_UNITS / FULL_SPEED) / RING_UNITS
-/* Spans the Rotation slider's two stops beside the match, since none lands exactly on it. */
+/* Spans the Rotation slider's two stops beside the match, since none lands exactly on it */
 export const matchesPlanet = (speed: number): boolean => Math.abs(speed - MATCH_PLANET_SPEED) < 1.5e-3
-/* Turns of the inner edge per planet loop; negative turns the way a rising phase turns the planet */
-export const turnsPerLoop = (speed: number): number => matchesPlanet(speed) ? -1 : speed * FULL_SPEED
+/* Of the inner edge, per host loop. Negative is clockwise from the north. */
+export const turnsPerLoop = (speed: number, matched: number): number => matchesPlanet(speed) ? matched : speed * FULL_SPEED
 
 // Radial size and aspect of the largest turning cell, in units of Scale. Mirrors styles.ts.
 const COARSEST_CELL = { classic: [2.8, 1], bands: [1.4, 9], dust: [3, 2.6] } as const
-// Steps in one turn: the calmest strand's waves, a lane's rocks, and the fewest clumps. Mirrors shaderRing.ts and rocks.ts.
+// Steps in one turn: the calmest strand's waves, a lane's rocks, the fewest clumps. Mirrors shaderRing.ts and rocks.ts.
 const STEPS_PER_TURN = { braid: 2, rubble: 18, broken: 2.6 } as const
-// The largest wake across, in units of its spacing. Mirrors WAKE_ACROSS_WIDE in styles.ts.
+// Mirrors WAKE_ACROSS_WIDE in styles.ts
 const WIDEST_WAKE = 3.24
-/* The most planet loops an export spans for a slow ring, and the live view's floor */
+/* The most host loops an export spans for a slow ring, and the live view's floor */
 export const LONG_LOOP = 16
 
-const stepsPerTurn = ({ style, distance, width, scale }: RingSpec): number => {
+const stepsPerTurn = ({ style, distance, width, scale }: RingSpec, hostRadius: number): number => {
+    const inner = hostRadius + distance
     if (style === 'ice') {
-        // The widest wakes, counted at the ring's middle as in styles.ts
-        const middle = HOST_RADIUS + distance + width / 2
+        // Mirrors the wakes of `ice` in styles.ts
+        const middle = inner + width / 2
         const across = Math.min(scale * 0.95, width * 0.11) * WIDEST_WAKE
-        return (HOST_RADIUS + distance) / middle * Math.max(6, Math.round(2 * Math.PI * middle / across))
+        return inner / middle * Math.max(6, Math.round(2 * Math.PI * middle / across))
     }
     if (!(style in COARSEST_CELL)) return STEPS_PER_TURN[style as keyof typeof STEPS_PER_TURN]
     const [cell, aspect] = COARSEST_CELL[style as keyof typeof COARSEST_CELL]
-    const inner = HOST_RADIUS + distance
     const radius = inner + cell * scale / 2
     return inner / radius * Math.max(3, Math.round(2 * Math.PI * radius / (cell * scale * aspect)))
 }
 
-/* The planet loops a ring needs before its coarsest pattern moves a whole step. Motion rounds to whole steps, so half a step is enough. */
-export const loopsToMove = (ring: RingSpec, pixels: number): number => {
-    // Streaks this thin fade out, and nothing else in Bands turns.
+/* Host loops until the coarsest pattern moves a whole step. Motion rounds to whole steps, so half a step is enough. */
+export const loopsToMove = (ring: RingSpec, pixels: number, { radius, turns }: HostBody): number => {
+    // A Disk moves by whole steps in every loop
+    if (isDisk(ring)) return 1
+    // Streaks this thin fade out, and nothing else in Bands turns
     if (ring.style === 'bands' && ring.scale * COARSEST_CELL.bands[0] * pixels <= 0.6) return 1
-    const steps = Math.abs(turnsPerLoop(ring.speed)) * stepsPerTurn(ring)
+    const steps = Math.abs(turnsPerLoop(ring.speed, turns)) * stepsPerTurn(ring, radius)
     return steps === 0 || steps > 0.5 ? 1 : Math.min(LONG_LOOP, Math.floor(0.5 / steps) + 1)
 }
 
-export interface Host {
+export interface HostBody {
+    // From the center to its widest point
     readonly radius: number
-    // Degrees, clockwise, as the planet's layers turn
+    // Per loop, for a ring that matches; signed as in turnsPerLoop
+    readonly turns: number
+    // Where a Disk starts around a star, in star radii at rest
+    readonly rims?: { readonly dust: number, readonly gas: number }
+}
+export type HostSize = Pick<HostBody, 'radius' | 'rims'>
+export interface Host extends HostBody {
+    // Degrees clockwise
     readonly tilt: number
     readonly pixels: number
     // Degrees the north pole leans toward the viewer
     readonly tip: number
 }
 
-// Every ring host fills its quad.
+// A planet fills its quad, and a rising phase turns it clockwise
 export const HOST_RADIUS = 0.5
+export const PLANET_BODY: HostBody = { radius: HOST_RADIUS, turns: -1 }
 
-// Widths the body reaches past each rim. Dust's rims wander outward by up to this.
+// Widths the body reaches past each rim
 export const RIM_PADS = { dust: 0.15 } as const satisfies Partial<Record<StyleId, number>>
 const padOf = ({ style, width }: RingSpec): number => width * ((RIM_PADS as Partial<Record<StyleId, number>>)[style] ?? 0)
 
 export const LEAST_ROCK = 0.75
-// Radius in pixels before the shard's taper and shortest axis.
+// Pixels of radius, before the shard's taper and shortest axis
 export const LEAST_SHARD = 0.89
 export const SHARD_LENGTH = 1.8
 export const ROCK_PUSH = 0.95
@@ -152,14 +169,23 @@ const overhang = (ring: RingSpec, pixels: number): number => {
     return rounded * (1 - ring.shape) + sharp * ring.shape
 }
 
-export const innerEdge = ({ distance }: RingSpec, { radius }: Host): number => radius + distance
-/* Radial extent including the style's rim or rock overhang. */
-export const outerEdge = (ring: RingSpec, host: Pick<Host, 'radius' | 'pixels'>): number =>
-    host.radius + ring.distance + ring.width + padOf(ring) + overhang(ring, host.pixels)
+/* In the host's radii at rest. Heat and the surface set a star's inner rim, and Distance sets a planet's. */
+export const diskSpan = ({ distance, width, disk }: DiskRing, { rims }: Pick<HostBody, 'rims'>): { readonly inner: number, readonly outer: number } => {
+    const surface = 1 + (rims ? 0 : 2 * distance)
+    const gas = disk.look === 'gas'
+    const inner = rims ? rims[gas ? 'gas' : 'dust'] : surface * (gas ? 0.9 : 1)
+    return { inner, outer: (gas ? surface : inner) + 2 * width }
+}
+// Half a Disk's height per radius at Thickness 1
+export const DISK_STEEPEST = 0.36
 
-/* A flat sheet still needs enough height to show edge-on. */
-export const halfHeight = (ring: RingSpec, { pixels }: Pick<Host, 'pixels'>): number =>
-    Math.max(ring.thickness * ring.width / 2, 0.6 / pixels) + overhang(ring, pixels)
+export const innerEdge = ({ distance }: RingSpec, { radius }: Pick<Host, 'radius'>): number => radius + distance
+export const outerEdge = (ring: RingSpec, host: HostSize & Pick<Host, 'pixels'>): number => isDisk(ring) ? HOST_RADIUS * diskSpan(ring, host).outer
+    : host.radius + ring.distance + ring.width + padOf(ring) + overhang(ring, host.pixels)
+
+/* A flat sheet keeps enough height to show edge-on */
+export const halfHeight = (ring: RingSpec, host: HostSize & Pick<Host, 'pixels'>): number =>
+    Math.max(ring.thickness * (isDisk(ring) ? outerEdge(ring, host) * DISK_STEEPEST : ring.width / 2), 0.6 / host.pixels) + overhang(ring, host.pixels)
 
 const RADIAN = Math.PI / 180
 
@@ -168,19 +194,22 @@ export interface Tilt {
     along: readonly [number, number, number]
     pole: readonly [number, number, number]
 }
-/* Roll counts clockwise from the planet's tilt, so a ring at 0 lies along the planet's bands. */
-export const tiltOf = (ring: RingSpec, { tilt, tip }: Host): Tilt => {
-    const turned = ((ring.equatorial ? 0 : ring.roll) + tilt) * RADIAN
+/* Radians */
+export const poseOf = (ring: RingSpec, { tilt, tip }: Pick<Host, 'tilt' | 'tip'>): { readonly turned: number, readonly pitch: number } => ({
+    turned: ((ring.equatorial ? 0 : ring.roll) + tilt) * RADIAN,
+    pitch: (!ring.equatorial ? ring.pitch : isDisk(ring) ? tip + ring.pitch : tip) * RADIAN,
+})
+export const tiltOf = (ring: RingSpec, host: Pick<Host, 'tilt' | 'tip'>): Tilt => {
+    const { turned, pitch } = poseOf(ring, host)
     const [c, s] = [Math.cos(turned), Math.sin(turned)]
-    const pitch = ring.equatorial ? tip : ring.pitch
-    const [flat, up] = [Math.cos(pitch * RADIAN), Math.sin(pitch * RADIAN)]
+    const [flat, up] = [Math.cos(pitch), Math.sin(pitch)]
     return { along: [c, -s, 0], pole: [s * flat, c * flat, up] }
 }
 
-/* Whether two rings draw alike on a host: a locked ring's stored roll and pitch don't count where the lock overrides them. */
+/* Whether two rings draw alike: a locked ring's stored roll and pitch don't count where the lock overrides them */
 export const sameRing = (a: RingSpec | null, b: RingSpec | null, { tip }: Partial<Pick<Host, 'tip'>> = {}): boolean => {
     if (a === null || b === null) return a === b
-    const drawn = (ring: RingSpec): RingSpec => ring.equatorial ? { ...ring, roll: 0, pitch: tip ?? ring.pitch } : ring
+    const drawn = (ring: RingSpec): RingSpec => ring.equatorial ? { ...ring, roll: 0, pitch: isDisk(ring) ? ring.pitch : tip ?? ring.pitch } : ring
     const [left, right] = [drawn(a), drawn(b)]
     return (Object.keys(left) as (keyof RingSpec)[]).every((key) =>
         (key === 'shape' && !isRocky(left.style) && !isRocky(right.style)) || JSON.stringify(left[key]) === JSON.stringify(right[key]))
@@ -188,17 +217,18 @@ export const sameRing = (a: RingSpec | null, b: RingSpec | null, { tip }: Partia
 
 export const FRAME_MARGIN = 1.06
 
-/* The farthest the ring reaches from the planet's center in any pose, so no drag can push it out of the frame. */
-export const farthest = (ring: RingSpec, host: Pick<Host, 'radius' | 'pixels'>): number =>
-    Math.hypot(outerEdge(ring, host), halfHeight(ring, host))
+/* Over any pose, so no drag pushes the ring out of the frame */
+export const farthest = (ring: RingSpec, host: HostSize & Pick<Host, 'pixels'>): number =>
+    // A Disk's outer rim is rounded
+    isDisk(ring) ? outerEdge(ring, host) : Math.hypot(outerEdge(ring, host), halfHeight(ring, host))
 
-/* Whether a picture holding these rings whole fits under `limit` art pixels on a side. Hidden rings count, so showing one never cuts it off. */
+/* `limit` is art pixels per side. Hidden rings count, so showing one never cuts it off. */
 export const ringsFit = (rings: readonly RingSpec[], pixels: number, limit: number): boolean =>
     rings.every((ring) => ringFrameCells(ring, pixels) <= limit)
 
-/* The square frame that holds the ring, in art pixels. Its margins are whole cells, so the planet keeps its grid. */
-export const ringFrameCells = (ring: RingSpec, pixels: number): number => {
-    const wanted = 2 * FRAME_MARGIN * farthest(ring, { radius: HOST_RADIUS, pixels }) * pixels
+/* Art pixels per side. The margins are whole cells, so the planet keeps its grid. */
+export const ringFrameCells = (ring: RingSpec, pixels: number, host: HostSize = PLANET_BODY): number => {
+    const wanted = 2 * FRAME_MARGIN * farthest(ring, { ...host, pixels }) * pixels
     return pixels + 2 * Math.ceil(Math.max(0, wanted - pixels) / 2)
 }
 
@@ -207,7 +237,7 @@ export const defaultRing = (): RingSpec => ({
     detail: 0.5, shape: 0, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17, seed: 7, colors: PALETTES.sand,
 })
 
-/* Deep-Fold's gas giant ring: the same size, tilt, and colors. Roll 320 is 40° counterclockwise. */
+/* Deep-Fold's gas giant ring: the same size, tilt, and colors */
 export const standingRing = (): RingSpec => ({
     style: 'classic', on: true, shadow: true, equatorial: false, distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714,
     detail: 0.5, shape: 0, speed: 0.2, roll: 320, pitch: 10, seed: 3, colors: PALETTES.sand,
@@ -217,7 +247,6 @@ const DEEP_HUE = 285
 const STEP_CHROMA = [0.55, 0.85, 1, 0.95, 0.75, 0.55] as const
 const STEP_COOLING = [0, 0.05, 0.1, 0.18, 0.27, 0.35] as const
 
-/* Six steps from light to deep in one of the palette's hues, so the ring belongs to its planet. */
 export const seededRingColors = (seed: number, palette: readonly string[]): Swatches => {
     const rng = createRng(deriveSeed(seed, 82)).next
     const colors = palette.map(toLch)
@@ -248,4 +277,5 @@ export const STYLES: Record<StyleId, StyleInfo> = {
     rubble: { label: 'Rubble', about: 'An asteroid belt', scaleIs: 'Largest Rock', detailIs: 'Size Variety' },
     broken: { label: 'Broken', about: 'Clumps of chunks with tails of smaller bits', scaleIs: 'Largest Chunk', detailIs: 'Size Variety' },
     ice: { label: 'Ice', about: 'Slanted wakes of frost with sparkling glints', scaleIs: 'Wake Size', detailIs: 'Glints' },
+    disk: { label: 'Disk', about: 'A flared disk of dust or gas', scaleIs: 'Scale', detailIs: 'Detail' },
 }

@@ -1,14 +1,14 @@
 import { isPayload } from './stream'
 
-// No 0 or 1, which read as O and I.
+// No 0 or 1, which read as O and I
 const ALPHABET = '23456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const SHORTEST = 5
 const LONGEST = 8
 const TIMEOUT = 8000
-/* An address can carry any number of bare words, and each one costs a read. */
+/* An address can carry any number of bare words, and each costs a read */
 export const MAX_TRIES = 3
 const COLLECTION = 's'
-/* Codes one account may make in a window. The database rules enforce both numbers. */
+/* Codes per account per WINDOW; the database rules enforce both */
 export const ALLOWANCE = 20
 const WINDOW = 24 * 60 * 60 * 1000
 
@@ -31,13 +31,13 @@ export type LookupResult = { ok: true, code: string, payload: string } | { ok: f
 export interface ShortCodeOptions {
     projectId: string
     apiKey: string
-    /* Whether a payload opens as a world. Matching its code proves only that it was stored under it. */
+    /* Whether a payload opens as a world; matching its code proves only that it was stored under it */
     opens: (payload: string) => boolean
     fetch?: typeof globalThis.fetch
-    /* Called on each use, because reading localStorage throws where it is blocked. */
+    /* Called on each use, because reading localStorage throws where it is blocked */
     storage?: () => Pick<Storage, 'getItem' | 'setItem'>
     origin?: string
-    /* Goes before each sign-in host name. The Auth emulator serves both hosts as paths. */
+    /* Goes before each sign-in host; the Auth emulator serves both hosts as paths */
     authPrefix?: string
 }
 
@@ -48,14 +48,14 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 const fail = (reason: ShortCodeFailure): { ok: false, reason: ShortCodeFailure } => ({ ok: false, reason })
 
-/* Uppercase with the look-alike digits mapped; null when it can't be a code. */
+/* null when it can't be a code */
 export const normalizeCode = (typed: string): string | null => {
     const text = typed.trim()
     // Tested before uppercasing, which turns characters like ſ into plain letters.
     return /^[0-9A-Za-z]{5,8}$/.test(text) ? text.toUpperCase().replaceAll('0', 'O').replaceAll('1', 'I') : null
 }
 
-/* The longest code for a payload. Shorter ones are its first characters. */
+/* The longest code; shorter ones are its first characters */
 export const fullCode = async (payload: string): Promise<string> => {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload)))
     const size = BigInt(ALPHABET.length)
@@ -200,7 +200,7 @@ export const createShortCodes = ({
         return answer
     }
 
-    /* Saves a code and the counter write that pays for it. 'refused' is worth one more try, after reading the code again. */
+    /* Also writes the counter. 'refused' is worth one more try, after reading the code again. */
     const save = async (code: string, payload: string): Promise<ShortCodeResult<object>> => {
         const signed = await signIn()
         if (!signed.ok) return signed

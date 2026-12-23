@@ -3,25 +3,18 @@ import { createRng, deriveSeed } from '../../rng'
 import { MATCH_PLANET_SPEED, PALETTES as RING_PALETTES, defaultRing, standingRing, type RingSpec } from '../ring/spec'
 import { KNOB_LIMITS, defaultLight, type LightSource } from '../settings'
 
-/* Shares run 0–1. Scale, Detail, and Cover are the shared knobs. */
 export interface GasKnobs {
-    // Pole to pole
     readonly bands: number
-    // 0 is clouds alone, 1 is bands alone
     readonly banding: number
-    // 0 is razor-flat band edges, 1 lets every swirl pull them along
     readonly curl: number
-    // 0 is round puffs, 1 is long threads
     readonly streaks: number
     readonly swirls: number
-    // 1 is about a fifth of the planet across
+    // 1 is about a fifth of the planet
     readonly swirlSize: number
-    // 0 is soft steps of color, 1 is cloud tops cut out over a dark deep
     readonly contrast: number
     readonly haze: number
-    // 0 is no storm
     readonly storm: number
-    // Degrees; longitude 0 faces the viewer when a loop starts
+    // Degrees; longitude 0 faces the viewer at loop start
     readonly stormLat: number
     readonly stormLon: number
     readonly ovals: number
@@ -46,10 +39,10 @@ export const GAS_UNITS: Readonly<Record<GasKey, number>> = {
     stormLat: 1, stormLon: 1, ovals: 100, pole: 100, poleSides: 1,
 }
 
-// One or two sides would divide by zero in the cap's shape.
+// 1 or 2 would divide by zero in the cap's shape
 export const isPoleSides = (sides: number): boolean => sides === 0 || (Number.isInteger(sides) && sides >= 3 && sides <= 8)
 
-/* To link precision, inside the range; + 0 drops a negative zero */
+/* + 0 drops a negative zero */
 export const snapGas = (key: GasKey, value: number): number => {
     const [low, high] = GAS_RANGES[key]
     return Math.min(high, Math.max(low, Math.round(value * GAS_UNITS[key]) / GAS_UNITS[key])) + 0
@@ -77,7 +70,7 @@ export const GAS_PALETTES = {
 } as const satisfies Record<string, Colors>
 export type GasPaletteId = keyof typeof GAS_PALETTES
 
-// Brightness and saturation from cloud top to night, so the light reads the same on any seed
+// Value and saturation, cloud top to night
 const RAMP = [[1, 0.2], [0.94, 0.42], [0.77, 0.6], [0.54, 0.64], [0.34, 0.56], [0.2, 0.46]] as const
 
 const fromHsv = (hue: number, saturation: number, value: number): string => {
@@ -90,8 +83,6 @@ const fromHsv = (hue: number, saturation: number, value: number): string => {
 
 export const seededGasColors = (seed: number): Colors => randomGasColors(createRng(deriveSeed(seed, 21)).next)
 
-// The hue drifts a little from cloud top to night, and on some seeds the belts cross to another hue.
-// The storm takes the hue opposite the clouds on the color wheel.
 export const randomGasColors = (next: () => number): Colors => {
     const start = next()
     const walk = (next() < 0.5 ? -1 : 1) * (0.04 + 0.16 * next())
@@ -111,11 +102,10 @@ export interface GasPreset {
     readonly scale: number
     readonly detail: number
     readonly cover: number
-    // Degrees, as the Tilt and Tip sliders read
+    // Degrees
     readonly tilt: number
     readonly tip: number
     readonly ring: RingSpec | null
-    // Null is the standing light alone.
     readonly lights: readonly (Partial<LightSource> & Pick<LightSource, 'position'>)[] | null
 }
 
@@ -124,7 +114,6 @@ const preset = (
     { scale = 1, detail = 0, cover = 0.5, tilt = 0, ring = null, lights = null }: Partial<Omit<GasPreset, 'seed' | 'colors' | 'gas' | 'tip'>> = {},
 ): GasPreset => ({ seed, colors, gas: gasFrom(gas), scale, detail, cover, tilt, tip, ring, lights })
 
-// Tilts run clockwise; every ring lies in its planet's equator.
 const locked = (part: Partial<RingSpec>): RingSpec => ({ ...defaultRing(), ...part, equatorial: true, roll: 0, speed: MATCH_PLANET_SPEED })
 const STANDING_RING = locked({ ...standingRing(), pitch: 10 })
 
@@ -156,25 +145,21 @@ export const GAS_PRESETS = {
 export type GasPresetName = keyof typeof GAS_PRESETS
 export const GAS_PRESET_NAMES = Object.keys(GAS_PRESETS) as GasPresetName[]
 
-/* The lights a preset sets, given where the type's standing light sits */
 export const presetLights = (preset: GasPreset, standing: LightSource['position']): LightSource[] =>
     (preset.lights ?? [{ position: standing }]).map((light) => ({ ...defaultLight(light.position), ...light }))
 
-// Knobs absent from a recipe. A new Gas Giant takes its seed's, from seededGiant.
+// For knobs absent from a recipe; a new Gas Giant takes its seed's
 export const DEFAULT_GAS = GAS_PRESETS['Standing Giant'].gas
 
-// An equatorial ring's pitch is the tip, and near 0 it shrinks to a hairline.
+// Degrees; nearer 0, an equatorial ring shrinks to a hairline
 const RING_CLEAR_TIP = 8
-/* Degrees, at least RING_CLEAR_TIP either way */
 export const ringClearTip = (tip: number): number => tip < 0 ? Math.min(tip, -RING_CLEAR_TIP) : Math.max(tip, RING_CLEAR_TIP)
 
-/* What a seed's Gas Giant looks like. `cover` is the seed's Cover, which a null Cover knob follows. */
 export interface SeededGiant {
     readonly gas: GasKnobs
     readonly scale: number
     readonly detail: number
     readonly cover: number
-    // Degrees, as the Tilt and Tip sliders read
     readonly tilt: number
     readonly tip: number
     readonly ringed: boolean
@@ -182,7 +167,6 @@ export interface SeededGiant {
 
 const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0
 
-/* Starts at a named preset and strays a little from each of its values, so every seed looks picked on purpose. */
 export const seededGiant = (seed: number): SeededGiant => {
     const rng = createRng(deriveSeed(seed, 61)).next
     const spread = (amount: number): number => (rng() * 2 - 1) * amount
@@ -220,13 +204,12 @@ export const seededGiant = (seed: number): SeededGiant => {
     return { gas: shaped, scale, detail, cover, tilt, tip: ringed ? ringClearTip(tip) : tip, ringed }
 }
 
-/* The editor section that holds each knob. The Gas Giant section's lock also holds the colors. */
+/* The 'gas' section's lock holds the colors. */
 export type GasSection = 'gas' | 'bands' | 'storms'
 export const GAS_SECTIONS: Readonly<Record<GasKey, GasSection>> = {
     banding: 'bands', bands: 'bands', curl: 'bands', swirls: 'bands', swirlSize: 'bands', streaks: 'bands', contrast: 'bands', haze: 'bands',
     storm: 'storms', stormLat: 'storms', stormLon: 'storms', ovals: 'storms', pole: 'storms', poleSides: 'storms',
 }
 
-/* `next`, except for the knobs a locked section keeps from `kept` */
 export const keepLocked = (next: GasKnobs, kept: GasKnobs | undefined, locked: (section: GasSection) => boolean): GasKnobs =>
     kept ? Object.fromEntries(GAS_KEYS.map((key) => [key, locked(GAS_SECTIONS[key]) ? kept[key] : next[key]])) as unknown as GasKnobs : next

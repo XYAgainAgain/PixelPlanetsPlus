@@ -20,7 +20,6 @@ export const chooseLiveWindow = (
 ): LiveWindow => {
     const aligned = (cells: number): number => Math.min(frameCells, frameCells - 2 * Math.floor((frameCells - cells) / 2))
     const required = aligned(Math.max(1, visible))
-    // Widen the motion margin gradually above the 1:1 boundary.
     const slack = required * (COVERAGE_SLACK - 1)
     const motionMargin = required <= cap ? slack : Math.min(slack, required - cap)
     const padded = aligned(required + (resting ? 2 : Math.max(2, motionMargin)))
@@ -40,7 +39,7 @@ export const chooseScreenWindow = (
     // The 1:1 zoom snap can land a float64 ULP under 1, and that counts as art resolution.
     if (devicePxPerCell >= 1 - 1e-6 || screenCap < 1) return art
     const span = art.windowCells * devicePxPerCell
-    // Only extend the screen-resolution regime into the overlap, where mips can already average.
+    // Hysteresis, inside the overlap where mips can already average
     const threshold = wasScreenResolution ? 0.48 : 0.5
     if (span <= art.side * threshold) return art
     const side = Math.min(screenCap, Math.ceil(art.frameCells * devicePxPerCell))

@@ -1,10 +1,11 @@
 import { Mesh } from 'three/webgpu'
 import { DEFAULT_DITHER, DEFAULT_LOOK } from './tsl/lightRig'
 import { createPlanet, standingLight, type PlanetRuntime } from './tsl/registry'
+import { isDisk } from './tsl/ring/spec'
 import type { PlanetKnobs } from './tsl/settings'
-import type { PlanetValues } from './tsl/values'
+import { PLANETS, type PlanetValues } from './tsl/values'
 
-// Drivers don't expose pipeline sizes. Bound both the number of worlds and their retained meshes.
+// Drivers don't expose pipeline sizes, so meshes stand in.
 const MAX_WORLDS = 3
 const MAX_MESHES = 24
 const eligible = (body: PlanetValues): boolean => !body.solid && !body.beamBake
@@ -16,7 +17,7 @@ const countMeshes = (planet: PlanetRuntime): number => {
 }
 
 const previewKeyOf = (seed: number, knobs: PlanetKnobs): string =>
-    JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null])
+    JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null, knobs.star ?? null, knobs.rings ?? null])
 
 export const createPlanetCache = () => {
     const saved = new Map<string, { planet: PlanetRuntime, meshes: number, previewKey: string | null, visited: boolean }>()
@@ -24,7 +25,6 @@ export const createPlanetCache = () => {
         saved.get(name)?.planet.dispose()
         saved.delete(name)
     }
-    /* Evicts preview-only worlds before visited ones, oldest first, and never the newest. */
     const evict = (): void => {
         const older = [...saved].slice(0, -1)
         const order = [...older.filter(([, { visited }]) => !visited), ...older.filter(([, { visited }]) => visited)]
@@ -49,8 +49,10 @@ export const createPlanetCache = () => {
     return {
         retire,
         clear: (): void => { for (const key of saved.keys()) discard(key) },
-        preview: (body: PlanetValues, seed: number, knobs: PlanetKnobs): PlanetRuntime | undefined => {
+        preview: (body: PlanetValues, seed: number, dressed: PlanetKnobs): PlanetRuntime | undefined => {
             if (!eligible(body)) return
+            // Rings wait for a visit, except the Disk that a star draws itself.
+            const knobs = { ...dressed, rings: body === PLANETS.star ? dressed.rings?.filter(isDisk) : undefined }
             const key = previewKeyOf(seed, knobs)
             const existing = saved.get(body.name)
             if (existing) {
@@ -58,7 +60,7 @@ export const createPlanetCache = () => {
                 saved.set(body.name, existing)
                 if (existing.previewKey !== key) {
                     existing.planet.reseed(seed)
-                    existing.planet.setKnobs({ ...knobs, rings: undefined })
+                    existing.planet.setKnobs(knobs)
                     existing.previewKey = key
                     existing.meshes = countMeshes(existing.planet)
                     if (existing.meshes > MAX_MESHES) {
@@ -69,7 +71,7 @@ export const createPlanetCache = () => {
                 }
                 return existing.planet
             }
-            const planet = createPlanet(body.name, seed, { ...knobs, rings: undefined })
+            const planet = createPlanet(body.name, seed, knobs)
             const meshes = countMeshes(planet)
             if (meshes > MAX_MESHES) {
                 planet.dispose()

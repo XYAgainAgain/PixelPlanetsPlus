@@ -4,6 +4,7 @@ import { atmosphereColorsFor } from './tsl/atmosphereSpec'
 import { randomEvaporitePalette } from './tsl/planets/evaporitePalette'
 import { randomScheme } from './tsl/pulsar/spec'
 import { randomGasColors } from './tsl/planets/gasGiantSpec'
+import { impossibleColors, seededScheme, type StarColors } from './tsl/star/palettes'
 import type { PlanetTypeId } from './tsl/values'
 
 export interface PaletteTarget {
@@ -17,6 +18,8 @@ export interface PaletteController {
     randomize: () => void
     reset: () => void
     defaults: () => Color[]
+    /* An unedited surface takes the new defaults at once */
+    rebase: (defaults: readonly Color[]) => void
     setSeed: (seed: number) => void
 }
 
@@ -52,7 +55,7 @@ const withAtmosphere = (type: PlanetTypeId, surface: readonly Color[]): Color[] 
     ...atmosphereColorsFor(type, surface.map((color) => color.toHex())).map((hex) => Color.fromHex(hex)),
 ]
 
-const generateForType = (type: string, rng: () => number): Color[] => {
+const generateForType = (type: string, rng: () => number, base: readonly Color[]): Color[] => {
     switch (type) {
         case 'Temperate World': {
             const generated = generateColorscheme(count(rng, 3, 2), range(rng, 0.7, 1), range(rng, 0.45, 0.55), rng)
@@ -120,7 +123,11 @@ const generateForType = (type: string, rng: () => number): Color[] => {
             const generated = generateColorscheme(6, range(rng, 0.5, 0.8), 1.4, rng)
             return ramp(generated, 7, 0.6)
         }
-        case 'Star': {
+        // Keeps the lightness of each of the star's steps, so a brown dwarf stays dark
+        case 'Star':
+            return impossibleColors(base.map((color) => color.toHex()) as unknown as StarColors, seededScheme(Math.floor(rng() * 2 ** 32)))
+                .map((hex) => Color.fromHex(hex))
+        case 'Legacy Star': {
             const generated = generateColorscheme(4, range(rng, 0.2, 0.4), 2, rng)
             const colors = ramp(generated, 4 / 0.9, 0.8)
             colors[0] = colors[0]!.lightened(0.8)
@@ -131,17 +138,17 @@ const generateForType = (type: string, rng: () => number): Color[] => {
     }
 }
 
-/* `forSeed` is for types whose seed picks the colors. A reseed recolors an untouched surface and keeps an edited rim. */
+/* `forSeed` is for types whose seed picks the colors. An edited rim survives a reseed. */
 export const createPaletteController = (
     type: string, initialSeed: number, groups: TargetGroups, forSeed?: (seed: number) => Color[], surfaceCount?: number,
 ): PaletteController => {
     const targets = groups.flat()
-    let originals = forSeed?.(initialSeed) ?? targets.map((target) => target.read())
+    let originals: readonly Color[] = forSeed?.(initialSeed) ?? targets.map((target) => target.read())
     let seed = initialSeed
     let rng = createRng(seed).next
 
     const colors = (): Color[] => targets.map((target) => target.read())
-    // Links and exports carry 8-bit hex without alpha: writes snap to that and keep the slot's alpha.
+    // Links and exports carry 8-bit hex without alpha, so writes snap to that and keep the slot's alpha.
     const setColors = (next: readonly Color[]): void => {
         targets.forEach((target, index) => {
             const { r, g, b } = Color.fromHex((next[index] ?? Color.fromHex('#000000')).toHex())
@@ -149,33 +156,35 @@ export const createPaletteController = (
         })
     }
     setColors(originals)
+    const rebase = (next: readonly Color[]): void => {
+        const current = colors()
+        const split = surfaceCount ?? current.length
+        const same = (from: number, to: number): boolean =>
+            current.slice(from, to).every((color, index) => color.toHex() === originals[from + index]!.toHex())
+        const surfaceUntouched = same(0, split)
+        const rimUntouched = same(split, current.length)
+        originals = next
+        if (surfaceUntouched) {
+            setColors([
+                ...originals.slice(0, split),
+                ...(rimUntouched ? originals.slice(split) : current.slice(split)),
+            ])
+        }
+    }
 
     return {
         colors,
         setColors,
         randomize: () => {
-            const randomized = generateForType(type, rng)
-            // Galaxy keeps its seventh headroom color because Godot only randomizes six entries.
+            const randomized = generateForType(type, rng, originals)
+            // Godot randomizes only six of Galaxy's seven colors.
             setColors(type === 'Galaxy' ? [...randomized, colors()[6]!] : randomized)
         },
         reset: () => { setColors(originals) },
         defaults: () => originals.map((color) => Color.fromHex(color.toHex())),
+        rebase,
         setSeed: (nextSeed) => {
-            if (forSeed) {
-                const current = colors()
-                const split = surfaceCount ?? current.length
-                const same = (from: number, to: number): boolean =>
-                    current.slice(from, to).every((color, index) => color.toHex() === originals[from + index]!.toHex())
-                const surfaceUntouched = same(0, split)
-                const rimUntouched = same(split, current.length)
-                originals = forSeed(nextSeed)
-                if (surfaceUntouched) {
-                    setColors([
-                        ...originals.slice(0, split),
-                        ...(rimUntouched ? originals.slice(split) : current.slice(split)),
-                    ])
-                }
-            }
+            if (forSeed) rebase(forSeed(nextSeed))
             seed = nextSeed
             rng = createRng(seed).next
         },

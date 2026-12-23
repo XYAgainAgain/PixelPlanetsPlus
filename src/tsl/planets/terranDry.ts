@@ -11,10 +11,9 @@ import { PLANETS } from '../values'
 export const terranDryMetadata = PLANETS.terranDry
 const [LAND, DUST] = terranDryMetadata.layers
 
-// The dust field's cutoff at Cover 0, above the field's limit of 0.9375 at any Detail, then at Cover 1
+// Above the dust field's limit, 0.9375 at any Detail
 export const CLEAR = 0.94
 const STORM = 0.28
-// The seeded look: this map sets each seed's cutoff between 0.78 and 0.28.
 const seededCutoff = (threshold: number): number => 0.78 - 0.5 * (1 - threshold)
 
 export const createTerranDryUniforms = (rootSeed: number) => {

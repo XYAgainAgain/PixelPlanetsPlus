@@ -11,7 +11,7 @@ import type { LightRig } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* LandMasses/Clouds.gdshader; statement order follows Godot's fragment */
+/* LandMasses/Clouds.gdshader, in Godot's statement order */
 
 export interface CloudSharedUniforms {
     pixels: UF
@@ -74,7 +74,6 @@ export const createCloudLayer = (v: LayerValues, u: CloudUniforms): Mesh => {
         c.mulAssign(step(dToCenter, 0.5))
         const shown = step(u.cloudCover, c).mul(alpha).mul(col.w)
         if (v.veil === undefined) return vec4(light.shade(col.xyz), shown)
-        // Dither off: the veil becomes plain transparency
         const veiled = select(u.rig.ditherMode.lessThan(0.5), float(v.veil), step(light.rank, v.veil))
         return vec4(light.shade(col.xyz), shown.mul(veiled))
     })

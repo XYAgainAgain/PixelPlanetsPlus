@@ -65,6 +65,11 @@ export const LOADING_COPY = {
         'counterfeiting pebbles',
         'emptying dumptruck',
     ],
+    disk: [
+        'spreading dust everywhere',
+        'tossing space pizza dough',
+        'losing baby planets in the couch',
+    ],
     broken: [
         'attracting mistakes',
         'screwing up an orbit',

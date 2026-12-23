@@ -1,6 +1,10 @@
 import { ATMOSPHERE_OVERHANG, atmosphereActive } from '../tsl/atmosphereSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
-import { FRAME_MARGIN, HOST_RADIUS, farthest, isRocky, outerEdge, ringFrameCells, type RingSpec } from '../tsl/ring/spec'
+import { diskRims } from '../tsl/disk/spec'
+import { FRAME_MARGIN, HOST_RADIUS, PLANET_BODY, diskSpan, farthest, isDisk, isRocky, outerEdge, ringFrameCells, type HostBody, type RingSpec } from '../tsl/ring/spec'
+import { starOf } from '../tsl/star/choice'
+import { SWELL, cellsFor, starReach } from '../tsl/star/frame'
+import { loopOf } from '../tsl/star/spec'
 import { SCENE_RANGES, type PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import type { ExportScale, Vec2 } from './types'
@@ -21,7 +25,7 @@ export interface SpritesheetGrid {
     frames: readonly SpritesheetRect[]
 }
 
-/* Snaps to the 4-decimal link grid, still inside `limit` and the range links carry. */
+/* Snaps to the 4-decimal link grid, inside `limit` and the links' range. */
 export const snapLight = (light: readonly [number, number], limit = Infinity): [number, number] => {
     const [low, high] = SCENE_RANGES.lightPosition
     const scale = Math.min(1, limit / Math.hypot(light[0], light[1]))
@@ -53,9 +57,20 @@ const reach = (knobs: PlanetKnobs | undefined): number => pulsarReach(knobs?.pul
 export const ringsOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): readonly RingSpec[] =>
     metadata.ringHost === true ? knobs?.rings ?? [] : []
 
-// Planet widths across the ring's frame, before whole-cell rounding
+/* A star counts at its pulse's widest. */
+export const hostBody = (metadata: PlanetValues, knobs: PlanetKnobs | undefined, seed: number): HostBody => {
+    if (metadata.reachFrame !== 'corona') return PLANET_BODY
+    const star = starOf(seed, knobs?.star)
+    const { outline, pulse } = star.knobs
+    return {
+        radius: HOST_RADIUS * starReach(star, { corona: false, prominences: false }), turns: loopOf(star.knobs).turns,
+        rims: diskRims(star.kelvin, outline, SWELL * pulse),
+    }
+}
+
+// Planet widths, before whole-cell rounding
 const ringSpan = (ring: RingSpec, pixels: number): number =>
-    2 * FRAME_MARGIN * (isRocky(ring.style)
+    2 * FRAME_MARGIN * (isRocky(ring.style) || isDisk(ring)
         ? farthest(ring, { radius: HOST_RADIUS, pixels })
         : Math.hypot(outerEdge(ring, { radius: HOST_RADIUS, pixels }), ring.thickness * ring.width / 2))
 
@@ -67,28 +82,39 @@ export const atmosphereOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefi
     return type !== undefined && atmosphereActive(type, knobs)
 }
 
-/* Callers without a pixel grid use the smallest link grid for a conservative ring fit. */
-export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs, pixels = 12): number => {
+/* `span` in planet widths, result in world units */
+const scaleFor = (metadata: PlanetValues, stageAspect: number, span: number): number => {
     const displayScale = metadata.guiZoom === 2.5 ? 1.5 : metadata.guiZoom === 2 ? 1.25 : 1
     const requestedScale = displayScale / metadata.relativeScale
-    const rings = ringsOf(metadata, knobs)
-    const atmoSpan = atmosphereOf(metadata, knobs) ? 1 + 2 * ATMOSPHERE_OVERHANG : 0
-    const largestLayer = metadata.reachFrame ? 2 * reach(knobs)
-        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ...rings.map((ring) => ringSpan(ring, pixels)))
-    return Math.min(requestedScale, STAGE_HEIGHT / largestLayer) * Math.min(1, stageAspect)
+    return Math.min(requestedScale, STAGE_HEIGHT / span) * Math.min(1, stageAspect)
 }
 
-export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs, pixels?: number): number =>
-    framingScale(metadata, stageAspect, knobs, pixels) / STAGE_HEIGHT
+/* The default `pixels` is the smallest link grid, for a conservative ring fit. */
+export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels = 12, seed: number): number => {
+    const atmoSpan = atmosphereOf(metadata, knobs) ? 1 + 2 * ATMOSPHERE_OVERHANG : 0
+    return scaleFor(metadata, stageAspect, metadata.reachFrame === 'beams' ? 2 * reach(knobs) : metadata.reachFrame === 'corona' ? bodyFrameExtent(metadata, pixels, knobs, seed)
+        : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ...ringsOf(metadata, knobs).map((ring) => ringSpan(ring, pixels))))
+}
 
-/* World units for the live view: frames the body as ringless so Orbit rings spread outward instead of shrinking it. */
-export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs?: PlanetKnobs): number =>
-    framingScale(metadata, stageAspect, knobs ? { ...knobs, rings: undefined } : undefined)
+export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels: number | undefined, seed: number): number =>
+    framingScale(metadata, stageAspect, knobs, pixels, seed) / STAGE_HEIGHT
 
-/* Square frame in art pixels: the largest layer's quad plus overhang, with one extra cell for pixelize's floor. */
-export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number => {
-    // Even count, so the star sits between the two middle cells
-    if (metadata.reachFrame) return 2 * Math.ceil(pixels * reach(knobs))
+/* World units, without rings or corona, which spread outward instead of shrinking the body */
+export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, seed: number): number =>
+    metadata.reachFrame === 'corona' ? scaleFor(metadata, stageAspect, 1)
+        : framingScale(metadata, stageAspect, knobs ? { ...knobs, rings: undefined } : undefined, undefined, seed)
+
+/* Art pixels a side, with a spare cell for pixelize's floor */
+export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number => {
+    if (metadata.reachFrame === 'corona') {
+        const [host, rings] = [hostBody(metadata, knobs, seed), ringsOf(metadata, knobs)]
+        const cells = cellsFor(Math.max(starReach(starOf(seed, knobs?.star)), ...rings.filter(isDisk).map((disk) => diskSpan(disk, host).outer)), pixels)
+        const widest = Math.max(cells, ...rings.filter((ring) => !isDisk(ring)).map((ring) => ringFrameCells(ring, pixels, host)))
+        // Steps of 16 cells, so a ring never shifts the star's dither
+        return cells + 16 * Math.ceil((widest - cells) / 16)
+    }
+    // Even count, so the pulsar sits between the two middle cells
+    if (metadata.reachFrame === 'beams') return 2 * Math.ceil(pixels * reach(knobs))
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
     const margin = metadata.frameOverhang ? Math.ceil(metadata.frameOverhang * pixels) + 1 : 0
     const atmoCells = atmosphereOf(metadata, knobs) ? Math.round(pixels) + 2 * (Math.ceil(ATMOSPHERE_OVERHANG * pixels) + 1) : 0
@@ -96,15 +122,15 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs?: P
     return Math.max(1, Math.round(pixels * largest) + 2 * margin, atmoCells, ...rings.map((ring) => ringFrameCells(ring, pixels)))
 }
 
-export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs?: PlanetKnobs): number =>
-    bodyFrameCells(metadata, pixels, knobs) / Math.max(1, pixels)
+export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number =>
+    bodyFrameCells(metadata, pixels, knobs, seed) / Math.max(1, pixels)
 
-/* Rendered before any zoom: one texel per art pixel, as in the live view. */
-export const canonicalFrameSize = (celestialType: PlanetTypeId, pixels: number, knobs?: PlanetKnobs): number =>
-    bodyFrameCells(PLANETS[celestialType], pixels, knobs)
+/* Before zoom: one texel per art pixel */
+export const canonicalFrameSize = (celestialType: PlanetTypeId, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number =>
+    bodyFrameCells(PLANETS[celestialType], pixels, knobs, seed)
 
-export const bodyFrameSize = (celestialType: PlanetTypeId, pixels: number, scale: ExportScale, knobs?: PlanetKnobs): number =>
-    canonicalFrameSize(celestialType, pixels, knobs) * scale
+export const bodyFrameSize = (celestialType: PlanetTypeId, pixels: number, scale: ExportScale, knobs: PlanetKnobs | undefined, seed: number): number =>
+    canonicalFrameSize(celestialType, pixels, knobs, seed) * scale
 
 export function createSpritesheetGrid(
     frameCount: number,
@@ -175,7 +201,7 @@ export function alphaBounds(pixels: ArrayLike<number>, width: number, height: nu
 // Half-integers round down, so a spare pixel lands on the right or bottom margin.
 const roundHalfDown = (value: number): number => Math.ceil(value - 0.5 - 1e-9)
 
-/* The center places the visible art's center, not the frame's, so a canvas sized to the art box has no margin. */
+/* `center` places the visible art, not the frame, so a canvas sized to the art box has no margin. */
 export function placeBody(
     center: Vec2,
     canvasWidth: number,

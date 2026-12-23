@@ -58,7 +58,7 @@ export const createLegacyGasGiant = (rootSeed: number) => {
         uniforms,
         buildLayers: () => buildLegacyGasGiantLayers(uniforms),
         phasePerQuad: () => layerPhasePerQuad(uniforms.tuning.layers[1]),
-        // Cloud, below it, is the opaque base at threshold 0; raising that would punch holes in the planet.
+        // Not the opaque layer below, where a raised cutoff punches holes in the planet
         cover: { uniform: uniforms.cloud2.cloudCover, forSeed: cloudCoverForSeed },
     }
 }

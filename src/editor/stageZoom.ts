@@ -1,6 +1,8 @@
-import { STAGE_HEIGHT, atmosphereOf, ringsOf } from '../export/layout'
+import { STAGE_HEIGHT, atmosphereOf, hostBody, ringsOf } from '../export/layout'
 import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
+import { starOf } from '../tsl/star/choice'
+import { starReach } from '../tsl/star/frame'
 import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
 import type { PlanetKnobs } from '../tsl/settings'
 import type { PlanetValues } from '../tsl/values'
@@ -48,7 +50,7 @@ export interface StageZoomMetrics {
     readonly fitHalf?: SceneHalfExtents
 }
 
-/* Fit and Reset follow the mode, not the zoom value, since the two zooms can coincide (a Black Hole's do). */
+/* Flags, since the Fit and default zooms can coincide (a Black Hole's do). */
 export interface ZoomMode {
     readonly fitZoom: number
     readonly fitted: boolean
@@ -91,27 +93,32 @@ export const fitTargetZoom = (
     return (stageHeight * Math.min(1, stageAspect)) / (extent * baseScale)
 }
 
-/* On-screen half-width and half-height of the visible scene around the planet's center, in planet widths. */
+/* Planet widths from the planet's center */
 export const visibleSceneHalfExtents = (
     metadata: PlanetValues,
     pixels: number,
-    knobs?: PlanetKnobs,
+    knobs: PlanetKnobs | undefined,
     tiltDegrees = 0,
     layerVisible: (index: number) => boolean = () => true,
+    seed: number,
 ): SceneHalfExtents => {
     let layerHalf = metadata.layers.reduce(
         (largest, layer, index) => layerVisible(index) ? Math.max(largest, layer.quadScale / 2) : largest,
         0,
     )
     if (layerHalf > 0) {
-        layerHalf = metadata.reachFrame
+        layerHalf = metadata.reachFrame === 'beams'
             ? pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
             : layerHalf + (metadata.frameOverhang ?? 0)
+    }
+    if (metadata.reachFrame === 'corona') {
+        const shows = (node: string): boolean => layerVisible(metadata.layers.findIndex((layer) => layer.node === node))
+        layerHalf = HOST_RADIUS * starReach(starOf(seed, knobs?.star), { corona: shows('Corona'), prominences: shows('Prominences') })
     }
     const atmosphereHalf = atmosphereOf(metadata, knobs) ? HOST_RADIUS + ATMOSPHERE_OVERHANG : 0
     const baseHalf = Math.max(layerHalf, atmosphereHalf)
     const host = {
-        radius: HOST_RADIUS,
+        ...hostBody(metadata, knobs, seed),
         tilt: tiltDegrees,
         pixels: Math.max(1, pixels),
         tip: knobs?.tip ?? 0,
@@ -154,7 +161,7 @@ export const devicePxPerTexel = (
     return (extent * baseScale / stageHeight) * bufferHeight / frameCells
 }
 
-// Snap the upper ceiling itself when an integer texel scale sits near MAX_ZOOM, avoiding rubber-band bounces at the stop.
+// The ceiling snaps too, so a settle never bounces off the stop.
 export const effectiveMaxZoom = (
     maxZoom: number,
     basePxPerTexel: number,
@@ -236,7 +243,6 @@ export const pinchScale = (startDistance: number, currentDistance: number): numb
 export const stepZoom = (current: number, direction: -1 | 1, bounds: readonly [number, number]): number => {
     const factor = direction > 0 ? BUTTON_ZOOM_STEP : 1 / BUTTON_ZOOM_STEP
     const next = clampZoom(current * factor, bounds)
-    // Snap back to exact default when a button step lands right beside it.
     if (Math.abs(Math.log(next / DEFAULT_ZOOM)) < 0.04) return DEFAULT_ZOOM
     return next
 }
@@ -251,7 +257,7 @@ export const easeZoom = (current: number, target: number, dt: number, reducedMot
 
 export const formatZoom = (zoom: number): string => `${Math.max(1, Math.round(zoom * 100))}%`
 
-/* CSS px per planet body width on each axis; splits when a throttled resize stretches the canvas. */
+/* CSS px per planet width; the axes differ while a throttled resize stretches the canvas. */
 export const planetScaleOnStage = (
     rect: Pick<StageRect, 'width' | 'height'>,
     baseScale: number,
@@ -269,7 +275,7 @@ export const planetScaleOnStage = (
     }
 }
 
-/* Screen point (y down) to planet-quad UV, where (0.5, 0.5) is the planet's center and 1 is one planet width. */
+/* Y down, one planet width per UV unit */
 export const pointerToBodyUv = (
     clientX: number,
     clientY: number,
@@ -286,7 +292,7 @@ export const pointerToBodyUv = (
 export const isOnPlanetDisc = (uv: { readonly x: number, readonly y: number }): boolean =>
     Math.hypot(uv.x - 0.5, uv.y - 0.5) <= 0.5
 
-/* Clamps a body-local point to the visible stage, on both axes or only `axis`. */
+/* Returns the point unchanged before the stage has a size */
 export const clampBodyLocalToStage = (
     position: readonly [number, number],
     rect: Pick<StageRect, 'width' | 'height'>,
@@ -304,7 +310,7 @@ export const clampBodyLocalToStage = (
 export const createStageZoom = (options: StageZoomOptions): StageZoom => {
     let current = DEFAULT_ZOOM
     let target = DEFAULT_ZOOM
-    // Pre-snap zoom so repeated resizes or Pixels edits re-snap without cumulative drift.
+    // Pre-snap, so repeated re-snaps don't drift
     let anchor = DEFAULT_ZOOM
     let bounds: readonly [number, number] = [MIN_ZOOM_FLOOR, MAX_ZOOM]
     let fitZoom = DEFAULT_ZOOM

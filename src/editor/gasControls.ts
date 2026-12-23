@@ -7,12 +7,8 @@ import {
     DEFAULT_GAS, GAS_PALETTES, GAS_PRESETS, GAS_PRESET_NAMES, presetLights, sameGas, seededGasColors, snapGas,
     type GasKey, type GasKnobs, type GasPaletteId, type GasPreset, type GasPresetName, type GasSection,
 } from '../tsl/planets/gasGiantSpec'
-import { $, moveSlider, showReadout } from './controls'
+import { $, amount, degrees, moveSlider, percent, showReadout } from './controls'
 import { createSectionLock } from './sectionLock'
-
-const percent = (value: number): string => `${Math.round(value * 100)}%`
-const degrees = (value: number): string => `${value}°`
-const amount = (value: number): string => (value ? percent(value) : 'None')
 
 const SLIDERS: readonly (readonly [string, Exclude<GasKey, 'poleSides'>, (value: number) => string])[] = [
     ['gas-banding', 'banding', percent], ['gas-bands', 'bands', String], ['gas-curl', 'curl', percent],
@@ -34,7 +30,6 @@ export interface GasControlsOptions {
     readonly standingLight: () => LightSource['position']
     readonly applyPreset: (preset: GasPreset) => void
     readonly applySeeded: () => void
-    /* Whether applySeeded would change anything it may write */
     readonly seededDiffers: () => boolean
     readonly recolor: (colors: readonly Color[]) => void
     readonly onLock: () => void
@@ -44,7 +39,6 @@ export interface GasControls {
     sync: (shown: boolean) => void
     refresh: () => void
     locked: (section: GasSection) => boolean
-    /* A link brings its own values. */
     unlock: () => void
 }
 
@@ -65,7 +59,7 @@ export const setupGasControls = (options: GasControlsOptions): GasControls => {
         const named = (Object.keys(GAS_PALETTES) as GasPaletteId[]).find((id) => hex(GAS_PALETTES[id]) === held)
         return named ?? (hex(seededGasColors(options.seed())) === held ? 'seeded' : 'custom')
     }
-    // Seeded: everything matches but the seed, or colors the current seed picked.
+    // `seeded` when only the seed differs, or the colors are the current seed's
     const presetOf = (): { name: GasPresetName, seeded: boolean } | null => {
         const knobs = options.knobs()
         const held = hex(gasColors())
@@ -96,7 +90,7 @@ export const setupGasControls = (options: GasControlsOptions): GasControls => {
         const found = presetOf()
         for (const option of preset.options) option.text = option.value === found?.name && found.seeded ? `${option.value} (seeded)` : option.value === 'seeded' ? 'Seeded' : option.value
         preset.value = found?.name ?? 'seeded'
-        // Picking Seeded again fires no change, so the button brings back the seed's giant.
+        // Picking Seeded again fires no change, hence the button.
         reset.disabled = preset.value !== 'seeded' || lockOf('gas').locked() || !options.seededDiffers()
     }
     const readouts = (): void => {

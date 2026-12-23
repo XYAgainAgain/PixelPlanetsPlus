@@ -26,7 +26,6 @@
 <body>
     <button id="skip" type="button" class="skip ui-btn ui-btn--primary">Skip to Controls</button>
 
-    <!-- Icons: <svg class="ui-icon"><use href="#icon-name"></use></svg> -->
     <svg width="0" height="0" class="absolute" aria-hidden="true">
         <symbol id="loading-world" viewBox="0 0 24 18" shape-rendering="crispEdges">
             <path fill="var(--color-accent)" d="M9 2h6v1h2v2h1v2h1v5h-1v1h-1v2h-2v1H9v-1H7v-2H6v-2H5V7h1V5h1V3h2z"></path>
@@ -111,7 +110,7 @@
                         <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-check"></use></svg>
                         <span class="panel-copy-words">Copy Link</span>
                     </button>
-                    <!-- Copy Link note: each data-show lists the states that its element appears in. -->
+                    <!-- data-show lists the states an element appears in -->
                     <div id="link-copy-note" class="ui-popover ui-note ui-frame" popover="auto" role="group" aria-label="Copy link">
                         <div class="ui-body">
                             <div class="flex items-start gap-3">
@@ -159,7 +158,7 @@
                                     <label class="ui-label" for="planet-type">Celestial Body</label>
                                     <button type="button" class="ui-tip" data-tip="celestialBody" aria-label="About Celestial Body">?</button>
                                 </div>
-                                <!-- The app fills this list with every type it can draw. -->
+                                <!-- Filled by main.ts -->
                                 <select id="planet-type" class="ui-select" autocomplete="off">
                                     <option>Archipelago World</option>
                                 </select>
@@ -185,6 +184,28 @@
                                     <input id="seed-value" class="ui-input ui-input--number" type="text" inputmode="numeric" value="1" autocomplete="off">
                                     <button id="seed-reroll" type="button" class="ui-btn ui-btn--primary" data-tip="reroll"><svg class="ui-icon" aria-hidden="true"><use href="#icon-dice"></use></svg>Reroll</button>
                                 </div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="sec-star" class="ui-section ui-frame" data-for="star" open hidden>
+                        <summary><h2>Star</h2>
+                            <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Star" aria-pressed="false">
+                                <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
+                                <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
+                            </button>
+                        </summary>
+                        <div class="ui-body">
+                            <p id="sec-star-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
+                            <div>
+                                <p id="star-line" class="ui-readout ui-readout--wide"></p>
+                                <p id="star-about" class="ui-hint ui-hint--plain"></p>
+                            </div>
+                            <div id="star-class" class="space-y-3"></div>
+                            <div class="ui-option">
+                                <label class="ui-label" for="star-true-color">True Color</label>
+                                <button type="button" class="ui-tip" data-tip="star-true-color" aria-label="About True Color">?</button>
+                                <input id="star-true-color" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
                             </div>
                         </div>
                     </details>
@@ -218,7 +239,7 @@
                                     <input id="pixels" type="range" min="12" max="2048" step="1" value="100" autocomplete="off">
                                 </div>
                             </div>
-                            <div class="ui-field">
+                            <div class="ui-field" data-for="planets">
                                 <div class="ui-row">
                                     <label class="ui-label" for="rotation-speed">Rotation</label>
                                     <button type="button" class="ui-tip" data-tip="speed" aria-label="About Rotation">?</button>
@@ -228,6 +249,7 @@
                                     <input id="rotation-speed" type="range" min="-2" max="2" step="0.05" value="-0.1" autocomplete="off">
                                 </div>
                             </div>
+                            <div id="star-motion" class="space-y-3" data-for="star" hidden></div>
                         </div>
                     </details>
 
@@ -483,7 +505,7 @@
                         </summary>
                         <div class="ui-body">
                             <p id="sec-terrain-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
-                            <div class="ui-field">
+                            <div class="ui-field" data-for="planets">
                                 <div class="ui-option">
                                     <label class="ui-label" for="atmosphere">Atmosphere</label>
                                     <button id="atmosphere-tip" type="button" class="ui-tip" data-tip="atmosphere" aria-label="About Atmosphere">?</button>
@@ -491,7 +513,7 @@
                                 </div>
                                 <p id="atmosphere-hint" class="ui-hint" hidden>This type has no atmosphere</p>
                             </div>
-                            <div class="ui-field">
+                            <div class="ui-field" data-for="planets">
                                 <div class="ui-option">
                                     <label class="ui-label" for="ash-on">Ash &amp; Smoke</label>
                                     <button id="ash-tip" type="button" class="ui-tip" data-tip="ash" aria-label="About Ash and Smoke">?</button>
@@ -537,7 +559,7 @@
                                     <button type="button" class="ui-tip" data-tip="scale" aria-label="About Scale">?</button>
                                     <output id="scale-value" class="ui-readout" for="scale">1.00×</output>
                                 </div>
-                                <div class="ui-slider" data-planet="islands" data-center>
+                                <div class="ui-slider" data-star="scale" data-planet="islands" data-center>
                                     <input id="scale" type="range" min="-160" max="159" step="0.1" value="0" autocomplete="off">
                                 </div>
                                 <div class="ui-ends" aria-hidden="true"><span>0.33× Fine</span><span>1×</span><span>3× Huge</span></div>
@@ -549,7 +571,7 @@
                                     <button type="button" class="ui-tip" data-tip="detail" aria-label="About Detail">?</button>
                                     <output id="detail-value" class="ui-readout" for="detail">0</output>
                                 </div>
-                                <div class="ui-slider" data-planet="lava" data-center data-notches>
+                                <div class="ui-slider" data-star="detail" data-planet="lava" data-center data-notches>
                                     <input id="detail" type="range" min="-2" max="3" step="1" value="0" autocomplete="off">
                                 </div>
                                 <p id="detail-hint" class="ui-hint" hidden>This type has no detail to change</p>
@@ -564,11 +586,27 @@
                                         <output id="cover-value" class="ui-readout" for="cover">0.50</output>
                                     </span>
                                 </div>
-                                <div class="ui-slider" data-planet="clouds" data-seeded>
+                                <div class="ui-slider" data-star="cover" data-planet="clouds" data-seeded>
                                     <input id="cover" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
                                 </div>
                                 <p id="cover-hint" class="ui-hint" hidden>This type has no cover</p>
                             </div>
+                            <div id="star-surface" class="space-y-3" data-for="star" hidden></div>
+                        </div>
+                    </details>
+
+                    <details id="sec-corona" class="ui-section ui-frame" data-for="star" open hidden>
+                        <summary><h2>Corona &amp; Activity</h2>
+                            <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Corona and Activity" aria-pressed="false">
+                                <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
+                                <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
+                            </button>
+                        </summary>
+                        <div class="ui-body">
+                            <p id="sec-corona-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
+                            <div id="star-corona-fields" class="space-y-3"></div>
+                            <div class="ui-buttons"><button id="star-erupt" type="button" class="ui-btn ui-btn--primary">Erupt</button></div>
+                            <p class="ui-hint ui-hint--plain">Or double-click the star where it should burst. Up to five burst at once.</p>
                         </div>
                     </details>
 
@@ -922,14 +960,14 @@
                 <div id="panel-lights" class="panel-stack" role="tabpanel" aria-labelledby="tab-lights" hidden>
                     <fieldset id="light-controls" class="panel-stack">
                         <legend class="ui-spoken">Lights</legend>
-                        <div class="ui-bar ui-frame">
+                        <div class="ui-bar ui-frame" data-for="planets">
                             <h2>Lights</h2>
                             <span id="light-count" class="ui-pill">1/3</span>
                             <button id="light-add" type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-tip="addLight">+ Add Light</button>
                         </div>
                         <p id="light-help" class="ui-hint ui-hint--plain">Drag beside the planet to move the nearest unlocked light. With a keyboard, focus a light's Move button and press the arrow keys. Shift takes bigger steps.</p>
                         <p id="light-hint" class="ui-hint" hidden>This type is self-lit and does not use external lights.</p>
-                        <div id="light-rows" class="panel-stack"></div>
+                        <div id="light-rows" class="panel-stack" data-for="planets"></div>
                     </fieldset>
 
                     <template id="light-row">
@@ -986,7 +1024,7 @@
                         </div>
                     </template>
 
-                    <details id="sec-light-look" class="ui-section ui-frame" open>
+                    <details id="sec-light-look" class="ui-section ui-frame" data-for="planets" open>
                         <summary><h2>Light Look</h2></summary>
                         <div class="ui-body">
                             <div class="ui-field">
@@ -1028,11 +1066,13 @@
 
                 <!-- Tab 5: Orbit -->
                 <div id="panel-orbit" class="panel-stack" role="tabpanel" aria-labelledby="tab-orbit" hidden>
-                    <div class="ui-bar ui-frame">
-                        <h2>Rings</h2>
-                        <button id="ring-add" type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-tip="addRing">+ Add Ring</button>
+                    <div class="panel-stack">
+                        <div class="ui-bar ui-frame">
+                            <h2>Rings</h2>
+                            <button id="ring-add" type="button" class="ui-btn ui-btn--sm ui-btn--primary" data-tip="addRing">+ Add Ring</button>
+                        </div>
+                        <p id="ring-hint" class="ui-hint" hidden>This type can't wear a ring yet.</p>
                     </div>
-                    <p id="ring-hint" class="ui-hint" hidden>This type can't wear a ring yet.</p>
                     <template id="ring-card-template">
                         <div id="ring-card" class="ui-card ui-frame" role="group" aria-label="Ring 1" hidden>
                             <div class="ui-card-head">
@@ -1058,10 +1098,12 @@
                                         <option value="rubble">Rubble</option>
                                         <option value="broken">Broken</option>
                                         <option value="ice">Ice</option>
+                                        <option value="disk">Disk</option>
                                     </select>
                                     <p id="ring-style-about" class="ui-hint ui-hint--plain"></p>
                                 </div>
-                                    <div class="ui-field">
+                                <div id="ring-disk-fields" class="space-y-3" hidden></div>
+                                    <div id="ring-distance-field" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-distance" id="ring-distance-label">Distance</label>
                                             <button type="button" class="ui-tip" data-tip="ringDistance" aria-label="About Distance">?</button>
@@ -1071,7 +1113,7 @@
                                             <input id="ring-distance" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                    <div class="ui-field">
+                                    <div data-part="sheet" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-width" id="ring-width-label">Width</label>
                                             <button type="button" class="ui-tip" data-tip="ringWidth" aria-label="About Width">?</button>
@@ -1081,7 +1123,7 @@
                                             <input id="ring-width" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                    <div class="ui-field">
+                                    <div data-part="sheet" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-thickness" id="ring-thickness-label">Thickness</label>
                                             <button type="button" class="ui-tip" data-tip="ringThickness" aria-label="About Thickness">?</button>
@@ -1091,7 +1133,7 @@
                                             <input id="ring-thickness" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                    <div class="ui-field">
+                                    <div data-part="sheet" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-density" id="ring-density-label">Density</label>
                                             <button type="button" class="ui-tip" data-tip="ringDensity" aria-label="About Density">?</button>
@@ -1101,7 +1143,7 @@
                                             <input id="ring-density" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                    <div class="ui-field">
+                                    <div data-part="sheet" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-scale" id="ring-scale-label">Scale</label>
                                             <button type="button" class="ui-tip" id="ring-scale-tip" data-tip="ringScale" aria-label="About Scale">?</button>
@@ -1111,7 +1153,7 @@
                                             <input id="ring-scale" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                    <div class="ui-field">
+                                    <div data-part="sheet" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-detail" id="ring-detail-label">Detail</label>
                                             <button type="button" class="ui-tip" id="ring-detail-tip" data-tip="ringDetail" aria-label="About Detail">?</button>
@@ -1131,7 +1173,7 @@
                                             <input id="ring-shape" type="range" min="0" max="100" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                    <div class="ui-field">
+                                    <div data-part="sheet" class="ui-field">
                                         <div class="ui-row">
                                             <label class="ui-label" for="ring-speed" id="ring-speed-label">Rotation</label>
                                             <button type="button" class="ui-tip" data-tip="ringSpeed" aria-label="About Rotation">?</button>
@@ -1166,12 +1208,12 @@
                                             <input id="ring-card-pitch" type="range" min="-90" max="90" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
-                                <div class="ui-option">
+                                <div id="ring-shadow-field" class="ui-option">
                                     <label class="ui-label" for="ring-shadow">Shadow on Planet</label>
                                     <button type="button" class="ui-tip" data-tip="ringShadow" aria-label="About Shadow on Planet">?</button>
                                     <input id="ring-shadow" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
                                 </div>
-                                <div class="ui-field">
+                                <div id="ring-colors-field" class="ui-field">
                                     <div class="ui-row">
                                         <label class="ui-label" for="ring-palette">Colors</label>
                                         <button type="button" class="ui-tip" data-tip="ringColors" aria-label="About Colors">?</button>
@@ -1342,7 +1384,7 @@
                                         </div>
                                     </div>
                                     <p id="export-loop-warning" class="ui-hint ui-hint--warn" aria-live="polite" hidden>Partial ranges may not loop seamlessly.</p>
-                                    <p id="export-ring-note" class="ui-hint" aria-live="polite" hidden></p>
+                                    <p id="export-timing-note" class="ui-hint" aria-live="polite" hidden></p>
                                     <div id="export-gif-controls" class="panel-stack">
                                         <div class="grid grid-cols-2 gap-2">
                                             <div class="ui-field">
@@ -1544,7 +1586,6 @@
         </aside>
     </div>
 
-    <!-- The wordmark's chromatic aberration; see app.css -->
     <svg width="0" height="0" class="absolute" aria-hidden="true" focusable="false">
         <filter id="chromatic-aberration-text" color-interpolation-filters="sRGB">
             <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
@@ -1557,7 +1598,6 @@
         </filter>
     </svg>
 
-    <!-- Color picker, shared by every swatch -->
     <div id="color-picker" class="ui-popover ui-picker ui-frame" popover="auto" role="dialog" aria-labelledby="color-picker-title">
         <div class="ui-head">
             <h2 id="color-picker-title" data-part="title">Color</h2>

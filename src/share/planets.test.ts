@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Color } from '../palette'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import {
     ISLANDS_ATMOSPHERE_COLORS, RIM_FLOORS, atmosphereColorsFor, canHaveAtmosphere, rimContrast,
 } from '../tsl/atmosphereSpec'
 import { toLch } from '../tsl/oklch'
-import { createPlanet } from '../tsl/registry'
+import { createPlanet, loadPlanet } from '../tsl/registry'
 import { DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, defaultLight } from '../tsl/settings'
-import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
+import { SEEDED_STAR, settingsOf } from '../tsl/star/choice'
+import { PRESETS } from '../tsl/star/presets'
+import { resolveStar } from '../tsl/star/spec'
+import { FACTS, SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
+
+beforeAll(async () => { await loadPlanet('star') })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
@@ -37,7 +43,7 @@ const FROZEN: [PlanetTypeId, [number, number] | null, string, string][] = [
         '#272736#dbffd9#a93383#dbffd9#9de1a4#908b8a#a93383#ad047c'],
     ['galaxy', null, '#ffffeb#ffe98d#b5e066#65a566#395d64#32394d#322947',
         '#859694#85ac7a#afc7bb#c1c4c6#949665#404d0f#322947'],
-    ['star', null, '#ffffe4#f5ffe8#ffd832#ff823b#7c191a#ffd832#f5ffe8',
+    ['legacyStar', null, '#ffffe4#f5ffe8#ffd832#ff823b#7c191a#ffd832#f5ffe8',
         '#f0f2f2#f0f2f2#85ac78#88ab8a#7d888c#85ac78#f0f2f2'],
     ['evaporite', [-1600, -1800], '#ffeee6#e0b8b4#75587a#fae49a#c8b67b#c8ebd6#a0bcab#d7b1ad#b89794#f5d283#cc9549#a87339#654230#33263a#e5b084#a0b3ae#ab8897#ffeee6#ffe45a#eea12c#a9531f#86ead0#2aa9a4#17596f#2b2031',
         '#ffeee6#e0b8b4#75587a#9aa2fa#7b82c8#e6ebc8#b8bca0#d7b1ad#b89794#f58385#cc495a#a8394e#653044#26273a#a198c8#adb384#ab8897#ffeee6#5a5dff#2c5dee#1f61a9#b9ea86#4ea92a#176f17#202131'],
@@ -58,7 +64,8 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     legacyAsteroid: ['Asteroid', 58],
     blackHole: ['BlackHole Disk', 76],
     galaxy: ['Galaxy', 45],
-    star: ['Blobs Star StarFlares', 61],
+    star: ['Surface Corona Prominences CoronaBack', 0],
+    legacyStar: ['Blobs Star StarFlares', 61],
     evaporite: ['SaltFlats Cracks Terraces Brine', 26],
     pulsar: ['Pulsar', null],
 }
@@ -72,7 +79,7 @@ describe('share tables', () => {
     it('keeps the type order that links number', () => {
         expect(SHARE_TYPES).toEqual([
             'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'legacyRingedGasGiant', 'iceWorld', 'lavaWorld',
-            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant',
+            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar',
         ])
         expect(new Set(SHARE_TYPES).size).toBe(SHARE_TYPES.length)
     })
@@ -88,7 +95,6 @@ describe('share tables', () => {
         expect(defaultColors('islands', 1).slice(-3).map(hex)).toEqual([...ISLANDS_ATMOSPHERE_COLORS])
         const lavaRim = toLch(defaultColors('lavaWorld', 1).at(-2) ? hex(defaultColors('lavaWorld', 1).at(-2)!) : '#000000')
         const iceRim = toLch(hex(defaultColors('iceWorld', 1).at(-3)!))
-        // Lava sits between orange and rose; Ice is pale and cool
         expect(lavaRim[2] < 70 || lavaRim[2] > 320).toBe(true)
         expect(iceRim[0]).toBeGreaterThan(0.84)
         expect(iceRim[2]).toBeGreaterThan(190)
@@ -143,5 +149,32 @@ describe('share tables', () => {
             }
             planet.dispose()
         }
+    })
+
+    it("follows a star's class, which its palette takes through a rebase", () => {
+        const planet = createPlanet('Star', 1)
+        const colors = (): string[] => planet.palette.colors().map((color) => color.toHex())
+        for (const { seed, star } of [
+            ...PRESETS.map(({ id, settings: { seed } }) => ({ seed, star: { ...SEEDED_STAR, preset: id } })),
+            { seed: 5, star: { ...SEEDED_STAR, kind: 'carbon' as const } }, { seed: 6, star: { ...SEEDED_STAR, kind: 'normal' as const, kelvin: 3000, trueColor: true } },
+        ]) {
+            const { tilt, tip, pivot, standing: { scale, detail, cover }, colors: standing } = resolveStar(settingsOf(seed, star))
+            expect(FACTS.startingKnobs('star', seed, star)).toMatchObject({ tip, scale, detail, pivot: (360 - pivot) % 360, speed: -0.1 })
+            expect([FACTS.standingTilt('star', seed, star), seededCover('star', seed, star)]).toEqual([(tilt + 360) % 360, Math.round(cover * 100)])
+            planet.palette.setSeed(seed)
+            planet.palette.reset()
+            planet.palette.rebase(standing.map((color) => Color.fromHex(color)))
+            expect(defaultColors('star', seed, star).map(hex)).toEqual(colors())
+            for (const palette of randomPalettes('star', seed, 3, star)) {
+                planet.palette.randomize()
+                expect(palette.map(hex)).toEqual(colors())
+            }
+            const edited = colors()
+            planet.palette.rebase(planet.palette.defaults().reverse())
+            expect(colors()).toEqual(edited)
+            planet.palette.reset()
+            expect(colors()).toEqual([...standing].reverse())
+        }
+        planet.dispose()
     })
 })

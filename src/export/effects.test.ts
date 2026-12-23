@@ -66,7 +66,6 @@ describe('chromatic aberration', () => {
     it('never changes alpha and leaves fully transparent pixels untouched', () => {
         const pixels = row([0, 0, 0, 0], [200, 100, 50, 255], [0, 0, 0, 0])
         applyChromaticAberration(pixels, 3, 1, 1)
-        // Red borrowed from a transparent neighbor fades to 0.
         expect(Array.from(pixels)).toEqual([0, 0, 0, 0, 0, 100, 0, 255, 0, 0, 0, 0])
     })
 
@@ -99,7 +98,7 @@ describe('chromatic aberration', () => {
             for (let x = 0; x < 600; x += 1) if (band[x * 4] === 255 && band[x * 4 + 2] === 255) columns.push(x)
             return columns
         }
-        // The body's 12 white columns lose one on each side to the color split; the pass keeps all 12.
+        // The color split eats one column on each side.
         expect(whiteColumns(body)).toHaveLength(12)
         expect(whiteColumns(composite)).toHaveLength(10)
     })

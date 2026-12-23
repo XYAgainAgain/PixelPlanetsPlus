@@ -29,8 +29,7 @@ export const createRockUniforms = (v: LayerValues) => ({
 })
 export type RockUniforms = ReturnType<typeof createRockUniforms>
 
-// [one light, several even lights]: several hang lower and reach less, or three would leave no dark side
-// Height is in planet widths in front of the picture plane; borders are shares of the turn away from the light
+// [one light, several even lights], where several must leave a dark side. Height: planet widths; borders: shares of the turn from the light.
 const LIGHT_HEIGHT = [0.68, 0.45] as const
 const FIRST_BORDER = [0.15, 0.13] as const
 const SECOND_BORDER = [0.38, 0.33] as const
@@ -67,7 +66,6 @@ const integerHash = Fn(([x, y, z, seed]: [NF, NF, NF, Node<'uint'>]) => {
     return float(h.bitXor(h.shiftRight(uint(15))).shiftRight(uint(8))).div(16777216)
 })
 
-/* Tilts the normal for detail finer than the rock's grid */
 const noiseSlope = Fn(([p, seed]: [NV3, Node<'uint'>]) => {
     const i = floor(p).toVar()
     const f = p.sub(i).toVar()
@@ -150,7 +148,6 @@ const createMaterial = (u: RockUniforms) => {
         const away = (place: NV2): NF => {
             const toLight = normalize(vec3(place.x.sub(0.5), float(0.5).sub(place.y), height).sub(position)).toVar()
             const turnedAway = float(0.5).sub(dot(facing, toLight).mul(0.5)).mul(TURN_SPAN).toVar()
-            // Rock past the dark edge needs no shadow
             If(turnedAway.lessThan(secondBorder), () => { turnedAway.addAssign(shadow(toLight, out).mul(SHADOW_DEPTH)) })
             return turnedAway
         }
@@ -196,7 +193,6 @@ export const createRockMesh = (u: RockUniforms, afterBuilds: AfterBuilds = (_, f
     const freeVolume = (): void => { if (volume.value !== emptyVolume) volume.value.dispose() }
 
     const setRock = (rock: BuiltRock, seed: number): void => {
-        // A shader build uploads the geometry it started with
         const outgoing = mesh.geometry
         mesh.geometry = createGeometry(rock.positions, rock.surface, new BufferAttribute(rock.index, 1))
         afterBuilds([mesh], () => { outgoing.dispose() })

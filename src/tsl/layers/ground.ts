@@ -9,7 +9,7 @@ import type { LightRig } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* NoAtmosphere/NoAtmosphere.gdshader; statement order follows Godot's fragment */
+/* NoAtmosphere/NoAtmosphere.gdshader, in Godot's statement order */
 
 export interface GroundSharedUniforms {
     pixels: UF
@@ -23,7 +23,7 @@ export const createGroundUniforms = (v: LayerValues, shared: GroundSharedUniform
     time: uniform(0.0),
     lightBorder1: uniform(v.lightBorder1 ?? 0.4),
     lightBorder2: uniform(v.lightBorder2 ?? 0.6),
-    // Godot's inline 0.3
+    // Godot's inline value
     lightIntensity: uniform(0.3),
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
 })
@@ -44,7 +44,7 @@ export const createGroundLayer = (v: LayerValues, u: GroundUniforms): Mesh => {
 
         uv.assign(rotateUv(uv, u.rotation))
 
-        // Godot's flat ground trails the craters at half speed; spherified, the factors of 2 keep its feature size at the center
+        // Godot's flat ground trails the craters at half speed; the factors of 2 keep its feature size at the center
         const projected = v.tip ? tipMap(uv, v.tip) : spherify(uv)
         const scrolled = projected.mul(2.0).sub(0.5).mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed).mul(2.0), size) : u.time.mul(timeSpeed).mul(2.0), 0.0))
         const ground = (v.tip ? scrolled.add(tipGuard(size)) : scrolled).toVar()

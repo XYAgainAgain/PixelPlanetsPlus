@@ -11,7 +11,7 @@ import { SEEDED_COVERS, anchored, anchoredCover } from '../covers'
 export const legacyRingedGasGiantMetadata = PLANETS.legacyRingedGasGiant
 const [GAS_LAYERS, RING] = legacyRingedGasGiantMetadata.layers
 
-// stormCut at Cover 0, above every band value, and at Cover 1
+// Above every band value
 const CALM_CUT = 1.15
 const STORMY_CUT = 0.1
 
@@ -39,7 +39,7 @@ export const updateLegacyRingedGasGiantTime = (u: LegacyRingedGasGiantUniforms, 
 export const setLegacyRingedGasGiantCustomTime = (u: LegacyRingedGasGiantUniforms, t: number, pivot = 0): void => {
     const [gasLayers] = u.tuning.layers
     u.gasLayers.time.value = pivot === 0 ? t * getMultiplier(gasLayers.size, gasLayers.timeSpeed) : turned(t, pivot) * getMultiplier(gasLayers.size, gasLayers.timeSpeed)
-    // 100π where Godot has 314.15, so one export cycle turns the ring exactly once.
+    // 100π, not Godot's 314.15, so one export cycle turns the ring exactly once
     u.ring.time.value = pivot === 0 ? t * 100 * Math.PI * RING.timeSpeed * 0.5 : turned(t, pivot) * 100 * Math.PI * RING.timeSpeed * 0.5
 }
 
@@ -64,10 +64,9 @@ export const createLegacyRingedGasGiant = (rootSeed: number) => {
         buildLayers: () => buildLegacyRingedGasGiantLayers(uniforms),
         aimRing: ({ ringRoll, ringPitch, tip }: PlanetKnobs) => {
             uniforms.ring.ringRoll.value = -ringRoll * Math.PI / 180
-            // Ring Pitch rides on top of the body's Tip, so the two lean together
             uniforms.ring.ringPerspective.value = ringPerspective(Math.min(90, Math.max(-90, ringPitch + tip)), RING.ringPerspective)
         },
-        // Godot's bands drift against time, but the turbulence runs with it 3.3× faster and sets the visible direction
+        // Godot's bands drift against time, but the 3.3× faster turbulence sets the visible direction
         phasePerQuad: () => layerPhasePerQuad(uniforms.tuning.layers[0]),
     }
 }

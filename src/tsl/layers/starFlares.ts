@@ -21,7 +21,7 @@ export type StarFlaresUniforms = ReturnType<typeof createStarFlaresUniforms>
 
 // Share of the scene's storm width that the busiest star keeps
 export const NARROWEST_STORM = 0.4
-// The flare value tops out here, so no flare passes a wider storm
+// The flare value tops out here
 export const WIDEST_STORM = 1.5
 
 const makeFlareCircle = (circleAmount: number, circleScale: number, rand: ReturnType<typeof makeRand>) =>
@@ -52,7 +52,7 @@ export const createStarFlaresLayer = (v: LayerValues, u: StarFlaresUniforms): Me
     const scale = float(v.scale ?? 1.0)
     const rotationOffset = v.rotationOffset ?? 0.0
     const pixelScale = v.quadScale
-    // Past this distance from the center both storm cuts fail, at the narrowest Cover storm width
+    // Past this, both storm cuts fail at the narrowest Cover storm width
     const flareReach = (1 - (v.stormWidth ?? 0.3) * NARROWEST_STORM) / 2
 
     const fragment = Fn(() => {

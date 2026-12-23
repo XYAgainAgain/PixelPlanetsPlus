@@ -1,4 +1,5 @@
 import type { DitherMode, LightSource, PlanetKnobs, PlanetLook } from '../tsl/settings'
+import type { RingClock } from '../tsl/ring/common'
 import type { PlanetTypeId } from '../tsl/values'
 
 export type Vec2 = readonly [number, number]
@@ -32,7 +33,6 @@ export interface BackdropV2 {
     stars: BackdropStarsV2 | null
 }
 
-// Planet-first sizing: the body renders at its canonical frame (layout.ts), enlarged by a whole-number zoom.
 export interface SceneRecipeV3 {
     schema: 'pixelplanetsplus-scene@3'
     celestialType: PlanetTypeId
@@ -46,6 +46,8 @@ export interface SceneRecipeV3 {
         light: Vec2 | null
         // Any other arrangement; `light` is null
         lights?: readonly LightSource[]
+        // Where a star's rings stand at phase 0; absent at [0, 0]
+        ringClock?: RingClock
     }
     seed: number
     pixels: number
@@ -70,7 +72,7 @@ export interface SceneRecipeV3 {
         startPhase: number
         endPhase: number
         direction: PlaybackDirection
-        // The editor's turn when the scene was framed, so Forward plays that way; absent means clockwise
+        // The editor's turn when framed, which Forward follows; absent means clockwise
         counterclockwise?: true
         framesPerSecond: number
     }
@@ -134,7 +136,7 @@ export interface SpritesheetMetadataV2 {
     // Cell i sits at x = margin + (i % columns) × (frame.width + margin), y = margin + ⌊i / columns⌋ × (frame.height + margin).
     grid: { count: number, columns: number, rows: number, margin: number }
     phases: PhaseRangeV2
-    // order lists cell indices in playback order; it is omitted when cells already play in order.
+    // order lists cell indices; absent when cells play in order.
     playback: { direction: PlaybackDirection, loop: true, framesPerSecond: number, frameDurationMilliseconds: number, order?: readonly number[] }
     scale: ExportScale
     transparent: boolean

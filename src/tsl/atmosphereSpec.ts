@@ -6,7 +6,6 @@ import type { PlanetTypeId } from './values'
 
 export type AtmosphereSwatches = readonly [string, string, string]
 
-/* Presence probability per eligible type; absent types have no atmosphere. */
 export const ATMOSPHERE_ODDS: Readonly<Partial<Record<PlanetTypeId, number>>> = {
     islands: 1,
     terranWet: 0.7,
@@ -19,7 +18,7 @@ export const ATMOSPHERE_ODDS: Readonly<Partial<Record<PlanetTypeId, number>>> = 
     legacyRingedGasGiant: 0.3,
 }
 
-// Quad units the rim reaches past the 0.5-radius body on each side
+// Quad units past the body's 0.5 radius
 export const ATMOSPHERE_OVERHANG = 0.02
 export const ATMOSPHERE_ALPHAS = [0.25, 0.35, 0.45] as const
 export const ISLANDS_ATMOSPHERE_COLORS: AtmosphereSwatches = ['#add8e6', '#007fff', '#000080']
@@ -39,7 +38,6 @@ export const ATMOSPHERE_BORDERS: Readonly<Partial<Record<PlanetTypeId, readonly 
 
 export const canHaveAtmosphere = (type: PlanetTypeId): boolean => ATMOSPHERE_ODDS[type] !== undefined
 
-/* Standing presence when a recipe omits knobs.atmosphere: on for Archipelago World, off elsewhere. */
 export const defaultAtmosphere = (type: PlanetTypeId): boolean => type === 'islands'
 
 export const atmosphereActive = (type: PlanetTypeId, knobs?: Pick<PlanetKnobs, 'atmosphere'>): boolean =>
@@ -62,7 +60,7 @@ const RADIAN = Math.PI / 180
 const DEEP_HUE = 285
 const COOLING = [0, 0.08, 0.22] as const
 
-// Palette slot → rough share of the sunlit limb, counted on each type's rendered planet
+// Palette slot → rough share of the sunlit limb, counted on rendered planets
 const SUNLIT_LIMB: Readonly<Partial<Record<PlanetTypeId, readonly (readonly [number, number])[]>>> = {
     islands: [[1, 4], [7, 2], [3, 2], [8, 2]],
     terranWet: [[4, 5], [6, 3], [0, 2]],
@@ -74,25 +72,22 @@ const SUNLIT_LIMB: Readonly<Partial<Record<PlanetTypeId, readonly (readonly [num
     legacyGasGiant: [[4, 5], [0, 2], [6, 2], [5, 1]],
     legacyRingedGasGiant: [[0, 5], [1, 2], [5, 2], [4, 1]],
 }
-// Lightness counts less on the disc: a darker shade of the surface reads as shading, not haze
+// A darker shade of the surface reads as shading, not haze
 const SHADE_WEIGHT = 0.3
-/* Least contrast per rim color, in rimContrast's units: OKLab distance × alpha, with lightness discounted on the disc. */
+/* OKLab distance × alpha, as rimContrast measures it */
 export const RIM_FLOORS = [0.019, 0.047, 0.125] as const
-// Where a color well under its floor stops moving
 const RIM_TARGETS = [0.024, 0.066, 0.15] as const
-// Lightness and chroma per step; the pale glow must darken to have room for chroma
+// Lightness and chroma per step; the pale glow darkens to make room for chroma
 const STEPS = [[-0.003, 0.003], [-0.004, 0.004], [0.01, 0.002]] as const
 const MOST_CHROMA = [0.13, 0.2, 0.18] as const
 const MOST_STEPS = 30
-// Chroma where a near-grey rim starts to gain color, and where it gains it at full pace
 const GREY = [0.01, 0.02] as const
-// Miss, as a share of the floor, that earns the full target, so a color barely under it barely moves
 const FULL_MISS = 0.15
-/* Hues a rim may turn to, best first. Warm worlds go through red, since the short way from yellow is green. */
+/* Hues to turn to, best first; warm worlds go through red, since the short way from yellow is green */
 const turnsFrom = (hue: number): readonly number[] =>
     hue < 112 ? [-105] : hue < DEEP_HUE ? [310, 190] : hue < 340 ? [255, 360] : [255]
 
-/* How far each rim color stands out: the glow and core from the sunlit surface, the fringe from black space. */
+/* The fringe, index 2, is measured against black space, the others against the sunlit surface */
 export const rimContrast = (type: PlanetTypeId, surfacePalette: readonly string[]): ((index: number, color: string) => number) => {
     const slots = SUNLIT_LIMB[type]?.filter(([slot]) => slot < surfacePalette.length) ?? []
     const limb = slots.map(([slot, share]) => [toLab(surfacePalette[slot]!), share] as const)
@@ -130,10 +125,10 @@ const standOut = (
     return best
 }
 
-// The link codec asks for the same palette's rim many times in a row
+// The link codec asks for one palette's rim many times in a row
 let last: { key: string, colors: AtmosphereSwatches } | null = null
 
-/* Three rim colors (inner glow, limb core, outer fringe) derived from the planet's surface palette. */
+/* Inner glow, limb core, outer fringe */
 export const atmosphereColorsFor = (type: PlanetTypeId, surfacePalette: readonly string[]): AtmosphereSwatches => {
     if (surfacePalette.length === 0) return ISLANDS_ATMOSPHERE_COLORS
     if (type === 'islands' && surfacePalette.map((color) => color.toLowerCase()).join() === ISLANDS_SURFACE) {

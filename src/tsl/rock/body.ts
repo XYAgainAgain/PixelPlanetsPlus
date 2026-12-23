@@ -8,7 +8,7 @@ export interface SolidBody {
     /* Nothing builds before ready() or a frame. */
     state: () => 'idle' | 'building' | 'ready' | 'failed'
     ready: () => Promise<void>
-    /* Quad units, y down. Returns the nearest whole-degree pose, roll as Tilt; the exact turn stays until the next setKnobs. */
+    /* Quad units, y down; returns whole degrees, roll as Tilt. The exact turn stays until the next setKnobs. */
     drag: (dx: number, dy: number) => Pose
     covers: (x: number, y: number) => boolean
     revision: () => number
@@ -19,7 +19,6 @@ const GRAB_SLACK = 0.03
 
 export const BUILD_ERROR = 'The asteroid could not be built. Reroll it, or reload the page.'
 
-/* `tilt` is read at draw time. */
 export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readonly value: number }, afterBuilds?: AfterBuilds) => {
     const { mesh, setRock, freeVolume } = createRockMesh(u, afterBuilds)
     let client: RockClient | null = null
@@ -31,9 +30,9 @@ export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readon
     let waiters: { resolve: () => void, reject: (reason: Error) => void }[] = []
     let axis: readonly [number, number, number] = [0, 1, 0]
     let pose: Pose = { roll: 0, pitch: 0, yaw: 0 }
-    // Tilt stays out of it, so a still draws the same products whether its roll came from Tilt or not
+    // Tilt stays out, so a still draws the same whether its roll came from Tilt or not
     let turn = new Quaternion()
-    // The whole attitude, Tilt included, while a drag holds it; `pose` mirrors it
+    // The whole attitude during a drag, Tilt included; `pose` mirrors it
     let held: Quaternion | null = null
     let phase = 0
     let revision = 0

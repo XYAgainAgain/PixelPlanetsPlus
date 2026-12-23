@@ -6,11 +6,10 @@ import { EYE, RANK, type PulsarUniforms } from './body'
 
 // Floats: x, y, and z in the magnetic frame, and the place along the stroke, 0–1
 const END = 4
-// Seen from EYE, anything inside this ball lands inside the quad
+// From EYE, anything inside this ball lands inside the quad
 const FARTHEST = 0.92
 const MOST_COPIES = 6
 
-/* One instance per short straight piece, at least one art pixel wide */
 export const createStrokes = (u: PulsarUniforms, most: number, moving: boolean) => {
     const geometry = new InstancedBufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]), 3))
@@ -23,14 +22,14 @@ export const createStrokes = (u: PulsarUniforms, most: number, moving: boolean) 
     }
     const from = make('strokeStart')
     const to = make('strokeEnd')
-    // Light at rest, sparks' light, sparks' place at loop start, and width
+    // Rest light, spark light, spark place at loop start, and width
     const look = make('strokeLook')
     geometry.instanceCount = 0
 
     const run = uniform(0.0)
-    // A spark lights 1/tail of its stroke behind its head.
+    // A spark lights 1/tail of its stroke
     const tail = uniform(2.2)
-    // A fast spin draws the strokes once per copy, each copy at a separate share of the exposure
+    // A fast spin draws one copy per share of the exposure
     const copy = uniform(0, 'int').onObjectUpdate(({ object }) => object?.userData['copy'] as number)
     const copies = uniform(1, 'int')
     const along = float(copy).add(0.5).div(float(copies)).mul(float(u.samples)).toVar()

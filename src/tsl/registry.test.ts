@@ -1,23 +1,30 @@
-import { describe, expect, it } from 'vitest'
+import { BoxGeometry, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { Color } from '../palette'
 import { seededAsh } from './ashSpec'
 import { projectVent } from './layers/ventAsh'
 import { ATMOSPHERE_ALPHAS, ATMOSPHERE_ODDS, canHaveAtmosphere, seededAtmosphere } from './atmosphereSpec'
 import { DEFAULT_KNOBS, KNOB_LIMITS, coverThreshold, createLayerTuning, shownCover } from './knobs'
-import { createPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
+import { createPlanet, holdWhileBuilding, loadPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
 import { seededBody } from './seededBody'
-import { PLANETS, type LayerValues, type PlanetTypeId } from './values'
+import { starDisk } from './ring/seeded'
+import { SEEDED_STAR, starOf } from './star/choice'
+import { LOOKS } from './star/looks/spec'
+import { CORONAS, loopOf } from './star/spec'
+import { PLANETS, type LayerValues, type PlanetTypeId, type PlanetValues } from './values'
 import { BONE_DRY, brineLevel } from './layers/playaField'
 import { CLEAR } from './planets/terranDry'
 import { createNoAtmosphereUniforms } from './planets/noAtmosphere'
 import { createLavaWorldUniforms } from './planets/lavaWorld'
 import { createIceWorldUniforms } from './planets/iceWorld'
-import { createStarUniforms, setStarCustomTime, updateStarTime } from './planets/star'
+import { createLegacyStarUniforms, setLegacyStarCustomTime, updateLegacyStarTime } from './planets/legacyStar'
 import { createIslandsUniforms, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
 import { createBlackHoleUniforms, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
 import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime } from './planets/legacyRingedGasGiant'
 import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
+
+beforeAll(async () => { await loadPlanet('star') })
 
 describe('planet runtime', () => {
     it('keeps the ash mesh between lava and atmosphere, updates it in place, and removes it when off', () => {
@@ -47,6 +54,82 @@ describe('planet runtime', () => {
         planet.setKnobs(DEFAULT_KNOBS)
         expect(planet.ashLayer()).toBeNull()
         expect(ash.parent).toBeNull()
+        planet.dispose()
+    })
+
+    it('draws a layer at its order, and gives a following layer the eye it names', () => {
+        for (const { name, layers } of Object.values(PLANETS) as PlanetValues[]) {
+            for (const { colors, darkColors, follows } of layers.filter((layer) => layer.follows !== undefined)) {
+                expect(layers.some(({ node, follows: next }) => node === follows && next === undefined), `${name}: ${follows}`).toBe(true)
+                expect(colors.length + (darkColors?.length ?? 0), name).toBe(0)
+            }
+        }
+        const layers = PLANETS.islands.layers as unknown as LayerValues[]
+        const original = [...layers]
+        layers[0] = { ...original[0]!, order: 2 }
+        layers[2] = { ...original[2]!, order: 0, follows: original[1]!.node }
+        try {
+            const planet = createPlanet('Archipelago World', 1)
+            const [water, land, clouds] = planet.group.children
+            expect([water, land, clouds].map((layer) => layer!.renderOrder)).toEqual([4, 2, 0])
+            planet.setLayerVisible(1, false)
+            planet.setLayerVisible(2, true)
+            expect([water, land, clouds].map((layer) => layer!.visible)).toEqual([true, false, false])
+            planet.setLayerVisible(1, true)
+            expect(clouds!.visible).toBe(true)
+            planet.dispose()
+        } finally {
+            layers.splice(0, layers.length, ...original)
+        }
+    })
+
+    it('frees a mesh added after the planet was made, once its shader build ends', async () => {
+        const planet = createPlanet('Archipelago World', 1)
+        const late = new Mesh(new BoxGeometry(), new MeshBasicNodeMaterial())
+        planet.group.children[0]!.add(late)
+        let freed = 0
+        late.geometry.addEventListener('dispose', () => { freed += 1 })
+        let finish = (): void => {}
+        holdWhileBuilding(late, new Promise((resolve) => { finish = resolve }))
+        planet.dispose()
+        await Promise.resolve()
+        expect(freed).toBe(0)
+        finish()
+        await new Promise((resolve) => { setTimeout(resolve) })
+        expect(freed).toBe(1)
+    })
+
+    it('keeps a star in place when its loop changes, and frees the looks it wore long ago', () => {
+        const planet = createPlanet('Star', 1)
+        const meshes = (): number => {
+            let count = 0
+            planet.group.traverse((object) => { if (object instanceof Mesh) count += 1 })
+            return count
+        }
+        const loopWith = (held: object) => loopOf({ ...starOf(1).knobs, ...held })
+        planet.updateTime(0.4)
+        const [before, after] = [loopWith({}), loopWith({ churn: 9, rotation: -3 })]
+        expect(after).not.toEqual(before)
+        planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, held: { churn: 9, rotation: -3 } } })
+        const phase = 0.4 + planet.star!.takeShift()!
+        expect(planet.star!.takeShift()).toBeNull()
+        expect(Math.cos((phase * after.churns - 0.4 * before.churns) * 2 * Math.PI)).toBeCloseTo(1, 9)
+        expect(Math.cos((phase * after.turns - planet.star!.spin() / 360 - 0.4 * before.turns) * 2 * Math.PI)).toBeCloseTo(1, 9)
+        // The rings repeat over 20 loops
+        let [now, was] = [phase, after]
+        for (const held of [{ churn: 9, rotation: 0 }, { churn: 2, rotation: 0.8 }, { churn: 2, rotation: -0.4 }]) {
+            planet.updateTime(now)
+            const [loop, turn] = planet.star!.ringClock()
+            planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, held } })
+            const next = now + planet.star!.takeShift()!
+            const [nextLoop, nextTurn] = planet.star!.ringClock()
+            expect(Math.cos((next + nextLoop - now - loop) / 10 * Math.PI)).toBeCloseTo(1, 9)
+            expect(Math.cos((next * loopWith(held).turns + nextTurn - now * was.turns - turn) / 10 * Math.PI)).toBeCloseTo(1, 9)
+            ;[now, was] = [next, loopWith(held)]
+        }
+        for (const { id } of LOOKS) for (const corona of CORONAS) planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, look: id, corona }, rings: [starDisk(1).ring] })
+        // The star's 16 and its rings' depth quad
+        expect(meshes()).toBeLessThanOrEqual(17)
         planet.dispose()
     })
 
@@ -128,7 +211,6 @@ describe('planet runtime', () => {
         planet.reseed(2)
         const second = colors()
         expect(second).not.toEqual(first)
-        // Editing only the rim keeps the edited rim while letting an untouched surface take the new seed's colors.
         const rimEdited = [...planet.palette.colors().slice(0, -3), Color.fromHex('#ff00ff'), ...planet.palette.colors().slice(-2)]
         planet.palette.setColors(rimEdited)
         planet.reseed(1)
@@ -198,7 +280,7 @@ describe('planet runtime', () => {
 
     it('keeps layers on one surface locked together and flares looping across the whole Scale range', () => {
         const pairs = [[createNoAtmosphereUniforms(1).tuning, 2], [createLavaWorldUniforms(1).tuning, 3], [createIceWorldUniforms(1).tuning, 2]] as const
-        const star = createStarUniforms(1)
+        const star = createLegacyStarUniforms(1)
         const [low, high] = KNOB_LIMITS.scale
         for (let hundredths = Math.round(low * 100); hundredths <= high * 100; hundredths++) {
             const knobs = { ...DEFAULT_KNOBS, scale: hundredths / 100 }
@@ -208,7 +290,7 @@ describe('planet runtime', () => {
                 for (const ratio of ratios) expect(ratio).toBeCloseTo(ratios[0]!, 12)
             }
             star.tuning.set(knobs, true)
-            setStarCustomTime(star, 1)
+            setLegacyStarCustomTime(star, 1)
             const flares = star.tuning.layers[2]
             const period = Math.max(Math.round(flares.size), 2)
             const periods = star.flares.time.value * flares.timeSpeed * 1.5 / period
@@ -231,7 +313,7 @@ describe('planet runtime', () => {
     })
 
     it('rebuilds shaders only when a reroll crosses seed 1,000', () => {
-        const planet = createPlanet('Star', 999)
+        const planet = createPlanet('Legacy Star', 999)
         const material = () => (planet.group.children[1] as unknown as { material: unknown }).material
         const godot = material()
         planet.reseed(1)
@@ -248,20 +330,20 @@ describe('planet runtime', () => {
         planet.reseed(3)
         expect(hexes()).toEqual(edited)
         planet.palette.reset()
-        expect(hexes()).toEqual(createPlanet('Star', 3).palette.colors().map((color) => color.toHex()))
-        expect(hexes()).not.toEqual(createPlanet('Star', 2).palette.colors().map((color) => color.toHex()))
+        expect(hexes()).toEqual(createPlanet('Legacy Star', 3).palette.colors().map((color) => color.toHex()))
+        expect(hexes()).not.toEqual(createPlanet('Legacy Star', 2).palette.colors().map((color) => color.toHex()))
     })
 
     it('spans one export loop of the main motion with each still turn, a whole number of times in 1,000', () => {
         const islands = createIslandsUniforms(1)
-        const star = createStarUniforms(1)
+        const star = createLegacyStarUniforms(1)
         const blackHole = createBlackHoleUniforms(1)
         const galaxy = createGalaxyUniforms(1)
         const ringed = createLegacyRingedGasGiantUniforms(1)
         const gas = createGasGiantUniforms()
         const cases = [
             ['islands', (t: number) => updateIslandsTime(islands, t), (p: number) => setIslandsCustomTime(islands, p), () => islands.land.time.value],
-            ['star', (t: number) => updateStarTime(star, t), (p: number) => setStarCustomTime(star, p), () => star.surface.time.value],
+            ['legacyStar', (t: number) => updateLegacyStarTime(star, t), (p: number) => setLegacyStarCustomTime(star, p), () => star.surface.time.value],
             ['blackHole', (t: number) => updateBlackHoleTime(blackHole, t), (p: number) => setBlackHoleCustomTime(blackHole, p), () => blackHole.disk.time.value],
             ['galaxy', (t: number) => updateGalaxyTime(galaxy, t), (p: number) => setGalaxyCustomTime(galaxy, p), () => galaxy.galaxy.time.value],
             ['legacyRingedGasGiant', (t: number) => updateLegacyRingedGasGiantTime(ringed, t), (p: number) => setLegacyRingedGasGiantCustomTime(ringed, p), () => ringed.gasLayers.time.value],

@@ -15,9 +15,9 @@ export const setupTooltips = (): void => {
     bubble.addEventListener('mousedown', (event) => { event.preventDefault() })
 
     let owner: HTMLElement | null = null
-    // A tip opened by click, tap, or keyboard stays when the pointer leaves
+    // Opened by click, tap, or keyboard, so it stays when the pointer leaves
     let held = false
-    // Set by a press on a .ui-tip button, so the next press closes the tip.
+    // Opened by a press on a .ui-tip button, so the next press closes it
     let pinned = false
     // A pressed button gets no tip until the pointer or the focus goes elsewhere.
     let pressed: HTMLElement | null = null
@@ -47,7 +47,7 @@ export const setupTooltips = (): void => {
         if (bubble.matches(':popover-open')) bubble.hidePopover()
     }
 
-    /* Describes the target at once; false when it has no tip. */
+    /* False when it has no tip */
     const own = (target: HTMLElement): boolean => {
         clearTimeout(leaving)
         if (owner === target) return true
@@ -55,7 +55,7 @@ export const setupTooltips = (): void => {
         const text = TIPS[target.dataset['tip'] ?? '']
         if (!text) return false
         owner = target
-        bubble.textContent = text
+        bubble.textContent = 'star' in document.body.dataset ? text.replace(/\bplanet\b/g, 'star') : text
         setDescribed(target, bubble.id, true)
         expand(target, true)
         return true

@@ -5,16 +5,16 @@ interface SweepStep<T> {
 
 export interface SweepHost<T> {
     apply: (id: T) => void
-    /* Looked up on every swap; absent without View Transitions */
+    /* Absent without View Transitions */
     startViewTransition: () => ((update: () => void) => { finished: Promise<unknown> }) | undefined
     reducedMotion: () => boolean
-    /* Aims the circle and marks the root for the sweep's CSS; false with no button to sweep from */
+    /* Marks the root for the sweep's CSS; false with no button to sweep from */
     begin: () => boolean
     end: () => void
 }
 
 export interface ThemeSweeper<T> {
-    /* Sweeps now, or after the running sweep when one is playing; a newer waiting step replaces an older one. */
+    /* Waits for a running sweep; a newer waiting step replaces an older one */
     sweep: (step: SweepStep<T>) => void
 }
 
@@ -57,7 +57,7 @@ export const themeSweeper = <T>(host: SweepHost<T>): ThemeSweeper<T> => {
     }
 }
 
-// 420 ms ease-out; FRAMES samples it at about 60 fps
+// ms; FRAMES samples it at about 60 fps
 const SWEEP_MS = 420
 const FRAMES = 26
 const STEP = 8

@@ -6,7 +6,7 @@ import { RING_WIDTH, createPlayaMesh, plainNoises, type PlayaUniforms } from './
 
 export const createTerracesUniforms = (v: LayerValues, shared: PlayaUniforms) => ({
     ...shared,
-    // Lit edge, two strata, cliff, and night, then the old shorelines of each brine, then one for them in the shade
+    // Lit edge, two strata, cliff, and night, then the old shorelines of each brine, then one for both in the shade
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
 })
 export type TerracesUniforms = ReturnType<typeof createTerracesUniforms>
@@ -21,7 +21,7 @@ export const createTerracesLayer = (v: LayerValues, u: TerracesUniforms): Mesh =
     const { height, chemistry, shaded, dark, slope, run } = playa.readRelief()
     const facing = dot(unit(slope), unit(u.rig.relief.xy.sub(uv))).negate().toVar()
     const edge = u.stepHeight.mul(0.07)
-    // Elevation an edge covers: 1 art pixel, or more at small pixel counts, narrowing side-on to the light
+    // Elevation an edge covers: 1 art pixel or more, narrowing side-on to the light
     const taper = (turn: NF, from: number): NF => max(run.mul(step(from, turn)), edge.mul(clamp(turn.sub(from).mul(2.2), 0.0, 1.0)))
     const lit = taper(facing, 0.15).toVar()
     const cliff = taper(facing.negate(), 0.1).toVar()
@@ -38,7 +38,6 @@ export const createTerracesLayer = (v: LayerValues, u: TerracesUniforms): Mesh =
             If(lower, () => { col.assign(u.colors[2]) })
             If(shaded, () => { col.assign(u.colors[3]) })
             If(u.wind.greaterThan(0.0), () => {
-                // Ridges lie along the wind, at least 5 art pixels apart.
                 const stretch = vec2(2.0, clamp(floor(playa.cellPixels.div(5.0)), 2.0, 9.0)).toVar()
                 const ridge = plainNoises(playa.at.mul(stretch), playa.period.mul(stretch), u.hashSeed.add(uint(103))).x
                 If(ridge.add(light.rank.sub(0.5).mul(0.06)).greaterThan(mix(0.8, 0.6, u.wind)), () => {

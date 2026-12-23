@@ -12,9 +12,8 @@ export interface RockSpec {
     seed: number
     // Size of bumps and craters, not of the rock
     scale: number
-    // Extra octaves
     detail: number
-    // Multiplier on the seed's crater count; above 1 they may overlap
+    // Multiplies the seed's crater count
     craters?: number
 }
 
@@ -35,7 +34,7 @@ export interface Rock extends Placed {
     kind: RockKind
     // Noise depth relative to the plain body
     amplitude: number
-    // Max dig into the plain body, so a long one keeps a thick middle; null is no limit
+    // Max dig into the plain body; null is no limit
     dig: number | null
     // Rows map noise space to the body's axes
     frame: readonly [Vec3, Vec3, Vec3]
@@ -50,9 +49,8 @@ export interface Rock extends Placed {
 
 // Rock reach on screen
 export const FILL = 0.485
-// Rock reach inside the sampled cube, per the coarse grid
 export const GRID_FILL = 0.42
-// Noise push-out, in noise space
+// Noise space
 const NOISE_REACH = 0.09
 const COARSE_GRID = 48
 const MAX_OCTAVES = 6
@@ -178,11 +176,10 @@ const bodyDepth = (rock: Rock, x: number, y: number, z: number): number => {
     return depth
 }
 
-/* Before craters and wear */
 const sampleRock = (rock: Rock, n: number): Float32Array => {
     const step = 1 / (n - 1)
     const field = sampleNoise(rock, n, -0.5, step)
-    // Subtracting the noise's average keeps the body's size steady across Detail
+    // Keeps the body's size steady across Detail
     const average = 0.5 - 0.5 / (1 << rock.octaves)
     // The body is smooth, so a half grid holds it
     const m = n >> 1
@@ -202,7 +199,7 @@ const sampleRock = (rock: Rock, n: number): Float32Array => {
     return field
 }
 
-/* Keeps one solid piece and fills sealed pockets, so the surface is one skin. Returns the solid point count. */
+/* Keeps one solid piece and fills sealed pockets; returns the solid point count */
 const makeWhole = (field: Float32Array, n: number): number => {
     const steps = Int32Array.of(-1, 1, -n, n, -n * n, n * n)
     const label = new Int32Array(field.length)
@@ -230,7 +227,7 @@ const makeWhole = (field: Float32Array, n: number): number => {
     }
     for (let at = 0; at < field.length; at += 1) if (label[at] && label[at] !== best) field[at] = -0.02
 
-    // Open space is whatever a corner reaches; -1 marks it, and a marked shell keeps neighbors in range.
+    // Open space is what a corner reaches, marked -1; a marked shell keeps neighbors in range
     const last = n - 1
     for (let z = 0, at = 0; z < n; z += 1) {
         for (let y = 0; y < n; y += 1) {
@@ -340,7 +337,6 @@ const placeCraters = (rock: Rock, rng: Rng, scale: number, times: number): Crate
         while (inner > -0.5 && at(x * inner, y * inner, z * inner) > 0) inner -= step
         const radius = Math.min((0.035 + 0.095 * pick * pick) * spread, (surface - inner) * 0.45)
         if (radius < 0.026) continue
-        // Centering the sphere above the surface makes a shallow bowl
         const lift = surface + radius * 0.55
         const reach = radius * 1.15
         const crowded = craters.some((c) => {
@@ -507,7 +503,6 @@ export const sample = (data: Float32Array, n: number, x: number, y: number, z: n
     return near + (c + (d - c) * v - near) * w
 }
 
-// Edges wear where the solid share is under THIN, at rate WEAR
 const THIN = 0.32
 const WEAR = 1.5
 const WEAR_RADIUS = 0.055
@@ -562,7 +557,7 @@ export const bakeField = (rock: Rock, n: number): Float32Array => {
 
 const FILLED = 0.002
 
-/* A face with solid points only on one diagonal would join four quads on an edge; filling its shallower open point leaves two. */
+/* Solid points on only one diagonal of a face would join four quads on an edge; filling its shallower open point leaves two */
 export const fillCrossedFaces = (field: Float32Array, n: number): void => {
     const steps = [1, n, n * n]
     for (let filled = true; filled;) {

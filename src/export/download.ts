@@ -92,7 +92,7 @@ export const saveExportFile = async (
     }
 }
 
-/* The picker creates the file as soon as a name is chosen, so an export that never finishes leaves an empty one. Never throws. */
+/* The picker creates the file when a name is chosen, so an unfinished export leaves an empty one. Never throws. */
 export const discardSaveTarget = async ({ handle }: ExportSaveTarget): Promise<void> => {
     if (!handle?.remove) return
     try {

@@ -6,7 +6,7 @@ export interface KnobLook {
     readonly at: number
     readonly value: number
     readonly light: number
-    /* One of three worlds; each light's sliders differ */
+    /* Picks one of three worlds, so each light's sliders differ */
     readonly variant: number
     readonly seeded: boolean
 }
@@ -29,7 +29,7 @@ const isDark = ({ lit, column, row }: DiscCell): boolean => lit < (isEvenCell(co
 
 const planet = (shade: (cell: DiscCell) => number | null): Sprite => outline(paintDisc(createSprite(SIZE), RADIUS, shade), INK)
 
-// Centered on cell 9, not between cells, so a one-cell star sits in the middle
+// Centered on cell 9, so a one-cell star sits in the middle
 const starGlobe = (shade: (cell: DiscCell) => number): Sprite => outline(paintDisc(createSprite(SIZE), 7.4, shade, 0, 9.5), INK)
 
 const MOON = [0xf2f5ff, 0xc7d0eb, 0x7e8cb5, 0x3e486b] as const
@@ -65,7 +65,7 @@ const moon: Painter = ({ value }) => {
 const GAS_DAY = [0xffe4b5, 0xf2a65a, 0xd97248, 0xf5c27a, 0xb54d3c, 0xffd699]
 const GAS_NIGHT = [0x947252, 0x7d4d32, 0x612d25, 0x7a583b, 0x4d1e21, 0x8a6443]
 
-/* One turn's frames side by side; the slider plays them */
+/* One turn's frames, side by side */
 const gas: Painter = () => {
     const strip = createSprite(SIZE * GAS_FRAMES, SIZE)
     for (let frame = 0; frame < GAS_FRAMES; frame++) {
@@ -93,7 +93,7 @@ interface RingedWorld {
     readonly body: readonly [number, number]
     readonly night: number
     readonly ring: readonly [number, number, number]
-    /* Turns of a meridian stripe around the body */
+    /* Turns around the body, then color */
     readonly meridian?: readonly [number, number]
 }
 
@@ -140,7 +140,6 @@ const ringPitch: Painter = ({ at }) => ringed({
     turn: 0, squash: Math.sin((at - 0.5) * Math.PI), body: [0xb79bff, 0x8a6fe0], night: 0x21174a, ring: [0xe6f0ff, 0xa9bde0, 0x6d7fa8],
 })
 
-// Squashed as a ring locked to the equator is at this Tip
 const tip: Painter = ({ value }) => ringed({
     turn: 0, squash: Math.sin(value * Math.PI / 180), body: [0x8fd694, 0x4fa86b], night: 0x173a33, ring: [0xfff0b3, 0xe0b45c, 0xa67c3d],
 })
@@ -214,7 +213,7 @@ const lampLit = (worlds: readonly [Ramp, Ramp, Ramp], { light, variant }: KnobLo
 }
 
 const intensity: Painter = (look) => {
-    // Curved: the app's default of 1 sits a third of the way along
+    // The default of 1 sits a third of the way along
     const power = 2.4 * look.at ** 0.7
     const sprite = planet(({ column, row, x, y }) =>
         lampLit(WORLDS_BY_LIGHT, look, clamp(1 - Math.hypot(x + 0.52, y + 0.45) * 0.75, 0, 1) * power + (isEvenCell(column, row) ? 0.05 : -0.05)))
@@ -232,12 +231,10 @@ const intensity: Painter = (look) => {
 
 const focus: Painter = (look) => planet(({ column, row, x, y }) => {
     const level = 0.54 - x * 0.62 - y * 0.25
-    // Focus 0 is a hard edge: every band collapses onto it
     const spread = 0.04 + look.at * 0.96
     return lampLit(FOCUS_WORLDS, look, 0.48 + (level - 0.48) / spread * 0.8 + (bayer(column, row) - 0.5) * look.at * 0.5)
 })
 
-// A far lamp: steeper falloff leaves it dimmer
 const falloff: Painter = (look) => planet(({ column, row, x, y }) =>
     lampLit(WORLDS_BY_LIGHT, look, clamp(1 - Math.hypot(x + 0.52, y + 0.45) * 0.75, 0, 1) * (1.3 - look.at * 0.8) + (isEvenCell(column, row) ? 0.05 : -0.05)))
 

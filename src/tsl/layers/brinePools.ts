@@ -3,7 +3,7 @@ import { If, dot, float, floor, fract, max, min, select, uint, uniform, vec2, ve
 import type { LayerValues } from '../values'
 import { BONE_DRY, brineHeight, createPlayaMesh, hashCell, type PlayaUniforms } from './playaField'
 
-// Quad units from the light
+// Quad units
 const GLINT_REACH = 0.23
 
 export const createBrinePoolsUniforms = (v: LayerValues, shared: PlayaUniforms) => ({

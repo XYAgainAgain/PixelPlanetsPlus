@@ -12,7 +12,6 @@ type Point = [number, number, number]
 type Seeded = PulsarKnobs & { readonly seed: number }
 const around = (angle: number, out: number, up: number): Point => [Math.cos(angle) * out, up, Math.sin(angle) * out]
 
-/* Distance from the star is reach × sin² of the angle from the pole. Twist winds one foot around the pole. */
 const dipole = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
     const shells = 1 + Math.round(spec.field * 2) + (spec.thickness > 0.5 ? 1 : 0)
     const perShell = 5 + Math.round(spec.field * 7)
@@ -52,7 +51,7 @@ const coil = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
     }
 }
 
-/* Aizawa attractor; adds and multiplies only, so every browser gets the same trails. Half run upside down: it has one jet, a pulsar two. */
+/* Aizawa attractor. Adds and multiplies only, so every browser gets the same trails; half run upside down for a second jet. */
 const attractor = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
     const trails = 16 + Math.round(spec.field * 30)
     const length = 260
@@ -105,7 +104,7 @@ const jagged = (pieces: number, wander: number, shape: Rng, at: (t: number) => P
     return points
 }
 
-/* A function of phase alone: each slot strikes a whole number of times per loop */
+/* Each slot strikes a whole number of times per loop, so it closes */
 export const buildArcs = (spec: Seeded, phase: number, pulse: number, strokes: Strokes): void => {
     strokes.clear()
     const slots = Math.round(spec.arcs * MOST_SLOTS)
@@ -128,7 +127,6 @@ export const buildArcs = (spec: Seeded, phase: number, pulse: number, strokes: S
         const reach = rng.next()
         const turn = rng.next() * TAU
         const climb = rng.next() - 0.5
-        // Out of a polar cap over the field, or around the skin
         const points = rng.next() < 0.5
             ? jagged(15, wander, shape, (t) => (t < 0.05 ? around(heading, spec.star * 0.35, spec.star * 0.92 * up)
                 : skin(heading + t * climb, Math.PI * (1 - (0.25 + 0.75 * reach) * t) * up, 1.04)))

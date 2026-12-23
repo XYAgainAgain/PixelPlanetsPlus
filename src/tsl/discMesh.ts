@@ -6,15 +6,14 @@ const TRIM_FROM = 256
 const MARGIN = 0.006
 const SEGMENTS = 32
 
-/* radius: quad units from the center; the layer draws nothing past it */
+/* radius: quad units; the layer draws nothing past it */
 export const createDiscMesh = (material: Material, radius = 0.5): Mesh => {
     const mesh = new Mesh(new PlaneGeometry(1, 1), material)
     mesh.userData['discRadius'] = radius
     return mesh
 }
 
-/* Trims the empty corners in geometry, since a shader branch rounds the noise differently on some GPUs.
-   A build uploads the geometry it started with, so afterBuilds frees the outgoing one once builds settle. */
+/* Trims in geometry, since a shader branch rounds the noise differently on some GPUs */
 export const trimDisc = (mesh: Mesh, pixels: number, afterBuilds: (meshes: readonly Mesh[], free: () => void) => void): void => {
     const radius: unknown = mesh.userData['discRadius']
     if (typeof radius !== 'number') return

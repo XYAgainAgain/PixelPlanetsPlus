@@ -5,7 +5,7 @@ declare const expect: typeof expectFunction
 declare const it: typeof itFunction
 import type { RockSpec } from './field'
 import { buildRock, type BuiltRock } from './mesh'
-import { dragTurn, poseToTurn, roundPose, turnToPose } from './pose'
+import { dragTurn, poseToTurn, roundPose, turnBy, turnToPose } from './pose'
 
 const DEFAULTS = { scale: 1, detail: 0 }
 
@@ -73,6 +73,22 @@ describe('3D asteroid', () => {
                 expect(poseToTurn(pose).angleTo(turn)).toBeLessThan(0.03)
             }
             for (const degrees of Object.values(roundPose(pose))) expect(degrees).toBeLessThan(360)
+        }
+    })
+
+    it('rolls straight over a pole when the hand keeps going', () => {
+        for (const [tilt, tip, across, down] of [[0, 0, 0.05, 0], [0, 70, 0, 0.05], [45, -70, 0.035, -0.035], [90, 70, -0.05, 0], [100, 84, 0.03, 0.03]] as const) {
+            let pose: { tilt: number, tip: number } = { tilt, tip }
+            let yaw = 0
+            const turn = poseToTurn({ roll: tilt, pitch: tip, yaw })
+            for (let move = 0; move < 120; move += 1) {
+                const next = turnBy(pose, [across, down])
+                pose = next.pose
+                yaw += next.spin
+                turn.premultiply(dragTurn(across, down, 0.84))
+                expect(Math.abs(pose.tip)).toBeLessThanOrEqual(90)
+                expect(poseToTurn({ roll: pose.tilt, pitch: pose.tip, yaw }).angleTo(turn)).toBeLessThan(1e-3)
+            }
         }
     })
 })

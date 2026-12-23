@@ -44,7 +44,7 @@ export const createRockShadow = (scene: SceneUniforms, slot: number, placed: () 
     const closest = varying(dot(point, drawDirection), 'vRockLightDepth')
     material.vertexNode = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(point, 1.0))
     material.fragmentNode = Fn(() => {
-        // Two bytes retain depth precision with a color format both backends can render to.
+        // Depth in two bytes, in a color format both backends can render to
         const packed = floor(closest.div(scene.depth.mul(2)).add(0.5).clamp(0, 1).mul(DEPTH_STEPS).add(0.5)).toVar()
         const high = floor(packed.div(256)).toVar()
         return vec4(high.div(255), packed.sub(high.mul(256)).div(255), 1, 1)

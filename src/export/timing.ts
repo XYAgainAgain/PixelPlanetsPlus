@@ -1,6 +1,6 @@
 import { loopsToMove } from '../tsl/ring/spec'
 import { PLANETS } from '../tsl/values'
-import { ringsOf } from './layout'
+import { hostBody, ringsOf } from './layout'
 import { SCENE_LIMITS } from './recipe'
 import type { ExportFormat, PlaybackDirection, SceneRecipeV3 } from './types'
 
@@ -90,26 +90,27 @@ function assertPositiveInteger(name: string, value: number): void {
     }
 }
 
-type LoopRecipe = Pick<SceneRecipeV3, 'celestialType' | 'knobs' | 'export' | 'pixels'>
+type LoopRecipe = Pick<SceneRecipeV3, 'celestialType' | 'seed' | 'knobs' | 'export' | 'pixels'>
 
-// A one-way run of a whole loop has to end where it began. Ping-Pong and partial runs don't.
 const closesOneWay = ({ startPhase, endPhase, direction, frameCount }: SceneRecipeV3['export']): boolean =>
     direction !== 'ping-pong' && frameCount > 1 && loopsSeamlessly(startPhase, endPhase, direction)
 
-/* Planet loops that the rings' motion spans, 1 unless a ring turns too slowly to move within one. */
+/* Over 1 only for a ring too slow to move within one body loop */
 export const ringLoops = (recipe: LoopRecipe): number => {
-    const needed = Math.max(1, ...ringsOf(PLANETS[recipe.celestialType], recipe.knobs).filter((ring) => ring.on).map((ring) => loopsToMove(ring, recipe.pixels)))
+    const metadata = PLANETS[recipe.celestialType]
+    const body = hostBody(metadata, recipe.knobs, recipe.seed)
+    const needed = Math.max(1, ...ringsOf(metadata, recipe.knobs).filter((ring) => ring.on).map((ring) => loopsToMove(ring, recipe.pixels, body)))
     return closesOneWay(recipe.export) ? Math.max(1, Math.min(needed, Math.floor(SCENE_LIMITS.frameCount / recipe.export.frameCount))) : needed
 }
 
-/* Planet loops the file plays, so a slow ring's motion closes too */
+/* Over 1 only where a one-way run repeats to close a slow ring's motion */
 export const playedLoops = (recipe: LoopRecipe): number => closesOneWay(recipe.export) ? ringLoops(recipe) : 1
 
 /* Ping-Pong plays its middle frames twice, so a sheet holds fewer cells than frames. */
 export const animatedFrameCounts = (frameCount: number, direction: PlaybackDirection): { frames: number, cells: number } =>
     ({ frames: frameCount, cells: direction === 'ping-pong' ? Math.floor(frameCount / 2) + 1 : frameCount })
 
-/* '' when the timing can play; still formats have no timing. */
+/* '' when the timing can play */
 export const timingProblem = (
     format: ExportFormat,
     { startPhase, endPhase, frameCount, direction }: { startPhase: number, endPhase: number, frameCount: number, direction: PlaybackDirection },
@@ -123,7 +124,7 @@ export const timingProblem = (
     }
 }
 
-/* Seconds per unit of phase (from the phase each played frame advances, Ping-Pong on its outbound leg) and per frame; a GIF plays at most at its cap. */
+/* loopSeconds is per unit of phase (Ping-Pong on its outbound leg); a GIF plays at most at its cap. */
 export const animationTiming = (
     { startPhase, endPhase, frameCount, direction, framesPerSecond }:
         { startPhase: number, endPhase: number, frameCount: number, direction: PlaybackDirection, framesPerSecond: number },
@@ -137,7 +138,7 @@ export const animationTiming = (
     return { loopSeconds: advance > 0 ? frameSeconds / advance : frameCount * frameSeconds, frameSeconds }
 }
 
-/* A GIF recipe at a playable rate, keeping the duration where possible and a frame count the direction accepts. */
+/* Keeps the duration where the direction accepts the frame count. */
 export const playableGifTiming = (frameCount: number, framesPerSecond: number, direction: PlaybackDirection): { frameCount: number, framesPerSecond: number } => {
     if (framesPerSecond <= GIF_MAX_FRAMES_PER_SECOND) return { frameCount, framesPerSecond }
     const kept = Math.max(1, Math.round(frameCount * GIF_MAX_FRAMES_PER_SECOND / framesPerSecond))

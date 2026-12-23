@@ -19,7 +19,6 @@ export interface SerialQueue {
     acquire: (signal?: AbortSignal) => Promise<() => void>
     // Includes holders whose callers gave up
     idle: () => Promise<void>
-    // Synchronous, for the live loop's frame skip
     busy: () => boolean
 }
 

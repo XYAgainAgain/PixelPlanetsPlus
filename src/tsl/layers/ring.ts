@@ -34,7 +34,7 @@ export const createRingLayer = (v: LayerValues, u: RingUniforms): Mesh => {
     const timeSpeed = float(v.timeSpeed ?? 0.2)
     const rotationOffset = v.rotationOffset ?? 0.0
     const pixelScale = v.quadScale
-    // Edge-on, about 10 texels of height keep the ring from slipping between them. Not a TSL clamp: it shifts a pixel
+    // Edge-on, about 10 texels of height keep the ring from slipping between them. Not a TSL clamp: it shifts a pixel.
     const perspective = uniform(u.ringPerspective.value).onRenderUpdate(() => {
         const thinnest = Math.max(6, u.planetPixels.value * 0.3)
         return Math.max(-thinnest, Math.min(thinnest, u.ringPerspective.value))
@@ -53,7 +53,7 @@ export const createRingLayer = (v: LayerValues, u: RingUniforms): Mesh => {
         const ring = smoothstep(float(0.5).sub(u.ringWidth.mul(2.0)), float(0.5).sub(u.ringWidth), centerD)
             .mul(smoothstep(centerD.sub(u.ringWidth), centerD, 0.4)).toVar()
 
-        // Differs from Godot: a hidden gas layer leaves the ring's front-facing center intact
+        // Unlike in Godot, a hidden gas layer leaves the ring's center intact
         const behind = select(perspective.greaterThan(0.0), uv.y.lessThan(0.5), uv.y.greaterThan(0.5))
         If(behind.and(u.occludesPlanet.greaterThan(0.5)), () => {
             ring.mulAssign(step(float(1.0).div(u.scaleRelToPlanet), distance(uv, vec2(0.5))))

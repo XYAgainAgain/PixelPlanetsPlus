@@ -9,7 +9,7 @@ import {
 import type { NF, NV2, NV3 } from '../common'
 import { createBallLevels, bakeRockNoise, CELLS_PER_RADIUS, NOISE_CELLS, NOISE_SIDE, SLOPE_RANGE } from './ball'
 import { createLighting } from '../lighting'
-import { createPalette, paletteAt, peerCoverage, writePalette, PALETTE_STEPS, type SceneUniforms } from './common'
+import { createPalette, paletteAt, peerCoverage, starlight, writePalette, PALETTE_STEPS, type SceneUniforms } from './common'
 import { createRockShadow } from './rockShadow'
 import { layOutRocks, wrapRockPhase } from './rocks'
 import { LEAST_ROCK, LEAST_SHARD, ROCK_BASE, ROCK_PUSH, tiltOf, type Host, type RingSpec } from './spec'
@@ -23,7 +23,6 @@ const rotate = (v: NV3, q: Node<'vec4'>): NV3 => {
 const combine = (b: Node<'vec4'>, a: Node<'vec4'>): Node<'vec4'> =>
     vec4(a.xyz.mul(b.w).add(b.xyz.mul(a.w)).add(cross(b.xyz, a.xyz)), b.w.mul(a.w).sub(dot(b.xyz, a.xyz)))
 
-/* A ring of separate rocks in a few instanced draws: Rubble's belt or Broken's clumps. */
 export const createRubble = (
     scene: SceneUniforms, slot: number, afterBuilds: (meshes: readonly Mesh[], free: () => void) => void,
 ) => {
@@ -47,7 +46,6 @@ export const createRubble = (
     const sides = vec3(1.0, mix(form.xy, form.zw, u.phase))
     const leastShard = u.least.mul(LEAST_SHARD / LEAST_ROCK)
     const shardRadius = max(radius, leastShard)
-    // A minimum short-axis radius survives even with the shard's taper.
     const shardSides = max(sides, leastShard.div(shardRadius))
     const turned = Fn(() => {
         const half = spin.w.mul(u.phase).mul(Math.PI / 2)
@@ -68,7 +66,7 @@ export const createRubble = (
         const center = vec3(cos(angle).mul(now.x), now.y, sin(angle).mul(now.x).negate())
         return inView(center.add(rotate(bump, turned).mul(radius)))
     })
-    // Match the sample at the top left of the planet's art pixel.
+    // Mirrors gridPoint's top left sample
     const onGrid = (spot: NV2): NV2 => spot.add(vec2(0.5, -0.5).div(scene.pixels))
 
     const createView = (lighting: SceneUniforms): MeshBasicNodeMaterial => {
@@ -82,7 +80,7 @@ export const createRubble = (
         const tone = varying(shape.w, 'vRockTone')
         material.vertexNode = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(onGrid(viewed.xy), 0.0, 1.0))
         material.fragmentNode = Fn(() => {
-            // A ball pushed out by r has its normal along r·direction minus r's slope across the ball.
+            // A ball pushed out by r has its normal along r·direction minus r's slope across the ball
             const direction = normalize(ball).toVar()
             const sample = readNoise(direction, offset).toVar()
             const slope = sample.xyz.sub(0.5).mul(SLOPE_RANGE * NOISE_SIDE * CELLS_PER_RADIUS / NOISE_CELLS * ROCK_PUSH).toVar()
@@ -96,14 +94,15 @@ export const createRubble = (
             depth.assign(scene.depth.sub(position.z).div(scene.depth.mul(2.0))).toStack()
             const cell = floor(screenCoordinate.xy).sub(scene.origin).toVar()
             const raw = cell.add(0.5).div(scene.pixels).toVar()
-            const lit = createLighting(raw, raw, scene.pixels, scene.rig, 'plain', false, {
+            const facing = (toLight: NV3): NF => dot(normal, toLight).mul(-0.52).add(0.5)
+            const lit = scene.face ? starlight(cell, position, scene, (toLight) => facing(toLight).sub(0.2), 0.5 / PALETTE_STEPS) : createLighting(raw, raw, scene.pixels, scene.rig, 'plain', false, {
                 away: (_place, slot) => {
                     const toLight = normalize(scene.handles[slot]!).toVar()
                     const behind = dot(position, toLight).negate().toVar()
                     const aside = length(position.add(toLight.mul(behind)))
                     const spread = max(behind, 0).mul(0.025).add(0.008)
                     const umbra = float(1).sub(smoothstep(scene.radius.sub(spread), scene.radius.add(spread), aside))
-                    const distance = max(dot(normal, toLight).mul(-0.52).add(0.5), 0)
+                    const distance = max(facing(toLight), 0)
                     const toward = scene.lights[slot]!.sub(position).toVar()
                     const reach = max(length(toward), 1e-4).toVar()
                     const shadow = peerCoverage(lighting, cell, position, toward.div(reach), reach, slot)
@@ -174,7 +173,8 @@ export const createRubble = (
                 group.add(mesh)
             }
             add(view, instance(choices[level]!.geometry), material)
-            // A dithered shadow hides one level less of detail.
+            if (scene.face) return
+            // A dithered shadow hides one level less of detail
             const simple = instance(choices[Math.max(0, level - 1)]!.geometry)
             add(shadow.casters, simple, shadow.material)
         })
@@ -209,7 +209,7 @@ export const createRubble = (
             u.least.value = LEAST_ROCK / Math.min(host.pixels, fragments)
             writePalette(u.colors, ring.colors)
             const { style, distance, width, thickness, density, scale, detail, speed, seed } = ring
-            const wanted = JSON.stringify([style, distance, width, thickness, density, scale, detail, speed, seed, host.radius, host.pixels, stretch])
+            const wanted = JSON.stringify([style, distance, width, thickness, density, scale, detail, speed, seed, host.radius, host.turns, host.pixels, stretch])
             if (wanted === written) return
             build(ring, host, stretch)
             written = wanted

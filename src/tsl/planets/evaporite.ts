@@ -39,7 +39,6 @@ const VIEWS = 8
 const MOST_DRAWS = 40
 const PROBE = 16
 
-/* The shares of the disc under brine and above the coast, from evenly spaced views around the planet. */
 export const landShares = ({ hashSeed, roughness, sway, swing, coast, waterline }: EvaporiteLand): readonly { brine: number, land: number }[] => {
     const { size, octaves } = FLATS
     const weights = Array.from({ length: octaves }, (_, octave) => roughness ** octave)
@@ -61,7 +60,7 @@ export const landShares = ({ hashSeed, roughness, sway, swing, coast, waterline 
     })
 }
 
-/* Redraws noise seeds that leave a side bare or drowned, until every side has something to see or MOST_DRAWS is reached. */
+/* Rejects seeds that leave a side bare or drowned */
 export const landForSeed = (rootSeed: number): EvaporiteLand => {
     const { next } = createRng(deriveSeed(rootSeed, 21))
     for (let attempt = 1; ; attempt++) {

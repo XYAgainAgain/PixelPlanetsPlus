@@ -1,7 +1,6 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 
-/* Degrees. Roll turns the picture clockwise, Pitch tips the top toward the viewer, Yaw turns the front right. Roll applies last.
-   The pose store calls them Tilt, Tip, and Pivot. */
+/* Degrees, roll applied last. The pose store's Tilt (clockwise), Tip (top toward the viewer), and Pivot (front rightward). */
 export interface Pose {
     readonly roll: number
     readonly pitch: number
@@ -21,7 +20,7 @@ export const poseToTurn = ({ roll, pitch, yaw }: Pose): Quaternion =>
 
 const gap = (a: number, b: number): number => Math.abs(wrap(a - b + 180) - 180)
 
-/* Every attitude has two slider readings; returns the one nearest `last`. Within a degree of Pitch 90 or 270, Yaw holds and Roll takes the rest. */
+/* Of an attitude's two readings, the one nearest `last`. Within a degree of Pitch 90 or 270, Yaw holds and Roll takes the rest. */
 export const turnToPose = (turn: Quaternion, last: Pose): Pose => {
     const euler = new Euler().setFromRotationMatrix(new Matrix4().makeRotationFromQuaternion(turn), 'ZXY')
     const one: Pose = { roll: wrap(-euler.z / DEGREE), pitch: wrap(euler.x / DEGREE), yaw: wrap(euler.y / DEGREE) }
@@ -37,16 +36,16 @@ export const roundPose = ({ roll, pitch, yaw }: Pose): Pose =>
     ({ roll: Math.round(roll) % 360, pitch: Math.round(pitch) % 360, yaw: Math.round(yaw) % 360 })
 
 // Quad units, turning point to surface on average
-const DRAG_RADIUS = 0.42
+export const DRAG_RADIUS = 0.42
 
-/* Quad units, y down; `radius` is how far the grabbed surface sits from the turning point. One axis, because an across turn and a down turn in sequence add a roll. */
+/* Quad units, y down. One axis, because an across turn and a down turn in sequence add a roll. */
 export const dragTurn = (dx: number, dy: number, radius = DRAG_RADIUS): Quaternion =>
     new Quaternion().setFromAxisAngle(new Vector3(dy, dx, 0).normalize(), Math.hypot(dx, dy) / radius)
 
 /* Radians; turns the picture the same way as the flat types' sampled uv */
 export const tiltTurn = (tilt: number): Quaternion => new Quaternion().setFromAxisAngle(Z, tilt)
 
-/* `phase` 0–1 is one tumble; the seed's axis is fixed in the rock, so a drag or slider turns the whole tumble. */
+/* `phase` 0–1 is one tumble; the axis is fixed in the rock */
 export const tumble = (pose: Quaternion, axis: readonly [number, number, number], phase: number): Quaternion => {
     // Pointed south, so a rising phase slides the near side left, as on every type
     const main = new Vector3(...axis).multiplyScalar(axis[1] > 0 ? -1 : 1)
@@ -56,8 +55,7 @@ export const tumble = (pose: Quaternion, axis: readonly [number, number, number]
     return turn.multiply(new Quaternion().setFromAxisAngle(across, phase * 2 * Math.PI))
 }
 
-/* Degrees. The planet turns the way the hand moves. `spin` is the turn about its axis, front rightward positive,
-   which the caller turns into phase, so Pivot stays out of it. */
+/* Degrees. `spin` is the turn about the axis, front rightward positive; the caller makes it phase, so Pivot stays out. */
 export const trackball = (
     { tilt, tip }: { tilt: number, tip: number }, dx: number, dy: number, [low, high]: readonly [number, number], radius: number,
 ): { tilt: number, tip: number, spin: number } => {
@@ -67,10 +65,17 @@ export const trackball = (
     return { tilt: next.roll, tip: Math.min(high, Math.max(low, signed)), spin: next.yaw > 180 ? next.yaw - 360 : next.yaw }
 }
 
+/* Degrees; the hand is in body radii. Past a pole, Tilt and `spin` gain 180, so Tip stays within ±90. */
+export const turnBy = ({ tilt, tip }: { tilt: number, tip: number }, [across, down]: readonly [number, number]): { pose: { tilt: number, tip: number }, spin: number } => {
+    const turn = dragTurn(across, down, 2 * DRAG_RADIUS).multiply(poseToTurn({ roll: tilt, pitch: tip, yaw: 0 }))
+    const { x, y, z } = new Euler().setFromQuaternion(turn, 'ZXY')
+    return { pose: { tilt: -z / DEGREE, tip: x / DEGREE }, spin: y / DEGREE }
+}
+
 // Degrees; closer to the pole, a small move across swings Tilt and any ring
 export const POLE = 85
 
-/* Drops the part of a drag velocity (across, down) that pushes Tip past its limit, and at the pole all but a straight way out; trackball alone would swing Tilt around instead. */
+/* Drops the part of a drag velocity (across, down) that pushes Tip past its limit; trackball alone would swing Tilt around */
 export const slideAtLimit = (
     { tilt, tip }: { tilt: number, tip: number }, [vx, vy]: readonly [number, number], [low, high]: readonly [number, number],
 ): readonly [number, number] => {
@@ -81,8 +86,7 @@ export const slideAtLimit = (
     return [vx - tipping * x, vy - tipping * y]
 }
 
-/* Degrees about the axis of a body whose pose is locked, positive as in trackball. Keeps pace with the pointer up to Tip 60,
-   then eases to 0 at the pole, where no straight drag turns it. */
+/* Degrees, positive as in trackball. Keeps pace with the pointer up to Tip 60, then eases to 0 at the pole. */
 export const axisSpin = ({ tilt, tip }: { tilt: number, tip: number }, dx: number, dy: number, radius: number): number => {
     const facing = Math.cos(tip * DEGREE)
     return (dx * Math.cos(tilt * DEGREE) + dy * Math.sin(tilt * DEGREE)) / radius * facing / Math.max(facing * facing, 0.25) / DEGREE

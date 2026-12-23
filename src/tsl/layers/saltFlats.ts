@@ -5,7 +5,7 @@ import { createPlayaMesh, highWater, type PlayaUniforms } from './playaField'
 
 export const createSaltFlatsUniforms = (v: LayerValues, shared: PlayaUniforms) => ({
     ...shared,
-    // Three shades of dry salt, then damp salt in the light and in the shade for each brine
+    // Three shades of dry salt, then lit and shaded damp salt for each brine
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
 })
 export type SaltFlatsUniforms = ReturnType<typeof createSaltFlatsUniforms>

@@ -8,7 +8,7 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
-        // Separate chunk: three changes far less often, so it stays cached across deploys
+        // three changes rarely, so a separate chunk stays cached across deploys
         codeSplitting: { groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }] },
       },
     },

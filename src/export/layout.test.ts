@@ -12,15 +12,21 @@ import {
     createSpritesheetGrid,
     fitCanvasToArt,
     framingScale,
+    hostBody,
+    liveFramingScale,
     placeBody,
     nudgeNormalizedCenter,
     snapLight,
 } from './layout'
+import { extraPasses } from './contract'
 import { composeBand } from './raster'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
+import { starDisk } from '../tsl/ring/seeded'
 import { layOutRocks, wrapRockPhase } from '../tsl/ring/rocks'
-import { FRAME_MARGIN, MATCH_PLANET_SPEED, STYLE_IDS, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
+import { FRAME_MARGIN, MATCH_PLANET_SPEED, PLANET_BODY, STYLE_IDS, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
+import { SEEDED_STAR, starOf, type StarChoice } from '../tsl/star/choice'
+import { cellsFor, starReach } from '../tsl/star/frame'
 import { PLANETS } from '../tsl/values'
 import { preflightRenderRequest } from './preflight'
 import type { RenderRequest, SceneRecipeV3 } from './types'
@@ -80,36 +86,61 @@ describe('export layout', () => {
     })
 
     it('sizes the body in the file as its whole drawn extent × zoom', () => {
-        expect(bodyFrameSize('terranWet', 100, 4)).toBe(400)
-        expect(bodyFrameSize('legacyRingedGasGiant', 100, 2)).toBe(600)
-        expect(bodyFrameSize('star', 33, 8)).toBe(528)
+        expect(bodyFrameSize('terranWet', 100, 4, undefined, 1)).toBe(400)
+        expect(bodyFrameSize('legacyRingedGasGiant', 100, 2, undefined, 1)).toBe(600)
+        expect(bodyFrameSize('legacyStar', 33, 8, undefined, 1)).toBe(528)
         // The accretion disk quad is 3× the core
-        expect(canonicalFrameSize('blackHole', 12)).toBe(36)
-        expect(canonicalFrameSize('blackHole', 100)).toBe(300)
+        expect(canonicalFrameSize('blackHole', 12, undefined, 1)).toBe(36)
+        expect(canonicalFrameSize('blackHole', 100, undefined, 1)).toBe(300)
         // Twice the reach: 0.98 body widths by default, 1.64 at full beam length
-        expect(canonicalFrameSize('pulsar', 100)).toBe(196)
-        expect(canonicalFrameSize('pulsar', 100, { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, beamLength: 1 } })).toBe(328)
+        expect(canonicalFrameSize('pulsar', 100, undefined, 1)).toBe(196)
+        expect(canonicalFrameSize('pulsar', 100, { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, beamLength: 1 } }, 1)).toBe(328)
+    })
+
+    it('frames a star with its corona and disk, but shows it live at one size', () => {
+        const withDisk = { ...DEFAULT_KNOBS, rings: [starDisk(7).ring] }
+        const [plain, wide] = [undefined, withDisk].map((knobs) => canonicalFrameSize('star', 100, knobs, 7)) as [number, number]
+        expect(plain).toBe(cellsFor(starReach(starOf(7)), 100))
+        expect(plain).toBeGreaterThan(104)
+        expect(plain % 2).toBe(0)
+        expect(wide).toBeGreaterThan(plain)
+        expect(liveFramingScale(PLANETS.star, 1, withDisk, 1)).toBe(liveFramingScale(PLANETS.star, 1, undefined, 1))
+        const recipe = sceneRecipe({ celestialType: 'star', seed: 7 })
+        expect(extraPasses(recipe)).toEqual([])
+        expect(extraPasses({ ...recipe, knobs: withDisk })).toEqual(['Disk Far', 'Disk Near'])
+    })
+
+    it('widens a star for its rings without moving its dither, and counts them from its widest point', () => {
+        const wearing = (star: Partial<StarChoice['held']>) => ({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, held: star }, rings: [standingRing()] })
+        for (const pixels of [100, 101]) {
+            const plain = canonicalFrameSize('star', pixels, undefined, 7)
+            const ringed = canonicalFrameSize('star', pixels, wearing({}), 7)
+            expect(ringed).toBeGreaterThan(plain)
+            expect((ringed - plain) % 16).toBe(0)
+        }
+        expect(hostBody(PLANETS.star, wearing({ outline: 0.3, pulse: 1, rotation: 0 }), 7)).toMatchObject({ radius: 0.5 * 1.3 * 1.07, turns: 0 })
+        expect(hostBody(PLANETS.star, wearing({ rotation: -2 }), 7).turns).toBe(-1)
     })
 
     it('pads Islands by whole cells so its atmosphere rim is never cropped', () => {
         // The rim reaches 0.02 quad units past each edge, plus one cell for pixelize's floor
-        expect(canonicalFrameSize('islands', 100)).toBe(106)
-        expect(canonicalFrameSize('islands', 12)).toBe(16)
-        expect(canonicalFrameSize('islands', 100, { ...DEFAULT_KNOBS, atmosphere: false })).toBe(100)
-        expect(canonicalFrameSize('terranWet', 100)).toBe(100)
-        expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(106)
-        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(300)
-        expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(200)
+        expect(canonicalFrameSize('islands', 100, undefined, 1)).toBe(106)
+        expect(canonicalFrameSize('islands', 12, undefined, 1)).toBe(16)
+        expect(canonicalFrameSize('islands', 100, { ...DEFAULT_KNOBS, atmosphere: false }, 1)).toBe(100)
+        expect(canonicalFrameSize('terranWet', 100, undefined, 1)).toBe(100)
+        expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, atmosphere: true }, 1)).toBe(106)
+        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, atmosphere: true }, 1)).toBe(300)
+        expect(canonicalFrameSize('legacyStar', 100, { ...DEFAULT_KNOBS, atmosphere: true }, 1)).toBe(200)
         for (const pixels of [12, 100, 137, 2048]) {
-            const margin = (canonicalFrameSize('islands', pixels) - pixels) / 2
+            const margin = (canonicalFrameSize('islands', pixels, undefined, 1) - pixels) / 2
             expect(Number.isInteger(margin)).toBe(true)
             expect(margin).toBeGreaterThanOrEqual(0.02 * pixels + 1)
-            expect(canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, atmosphere: true })).toBe(canonicalFrameSize('islands', pixels))
+            expect(canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, atmosphere: true }, 1)).toBe(canonicalFrameSize('islands', pixels, undefined, 1))
         }
     })
 
     it.each(['rubble', 'broken'] as const)('hands off every %s rock at the loop boundary', (style) => {
-        const host = { radius: 0.5, pixels: 128, tilt: 0, tip: 0 }
+        const host = { ...PLANET_BODY, pixels: 128, tilt: 0, tip: 0 }
         const turnKey = (turn: number): number => Math.round(wrapRockPhase(turn) * 1e8) % 1e8
         expect(wrapRockPhase(1)).toBe(0)
         for (const speed of [-0.001, 0, 0.95]) {
@@ -133,42 +164,43 @@ describe('export layout', () => {
 
         const rounded = { ...standingRing(), style, on: false, scale: 1 }
         const sharp = { ...rounded, shape: 1 }
-        const limit = canonicalFrameSize('terranWet', 128, { ...DEFAULT_KNOBS, rings: [rounded] })
+        const limit = canonicalFrameSize('terranWet', 128, { ...DEFAULT_KNOBS, rings: [rounded] }, 1)
         expect(ringsFit([rounded], 128, limit)).toBe(true)
         expect(ringsFit([sharp], 128, limit)).toBe(false)
     })
 
     it.each(['rubble', 'broken'] as const)('snaps %s rotation near Matches planet', (style) => {
-        const host = { radius: 0.5, pixels: 128, tilt: 0, tip: 0 }
+        const host = { ...PLANET_BODY, pixels: 128, tilt: 0, tip: 0 }
         const ring = { ...standingRing(), style, speed: MATCH_PLANET_SPEED }
         const faster = { ...ring, speed: MATCH_PLANET_SPEED - 0.001 }
         const slower = { ...ring, speed: MATCH_PLANET_SPEED + 0.001 }
         const matched = layOutRocks(ring, host, 100)
         expect(layOutRocks(faster, host, 100)).toEqual(matched)
         expect(layOutRocks(slower, host, 100)).toEqual(matched)
+        for (const { from, to, spin } of layOutRocks(ring, { ...host, turns: 0 }, 100)) expect([to, spin[3]]).toEqual([from, 0])
     })
 
     it('fits rocky framing to the supplied pixel grid', () => {
         const ring = { ...standingRing(), style: 'rubble' as const, scale: 0.004, shape: 1, width: 3 }
         const knobs = { ...DEFAULT_KNOBS, rings: [ring] }
         const metadata = PLANETS.terranWet
-        expect(framingScale(metadata, 1, knobs, 12)).toBeLessThan(framingScale(metadata, 1, knobs, 512))
+        expect(framingScale(metadata, 1, knobs, 12, 1)).toBeLessThan(framingScale(metadata, 1, knobs, 512, 1))
     })
 
     it('grows the frame by whole cells around a ring, hidden or not, and only on a ring host', () => {
         const ring = standingRing()
         for (const pixels of [12, 100, 137, 2048]) {
-            const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, rings: [{ ...ring, on: false }] })
+            const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, rings: [{ ...ring, on: false }] }, 1)
             expect(Number.isInteger((side - pixels) / 2)).toBe(true)
             expect(side).toBeGreaterThanOrEqual(2 * FRAME_MARGIN * farthest(ring, { radius: 0.5, pixels }) * pixels)
             expect(ringsFit([ring], pixels, side)).toBe(true)
             expect(ringsFit([ring], pixels, side - 1)).toBe(false)
         }
         const hiddenOuter = { ...ring, distance: 2, width: 1, on: false }
-        expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [ring, hiddenOuter] }))
-            .toBe(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [hiddenOuter] }))
-        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, rings: [ring] })).toBe(336)
-        expect(canonicalFrameSize('star', 100, { ...DEFAULT_KNOBS, rings: [ring] })).toBe(canonicalFrameSize('star', 100))
+        expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [ring, hiddenOuter] }, 1))
+            .toBe(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [hiddenOuter] }, 1))
+        expect(canonicalFrameSize('legacyRingedGasGiant', 100, { ...DEFAULT_KNOBS, rings: [ring] }, 1)).toBe(336)
+        expect(canonicalFrameSize('legacyStar', 100, { ...DEFAULT_KNOBS, rings: [ring] }, 1)).toBe(canonicalFrameSize('legacyStar', 100, undefined, 1))
         const request: RenderRequest = {
             id: 'ring', format: 'png', includeMetadata: false, includeLayers: false,
             recipe: sceneRecipe({ pixels: 2048, knobs: { ...DEFAULT_KNOBS, rings: [{ ...ring, width: 2 }] } }),
@@ -179,23 +211,23 @@ describe('export layout', () => {
         expect(preflightRenderRequest({ ...request, format: 'gif' }, { maxTextureDimension2D: 8192 }).reasons.join()).toMatch(/With its ring/)
     })
 
-    it('grows the frame for thick rings across every style', () => {
-        for (const style of STYLE_IDS) {
+    it('grows the frame for thick rings across every style but the Disk, whose rim is round', () => {
+        for (const style of STYLE_IDS.filter((id) => id !== 'disk')) {
             const flat = { ...standingRing(), style, thickness: 0 }
-            const flatSide = canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [flat] })
-            const flatScale = framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, rings: [flat] })
+            const flatSide = canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [flat] }, 1)
+            const flatScale = framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, rings: [flat] }, undefined, 1)
             for (const thickness of [0.05, 0.5, 1]) {
                 const thick = { ...flat, thickness }
                 for (const pixels of [12, 100, 2048]) {
-                    const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, rings: [thick] })
+                    const side = canonicalFrameSize('terranWet', pixels, { ...DEFAULT_KNOBS, rings: [thick] }, 1)
                     expect(Number.isInteger((side - pixels) / 2)).toBe(true)
                     expect(side).toBeGreaterThanOrEqual(2 * FRAME_MARGIN * farthest(thick, { radius: 0.5, pixels }) * pixels)
                     expect(ringsFit([thick], pixels, side)).toBe(true)
                     expect(ringsFit([thick], pixels, side - 1)).toBe(false)
                 }
                 if (thickness >= 0.5) {
-                    expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [thick] })).toBeGreaterThan(flatSide)
-                    expect(framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, rings: [thick] })).toBeLessThan(flatScale)
+                    expect(canonicalFrameSize('terranWet', 100, { ...DEFAULT_KNOBS, rings: [thick] }, 1)).toBeGreaterThan(flatSide)
+                    expect(framingScale(PLANETS.terranWet, 1, { ...DEFAULT_KNOBS, rings: [thick] }, undefined, 1)).toBeLessThan(flatScale)
                 }
             }
         }
@@ -204,7 +236,7 @@ describe('export layout', () => {
     it('agrees with preflight and the compositor on the body frame size', () => {
         const recipe = sceneRecipe()
         const request: RenderRequest = { id: 't', recipe, format: 'gif', includeMetadata: false, includeLayers: false }
-        expect(preflightRenderRequest(request, { maxTextureDimension2D: 4096 }).estimate.frame.width).toBe(bodyFrameSize('terranWet', 10, 4))
+        expect(preflightRenderRequest(request, { maxTextureDimension2D: 4096 }).estimate.frame.width).toBe(bodyFrameSize('terranWet', 10, 4, undefined, 1))
         const frame = { width: 10, height: 10, pixels: new Uint8ClampedArray(10 * 10 * 4).fill(255) }
         const band = composeBand(recipe, frame, 0, 48, 'mask', null)
         const covered: number[] = []

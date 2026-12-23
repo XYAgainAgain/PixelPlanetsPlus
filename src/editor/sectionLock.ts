@@ -4,11 +4,10 @@ import { setDescribed } from '../ui/dom'
 export interface SectionLock {
     readonly locked: () => boolean
     set: (locked: boolean) => void
-    /* After any code that enables the section's controls */
+    /* Call after any code that enables the section's controls */
     apply: () => void
 }
 
-/* `root` holds a `[data-part="lock"]` button and a `[data-part="locked"]` hint; `also` are more sections it holds. */
 export const createSectionLock = (root: HTMLElement, onToggle: (locked: boolean) => void, also: readonly HTMLElement[] = []): SectionLock => {
     const button = root.querySelector<HTMLButtonElement>('[data-part="lock"]')!
     const hint = root.querySelector<HTMLElement>('[data-part="locked"]')!

@@ -1,4 +1,4 @@
-/* Mulberry32 ported from Cosmorph, so seeds match. Reads only a seed's low 32 bits. */
+/* Mulberry32, matching Cosmorph's seeds. Reads only a seed's low 32 bits. */
 export interface Rng {
     next: () => number
     gauss: () => number

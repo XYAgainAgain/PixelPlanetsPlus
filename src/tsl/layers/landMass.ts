@@ -9,7 +9,7 @@ import type { LightRig } from '../lightRig'
 import type { NF, UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* LandMasses/PlanetLandmass.gdshader; statement order follows Godot: rotate, then spherify, unlike PlanetUnder */
+/* LandMasses/PlanetLandmass.gdshader, in Godot's statement order: rotate, then spherify, unlike PlanetUnder */
 
 export interface LandmassSharedUniforms {
     pixels: UF
@@ -46,7 +46,7 @@ export const createLandmassLayer = (v: LayerValues, u: LandmassUniforms): Mesh =
             uv.assign(spherify(uv))
         }
 
-        // The relief offset scales with the absolute light uv; a normalized direction moves the terrain
+        // Scales with the absolute light uv; a normalized direction moves the terrain
         const origin = u.rig.relief.xy
         const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
         const baseFbmUv = v.tip ? scrolled.add(tipGuard(size)) : scrolled

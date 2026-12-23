@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fromHsv, parseHex, toHex, toHsv } from './color'
 import { settleNumber } from './numberField'
+import { STAR_KNOBS, STRIPS, STRIP_FRAMES, starKnobPicture, type StarKnobName } from './starKnobs'
 
 describe('color picker math', () => {
     it('brings every picked color back unchanged', () => {
@@ -35,4 +36,17 @@ describe('settleNumber', () => {
         expect(settleNumber('10', { min: 0, max: 10, step: 4 })).toBe(8)
         expect(settleNumber('0.123456', { min: 0, max: 1, step: NaN })).toBe(0.123456)
     })
+})
+
+it('draws every star knob in the star\'s colors, and repaints it when they change', () => {
+    const sun = [0xffffff, 0xfff7be, 0xffe168, 0xffbb36, 0xee8329, 0xae5035, 0x5d2c42, 0xffea90, 0xffa73e, 0xc44d3b, 0xff8b52, 0xd04b36]
+    const blue = sun.map((color) => color >> 8 | (color & 0xff) << 16)
+    for (const name of Object.keys(STAR_KNOBS) as StarKnobName[]) for (const [at, value] of [[0, 0], [0.5, 3], [1, 6]] as const) {
+        const [{ width, height, cells }, other] = [sun, blue].map((colors) => STAR_KNOBS[name]({ at, value, colors })) as [ReturnType<typeof STAR_KNOBS[typeof name]>, ReturnType<typeof STAR_KNOBS[typeof name]>]
+        expect([18, 21, 22], name).toContain(height)
+        expect(width, name).toBe(height * (STRIPS.has(name) ? STRIP_FRAMES : 1))
+        expect(cells.every((color) => color >= -1 && color <= 0xffffff), name).toBe(true)
+        expect(other.cells, name).not.toEqual(cells)
+        expect(starKnobPicture(name, { at, value, colors: blue })).not.toBe(starKnobPicture(name, { at, value, colors: sun }))
+    }
 })

@@ -4,7 +4,7 @@ import type { describe as describeFunction, expect as expectFunction, it as itFu
 declare const describe: typeof describeFunction
 declare const expect: typeof expectFunction
 declare const it: typeof itFunction
-// Node's, for the time zone test; the project carries no Node types.
+// For the time zone test; the project carries no Node types.
 declare const process: { env: Record<string, string | undefined> }
 
 import { createBackdropRasterizer } from './backdrop'
@@ -14,7 +14,7 @@ import { HISTOGRAM_SIZE, buildGifPalette, countGifColors, createGifColorCounts, 
 import { createSpritesheetGrid } from './layout'
 import { bodyLocalToLightUv, lightUvToBodyLocal } from './runtime'
 import { exportFilename, sequenceFrameFilename } from './filenames'
-import { MATCH_PLANET_SPEED, STYLE_IDS, loopsToMove, standingRing, type StyleId } from '../tsl/ring/spec'
+import { MATCH_PLANET_SPEED, PLANET_BODY, STYLE_IDS, loopsToMove, standingRing, type StyleId } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
 import { playedLoops, ringLoops } from './timing'
 import type { ExportFormat, RenderRequest, SceneRecipeV3, SequenceMetadataV2, SpritesheetMetadataV2 } from './types'
@@ -90,7 +90,7 @@ describe('export packaging', () => {
         for (const speed of [0, 0.4, MATCH_PLANET_SPEED]) for (const style of STYLE_IDS) expect(playedLoops(slow({}, speed, style).recipe)).toBe(1)
         expect(playedLoops(slow({ frameCount: 1000 }).recipe)).toBe(4)
         const ice = { ...standingRing(), style: 'ice' as const, distance: 0, width: 3, scale: 1, speed: 0.06 }
-        expect(loopsToMove(ice, 128)).toBeGreaterThan(1)
+        expect(loopsToMove(ice, 128, PLANET_BODY)).toBeGreaterThan(1)
     })
 
     it('samples forward, reverse, and ping-pong playback with the requested frame count', () => {
@@ -253,7 +253,6 @@ describe('export packaging', () => {
     })
 
     it('keeps every GIF color exact when the animation fits the palette, even two in one 5-6-5 cell', () => {
-        // #8f4d57 and #8e4c56 share a 5-6-5 cell; the last pixel is clear.
         const colors = [[0x8f, 0x4d, 0x57], [0x8e, 0x4c, 0x56], [0x52, 0x33, 0x3f], [0x0f, 0x0f, 0x1f], [0xf0, 0xf0, 0xf0]]
         const rgba = new Uint8ClampedArray([...colors.flatMap((color) => [...color, 255]), 0x8f, 0x4d, 0x57, 0])
         const counts = createGifColorCounts(3, true)

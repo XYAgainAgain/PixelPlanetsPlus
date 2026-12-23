@@ -9,7 +9,7 @@ import type { LightRig } from '../lightRig'
 import type { NF, UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* Rivers/LandRivers.gdshader; statement order follows Godot (spherify, d_light, then rotate). */
+/* Rivers/LandRivers.gdshader, in Godot's statement order: spherify, d_light, then rotate */
 
 export interface LandRiversSharedUniforms {
     pixels: UF
@@ -43,7 +43,6 @@ export const createLandRiversLayer = (v: LayerValues, u: LandRiversUniforms): Me
 
         const tipped = v.tip ? tipSphere(uv, u.rotation, v.tip, rotationOffset).toVar() : null
         uv.assign(spherify(uv))
-        // Unlike PlanetLandmass, d_light samples the spherified uv, before the tilt and the tip
         const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
         uv.assign(tipped ?? rotateUv(uv, u.rotation.add(rotationOffset)))
 
@@ -72,7 +71,7 @@ export const createLandRiversLayer = (v: LayerValues, u: LandRiversUniforms): Me
             If(settled.not(), () => {
                 const fbm4 = relief(2.0, 1.8)
                 If(light.distance.lessThan(u.lightBorder1), () => { fbm4.mulAssign(0.9) })
-                // Past border 2 the wide dither softens the relief, not the light; the fade gives back the rank's pixel of swing
+                // The wide dither softens the relief, not the light; the fade gives back the rank's pixel of swing
                 const fade = light.rank.mul(ditherSize).sub(light.rank.sub(0.5))
                 const fadeEnd = u.lightBorder2.add(fade.div(u.pixels).mul(u.rig.seamShare))
                 If(light.distance.greaterThan(u.lightBorder2).and(light.distance.lessThan(fadeEnd)), () => { fbm4.mulAssign(0.5) })

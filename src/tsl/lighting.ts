@@ -5,19 +5,17 @@ import {
 import type { NF, NV2, NV3 } from './common'
 import { FALLOFF, type DitherModeUniform, type LightRig } from './lightRig'
 
-// Art px of a border's dither at the default focus
+// Art px at the default focus
 const SEAM_TEXELS = 2
-// At the softest focus, in quad units
+// Quad units at the softest focus
 const SOFTEST_WIDTH = 0.24
 // Quad units; every layer is at its darkest well before this
 const DARKEST = 4
-// Quad units added to a light's distance where a ring shades it
 const RING_SHADOW_DEPTH = 0.5
 const TINT_STEPS = 16
 // Share of each color step that dithers; 1 would pattern the whole planet
 const STEP_DITHER = 0.4
 const MOST_STOPS = 2
-// Per stop of overexposure: brightening, then the share mixed toward white
 const GAIN_PER_STOP = 0.18
 const WASH_PER_STOP = 0.25
 
@@ -33,9 +31,9 @@ export const bayer2 = (p: NV2): NF => {
     return fract(c.x.mul(0.5).add(c.y.mul(c.y).mul(0.75)))
 }
 
-/* x: texel rank 0–1 (0.5 with dither off); y: the rank squeezed for rounding colors. raw is the uv before pixelize.
-   One texel per fragment must read the art grid: a fragment grid shifts with the frame margin. */
+/* x: texel rank 0–1 (0.5 with dither off); y: the rank squeezed for rounding colors. raw is the uv before pixelize. */
 const ditherThreshold = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffset?: NF) => Fn(() => {
+    // One texel per fragment must read the art grid: a fragment grid shifts with the frame margin
     const texelsPerFragment = pixels.div(quadFragments())
     // The star's disc sits half a texel off its frame at odd Pixels; the nudge keeps fragments off a cell edge
     const texel = floor(raw.mul(pixels).add(0.01))
@@ -53,8 +51,7 @@ const ditherThreshold = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffs
 export const ditherRank = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffset?: NF): NF =>
     ditherThreshold(raw, pixels, mode, cropOffset).x
 
-/* 'seam' dithers one side of a border across two pixels; 'plain' centers one pixel on it. 'soft' dithers only past
-   the default focus and 'none' never, for layers that dither something other than distance. */
+/* 'seam' dithers two pixels on one side of a border, 'plain' one centered on it, 'soft' only past the default focus, and 'none' never */
 export type EdgeKind = 'seam' | 'plain' | 'soft' | 'none'
 
 export interface Lighting {
@@ -66,14 +63,14 @@ export interface Lighting {
     shade: (paletteColor: NV3) => NV3
 }
 
-/* For a body with a real surface: away replaces distance on the quad, and the dither widths use the same units. `slot` is the rig's 0–2. */
+/* For a body with a real surface: away replaces distance, the dither widths share its units, and `slot` is the rig's 0–2 */
 export interface SurfaceLight {
     away: (place: NV2, slot: number) => NF
     seam: number
     softest: number
 }
 
-/* Call inside the layer's Fn at the point where it samples its light, with every uv frozen. `raw` must span the planet's quad 0–1 for a ring shadow. */
+/* Call inside the layer's Fn where it samples its light, with every uv frozen. `raw` must span the planet's quad 0–1 for a ring shadow. */
 export const createLighting = (
     uv: NV2, raw: NV2, pixels: NF, rig: LightRig, edge: EdgeKind, withMean = false, surface: SurfaceLight | null = null, ringShadowed = true,
 ): Lighting => {
@@ -114,15 +111,14 @@ export const createLighting = (
 
     If(a.place.z.greaterThan(0.0), () => {
         If(b.place.z.lessThanEqual(0.0), () => {
-            // One light inverts exactly, so its falloff serves only the exposure
             const d = lightDistance(a)
             combined.assign(clamp(d.add(rig.single.w), 0.0, DARKEST))
-            // One light tints evenly; color steps would only pattern the planet
+            // No color steps here: they would only pattern the planet
             tint.assign(rig.single.xyz)
             if (withMean) mean.assign(d)
             sum.assign(exp2(d.mul(-FALLOFF)).mul(a.place.z))
         }).Else(() => {
-            // Sums are relative to the strongest light, so faint or distant light never reaches float32's limits
+            // Relative to the strongest light, so faint light stays inside float32's range
             const measure = (slot: typeof a) => {
                 const d = lightDistance(slot)
                 return { d, level: log2(slot.place.z).sub(d.mul(FALLOFF)).toVar() }
@@ -165,7 +161,7 @@ export const createLighting = (
         })
     })
 
-    // Dithered half stops past full strength; the 1e-30 floor keeps log2 off 0 with no light
+    // Dithered half stops; the 1e-30 floor keeps log2 off 0 with no light
     const over = clamp(log2(max(sum, 1e-30)).add(rig.exposure.x), 0.0, MOST_STOPS)
     const level = floor(over.mul(2.0).add(threshold.y)).mul(0.5).toVar()
 

@@ -1,6 +1,7 @@
 import { Color } from '../palette'
-import { SLOTS } from '../tsl/pulsar/spec'
+import { SLOTS as PULSAR_SLOTS } from '../tsl/pulsar/spec'
 import type { PlanetRuntime } from '../tsl/registry'
+import { SLOTS as STAR_SLOTS } from '../tsl/star/spec'
 import type { ColorPicker } from '../ui/colorPicker'
 import { part } from '../ui/dom'
 import { paintStrip, paintSwatch } from '../ui/swatch'
@@ -11,7 +12,6 @@ export interface LayerListOptions {
     readonly planet: () => PlanetRuntime
     readonly onEdit: OnEdit
     readonly onVisibilityChange: () => void
-    /* Whether a locked card holds the colors */
     readonly colorsLocked: () => boolean
     readonly atmosphereShown: () => boolean
     readonly setAshVisible: (visible: boolean) => void
@@ -87,7 +87,7 @@ export const createLayerList = ({
 
     const showCount = (): void => {
         const { group, metadata, ashLayer } = planet()
-        const menu = metadata.layerMenu ?? metadata.layers.map((_, index) => index)
+        const menu = metadata.layerMenu ?? metadata.layers.flatMap(({ follows }, index) => follows === undefined ? [index] : [])
         const ash = ashLayer()
         const total = menu.length + Number(ash !== null)
         const visible = menu.filter((index) => group.children[index]?.visible ?? true).length + Number(ash?.visible ?? false)
@@ -136,9 +136,9 @@ export const createLayerList = ({
         ashSwatches = []
         const { metadata, palette } = planet()
         // Palette order: each layer's colors, then its dark colors.
-        const rows = metadata.layers.map(({ node, colors, darkColors }, index) => createRow(
+        const rows = metadata.layers.flatMap(({ node, colors, darkColors, follows }, index) => follows !== undefined ? [] : createRow(
             layerName(node), colors.length + (darkColors?.length ?? 0), metadata.layerMenu?.includes(index) === false ? null : index,
-            node === 'Pulsar' ? SLOTS : []))
+            node === 'Pulsar' ? PULSAR_SLOTS : planet().star ? STAR_SLOTS.slice(swatches.length) : []))
         const extra = palette.colors().length - swatches.length
         if (planet().ashLayer()) rows.push(createRow('Ash & Smoke', 0, 'ash'))
         if (extra > 0 && atmosphereShown()) rows.push(createRow('Atmosphere', extra, null))

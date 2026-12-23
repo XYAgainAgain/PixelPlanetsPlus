@@ -3,7 +3,7 @@ export interface Throttle {
     cancel: () => void
 }
 
-/* Leading and trailing: the first request applies at once, a burst applies at most once per interval, and the trailing apply lands the settled state. */
+/* Leading and trailing: the first request applies at once, and a burst's last one always lands. */
 export const createThrottle = (apply: () => void, interval: number, now: () => number = () => performance.now()): Throttle => {
     let last = Number.NEGATIVE_INFINITY
     let timer: ReturnType<typeof setTimeout> | null = null

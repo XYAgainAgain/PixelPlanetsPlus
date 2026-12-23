@@ -1,13 +1,16 @@
 import {
-    CURVES, CURVED_KEYS, HOST_RADIUS, MATCH_PLANET_SPEED, RING_UNITS, outerEdge, ringFrameCells, ringsFit, braidStrands, isRocky, matchesPlanet, PALETTES, STYLES, type CurvedKey, type PaletteId, type RingSpec, type StyleId, type Swatches,
+    CURVES, CURVED_KEYS, MATCH_PLANET_SPEED, RING_UNITS, outerEdge, braidStrands, defaultRing, isDisk, isRocky, matchesPlanet, PALETTES, STYLES, type CurvedKey, type DiskRing, type HostSize, type PaletteId, type RingSpec, type StyleId, type Swatches,
 } from '../tsl/ring/spec'
+import { BROWSER_STILL_LIMIT } from '../export/preflight'
+import { DISK_KNOBS, DISK_KNOB_IDS, DISK_LOOKS, DISK_LOOK_IDS, diskKnobs, followDisk, withDiskKnobs, type DiskKnobId, type DiskLookId } from '../tsl/disk/spec'
+import { snap } from '../tsl/star/follow'
 import { MAX_RINGS, RING_LIMITS } from '../tsl/settings'
 import { setupSelects } from '../ui/select'
 import { setupSliders } from '../ui/slider'
 import type { ColorPicker } from '../ui/colorPicker'
 import { setupCard } from '../ui/sections'
 import { paintSwatch } from '../ui/swatch'
-import { $, moveSlider, showReadout, type OnEdit } from './controls'
+import { $, amount, degrees, fieldMarkup, moveSlider, percent, showReadout, type OnEdit } from './controls'
 import { createSectionLock } from './sectionLock'
 
 interface RingCardOptions {
@@ -16,12 +19,17 @@ interface RingCardOptions {
     readonly remove: () => void
     readonly cap: (key: CurvedKey | 'shape', current: RingSpec) => number
     readonly accepts: (ring: RingSpec) => boolean
+    // In steps of its slider
+    readonly widestDisk: (ring: DiskRing) => number
+    readonly diskTaken: () => boolean
+    readonly standingDisk: (look?: DiskLookId) => DiskRing
     readonly picker: ColorPicker
     readonly ring: () => RingSpec | undefined
     /* settled: false mid-drag */
     readonly setRing: (ring: RingSpec, settled: boolean) => void
-    readonly hosts: () => boolean
-    // Degrees. A locked ring's pitch slider moves the tip.
+    // Null if the type takes no ring
+    readonly host: () => 'planet' | 'star' | null
+    // Degrees; an equatorial ring's pitch slider moves the tip
     readonly tip: () => number
     readonly setTip: (tip: number, settled: boolean) => void
     readonly planetSpeed: () => number
@@ -33,21 +41,33 @@ interface RingCardOptions {
 
 interface RingCard {
     sync: () => void
-    /* Editor-only: a locked ring keeps every value through a reroll, a type change, and a palette change. */
     locked: () => boolean
+    // At the last sync
+    wasDisk: () => boolean
     unlock: () => void
     clearCustom: (adoptNext?: boolean) => void
 }
 
-const percent = (value: number): string => `${Math.round(value * 100)}%`
-const widths = (value: number): string => `${value} planet${value === 1 ? '' : 's'}`
-const SHOWN: Record<Exclude<CurvedKey, 'speed'>, (value: number) => string> = {
+const widths = (value: number, host: string): string => `${value} ${host}${value === 1 ? '' : 's'}`
+const SHOWN: Record<Exclude<CurvedKey, 'speed'>, (value: number, host: string) => string> = {
     distance: widths, width: widths, thickness: (v) => (v ? percent(v) : 'Flat'), density: percent, scale: widths, detail: percent,
 }
 const SCALE_TIPS: Partial<Record<StyleId, string>> = { braid: 'braidScale', ice: 'iceScale' }
 const DETAIL_TIPS: Partial<Record<StyleId, string>> = { braid: 'braidDetail', ice: 'iceDetail' }
 
-const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setRing, hosts, tip, setTip, planetSpeed, isSeeded, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
+const minus = (text: string): string => text.replace('-', '−')
+const count = (value: number): string => (value ? String(value) : 'None')
+const READ_DISK: Record<DiskKnobId, (value: number) => string> = {
+    width: (v) => `${v.toFixed(2)} radii`, thickness: (v) => (v ? percent(v) : 'Flat'), density: percent, detail: percent, arms: count, gaps: amount, planets: count,
+    speed: (v) => (v ? `${minus(v.toFixed(2))} turns a loop` : 'Still'),
+    pitch: (v) => minus(degrees(v)),
+}
+// Slider art on a planet; a star's is in ui/starKnobs.ts
+const DISK_SLIDERS = { width: 'orbit', thickness: 'clouds', density: 'nebula', detail: 'lava', arms: 'tilt', gaps: 'globe', planets: 'orbit', speed: 'tilt' } as const
+type DiskSlider = keyof typeof DISK_SLIDERS
+const DISK_SLIDER_IDS = DISK_KNOB_IDS.filter((id): id is DiskSlider => id !== 'pitch')
+
+const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTaken, standingDisk, picker, ring, setRing, host, tip, setTip, planetSpeed, isSeeded, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
     const field = <T extends HTMLElement = HTMLElement>(id: string): T => $(card.id + '-' + id)
     const style = field<HTMLSelectElement>('ring-style')
     const palette = field<HTMLSelectElement>('ring-palette')
@@ -59,9 +79,24 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
     const pitch = field<HTMLInputElement>('ring-card-pitch')
     const curved = CURVED_KEYS.map((key) => ({ key, input: field<HTMLInputElement>(`ring-${key}`) }))
     const swatches = Array.from({ length: 6 }, (_, i) => field<HTMLButtonElement>(`ring-color-${i}`))
+    const diskFields = field('ring-disk-fields')
+    const diskId = (id: string): string => `${card.id}-disk-${id}`
+    diskFields.innerHTML = fieldMarkup(diskId('look'), 'Look', `<select id="${diskId('look')}" class="ui-select" autocomplete="off">${
+        DISK_LOOK_IDS.map((id) => `<option value="${id}">${DISK_LOOKS[id].label}</option>`).join('')}</select>`, 'disk-look')
+        + DISK_SLIDER_IDS.map((id) => {
+            const { label, range: [low, high, step] } = DISK_KNOBS[id]
+            return fieldMarkup(diskId(id), label, `<div class="ui-slider" data-planet="${DISK_SLIDERS[id]}" data-star="disk-${id}"${low < 0 ? ' data-center' : ''}${(high - low) / step <= 12 ? ' data-notches' : ''}>
+                <input id="${diskId(id)}" type="range" min="${low}" max="${high}" step="${step}" autocomplete="off"></div>`, `disk-${id}`)
+        }).join('')
+    const diskLook = $<HTMLSelectElement>(diskId('look'))
+    const diskInputs = DISK_SLIDER_IDS.map((id) => {
+        const input = $<HTMLInputElement>(diskId(id))
+        input.closest('.ui-field')!.querySelector('.ui-row-end')!.innerHTML = `<output id="${diskId(id)}-value" class="ui-readout" for="${diskId(id)}"></output>`
+        return { id, input }
+    })
     const customOption = new Option('Custom', 'custom')
     let customColors: Swatches | null = null
-    // True at boot and after loading a link, so an unmatched ring palette becomes Custom once.
+    // True at boot and after a link, so an unmatched palette becomes Custom once
     let adoptCustom = true
     setupCard(card)
     setupSliders(card)
@@ -74,8 +109,9 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
 
     const change = (edit: Partial<RingSpec>, settled = true): void => {
         const current = ring()
-        if (!current) return
-        const next = { ...current, ...edit }
+        if (current) replace({ ...current, ...edit }, settled)
+    }
+    const replace = (next: RingSpec, settled: boolean): void => {
         if (!accepts(next)) {
             sync()
             return
@@ -90,14 +126,13 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
         }
     }
 
-    const tipped = (current: RingSpec): number | null => current.equatorial ? tip() : null
+    const tipped = (current: RingSpec): number | null => current.equatorial && !isDisk(current) ? tip() : null
     const pitchOf = (current: RingSpec): number => tipped(current) ?? current.pitch
 
-    // At rising phase (planet speed <= 0), negative ring speed turns clockwise (↻), matching the planet.
+    // At rising phase (planetSpeed() <= 0), negative ring speed turns clockwise (↻).
     const showRotation = (input: HTMLInputElement, value: number): void => {
         if (matchesPlanet(value)) {
-            $(`${input.id}-value`).textContent = 'Matches planet'
-            input.setAttribute('aria-valuetext', 'Matches planet')
+            showReadout(input, `Matches ${host()}`)
             return
         }
         const effective = planetSpeed() > 0 ? -value : value
@@ -120,21 +155,25 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
     const readouts = (): void => {
         const current = ring()
         if (!current) return
+        if (isDisk(current)) {
+            const knobs = diskKnobs(current)
+            for (const { id, input } of diskInputs) showReadout(input, READ_DISK[id](knobs[id]))
+        }
         for (const { key, input } of curved) {
             if (key === 'speed') showRotation(input, current.speed)
             else if (key === 'detail' && current.style === 'braid') showReadout(input, String(braidStrands(current.detail)))
-            else showReadout(input, SHOWN[key](current[key]))
+            else showReadout(input, SHOWN[key](current[key], host()!))
         }
         showReadout(shape, current.shape === 0 ? 'Rounded' : current.shape === 1 ? 'Sharp' : percent(current.shape))
         showReadout(roll, `${current.equatorial ? 0 : current.roll}°`)
-        showReadout(pitch, `${pitchOf(current)}°`)
+        showReadout(pitch, isDisk(current) ? READ_DISK.pitch(current.pitch) : `${pitchOf(current)}°`)
     }
 
     const sync = (): void => {
         const current = ring()
-        const host = hosts()
-        card.hidden = !host || !current
-        if (!current || !host) return
+        const body = host()
+        card.hidden = !body || !current
+        if (!current || !body) return
         const label = 'Ring ' + number()
         card.setAttribute('aria-label', label)
         card.querySelector('[data-part="toggle"] span')!.textContent = label
@@ -143,6 +182,8 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
         field('ring-remove').setAttribute('aria-label', 'Remove ' + label)
         card.querySelector('[data-part="lock"]')!.setAttribute('aria-label', 'Lock ' + label)
         const info = STYLES[current.style]
+        const disk = isDisk(current) ? current : null
+        style.querySelector<HTMLOptionElement>('[value="disk"]')!.disabled = !disk && diskTaken()
         style.value = current.style
         field('ring-style-about').textContent = info.about
         field('ring-scale-label').textContent = info.scaleIs
@@ -158,6 +199,8 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
         on.checked = current.on
         equator.checked = current.equatorial
         shadow.checked = current.shadow
+        // A star's rings cast no shadows.
+        field('ring-shadow-field').hidden = body === 'star'
         for (const { key, input } of curved) {
             input.max = String(cap(key, current))
             moveSlider(input, CURVES[key].place(current[key]))
@@ -165,10 +208,23 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
         shape.max = String(cap('shape', current))
         field('ring-shape-field').hidden = !isRocky(current.style)
         moveSlider(shape, Math.round(current.shape * 100))
+        diskFields.hidden = !disk
+        for (const part of card.querySelectorAll<HTMLElement>('[data-part="sheet"]')) part.hidden = disk !== null
+        // Around a star, the star sets where a Disk starts and what palette it wears.
+        for (const id of ['ring-distance-field', 'ring-colors-field']) field(id).hidden = disk !== null && body === 'star'
+        field('ring-card-pitch').closest('.ui-field')!.querySelector<HTMLElement>('.ui-tip')!.dataset['tip'] = disk ? 'disk-pitch' : 'ringCardPitch'
+        if (disk) {
+            const knobs = diskKnobs(disk)
+            diskLook.value = disk.disk.look
+            for (const { id, input } of diskInputs) {
+                if (id === 'width') input.max = String(widestDisk(disk) * DISK_KNOBS.width.range[2])
+                moveSlider(input, knobs[id])
+            }
+        }
         moveSlider(roll, current.equatorial ? 0 : current.roll)
         moveSlider(pitch, pitchOf(current))
         roll.disabled = current.equatorial
-        pitch.disabled = current.equatorial
+        pitch.disabled = tipped(current) !== null
         showPalette(current.colors)
         swatches.forEach((swatch, i) => {
             swatch.value = current.colors[i]!
@@ -181,16 +237,37 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
     field('ring-remove').addEventListener('click', remove)
     on.addEventListener('change', () => { change({ on: on.checked }) })
     shadow.addEventListener('change', () => { change({ shadow: shadow.checked }) })
-    // Unlocking leaves the ring where it is: a locked ring's roll is 0, and its pitch is the tip of a body that tips.
     equator.addEventListener('change', () => {
         const current = ring()
-        change({
-            equatorial: equator.checked, roll: 0,
-            ...(equator.checked && { speed: MATCH_PLANET_SPEED }),
-            ...(current && { pitch: pitchOf(current) }),
-        })
+        if (!current) return
+        const [low, high] = RING_LIMITS.pitch
+        if (isDisk(current)) return change({ equatorial: equator.checked, roll: 0, pitch: equator.checked ? 0 : Math.min(high, Math.max(low, tip() + current.pitch)) })
+        change({ equatorial: equator.checked, roll: 0, ...(equator.checked && { speed: MATCH_PLANET_SPEED }), pitch: pitchOf(current) })
     })
-    style.addEventListener('change', () => { change({ style: style.value as StyleId }) })
+    style.addEventListener('change', () => {
+        const current = ring()
+        const next = style.value as StyleId
+        if (!current) return
+        const { on: shown, shadow: casts, equatorial, roll: rolled, pitch: pitched, seed, colors } = current
+        const onStar = host() === 'star'
+        if (next === 'disk') {
+            const disk = standingDisk()
+            replace({ ...disk, on: shown, shadow: casts, equatorial, roll: rolled, ...(!equatorial && { pitch: pitched }), ...(!onStar && { colors }) }, true)
+        } else if (isDisk(current)) {
+            replace({ ...defaultRing(), style: next, on: shown, shadow: casts, equatorial, roll: rolled, ...(!equatorial && { pitch: pitched }), seed, colors: onStar ? seededColors() : colors }, true)
+        } else change({ style: next })
+    })
+    const editDisk = (edit: (disk: DiskRing) => RingSpec, settled: boolean): void => {
+        const current = ring()
+        if (current && isDisk(current)) replace(edit(current), settled)
+    }
+    diskLook.addEventListener('change', () => {
+        editDisk((disk) => followDisk(disk, standingDisk(disk.disk.look), standingDisk(diskLook.value as DiskLookId)), true)
+    })
+    for (const { id, input } of diskInputs) {
+        input.addEventListener('input', () => { editDisk((disk) => withDiskKnobs(disk, { [id]: snap(input.valueAsNumber, DISK_KNOBS[id].range) }), false) })
+        input.addEventListener('change', () => { change({}) })
+    }
     palette.addEventListener('change', () => {
         if (palette.value === 'custom') {
             if (customColors) change({ colors: customColors })
@@ -238,6 +315,7 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
     return {
         sync,
         locked: () => lock.locked(),
+        wasDisk: () => style.value === 'disk',
         unlock: () => { lock.set(false) },
         clearCustom: (adoptNext = false) => {
             customColors = null
@@ -247,21 +325,24 @@ const createRingCard = ({ card, number, remove, cap, accepts, picker, ring, setR
 }
 
 
-type RingCardsOptions = Omit<RingCardOptions, 'card' | 'number' | 'remove' | 'cap' | 'accepts' | 'ring' | 'setRing'> & {
+type RingCardsOptions = Omit<RingCardOptions, 'card' | 'number' | 'remove' | 'cap' | 'accepts' | 'widestDisk' | 'diskTaken' | 'ring' | 'setRing'> & {
     rings: () => readonly RingSpec[]
     setRings: (rings: readonly RingSpec[], settled: boolean) => void
     newRing: (index: number) => RingSpec
     pixels: () => number
-    limit: number
+    size: () => HostSize
+    // Art pixels across the body's frame, bare or with just this ring
+    frame: (ring?: RingSpec) => number
 }
 
-export const createRingCards = ({ rings, setRings, newRing, pixels, limit, ...options }: RingCardsOptions) => {
+export const createRingCards = ({ rings, setRings, newRing, pixels, size, frame, ...options }: RingCardsOptions) => {
     const template = $<HTMLTemplateElement>('ring-card-template')
     const list = $('ring-cards')
     const add = $<HTMLButtonElement>('ring-add')
     const cards: { card: HTMLElement, controls: RingCard }[] = []
     let serial = 0
-    const fits = (next: readonly RingSpec[]): boolean => ringsFit(next, pixels(), limit)
+    const limit = (): number => Math.max(BROWSER_STILL_LIMIT, frame())
+    const fits = (next: readonly RingSpec[]): boolean => next.every((ring) => frame(ring) <= limit())
     const replace = (index: number, ring: RingSpec): RingSpec[] => rings().map((old, i) => i === index ? ring : old)
     const lastFit = (max: number, test: (value: number) => boolean): number => {
         let low = 0
@@ -275,12 +356,12 @@ export const createRingCards = ({ rings, setRings, newRing, pixels, limit, ...op
     }
     const addition = (): RingSpec | null => {
         const worn = rings()
-        if (!options.hosts() || worn.length >= MAX_RINGS) return null
+        if (!options.host() || worn.length >= MAX_RINGS) return null
         let next = newRing(worn.length)
         const last = worn.at(-1)
         if (last) {
-            const host = { radius: HOST_RADIUS, pixels: pixels() }
-            const distance = Math.ceil((outerEdge(last, host) - HOST_RADIUS + 0.1) * RING_UNITS) / RING_UNITS
+            const host = { ...size(), pixels: pixels() }
+            const distance = Math.ceil((outerEdge(last, host) - host.radius + 0.1) * RING_UNITS) / RING_UNITS
             if (distance > RING_LIMITS.distance[1]) return null
             next = { ...next, distance, width: 0.4, equatorial: last.equatorial, roll: last.roll, pitch: last.pitch }
             if (!fits([...worn, next])) {
@@ -318,31 +399,45 @@ export const createRingCards = ({ rings, setRings, newRing, pixels, limit, ...op
         const controls = createRingCard({
             ...options, card, number: () => index() + 1, remove: () => remove(index()),
             ring: () => rings()[index()],
-            accepts: (ring) => ringFrameCells(ring, pixels()) <= Math.max(limit, ringFrameCells(rings()[index()]!, pixels())),
+            accepts: (ring) => frame(ring) <= Math.max(limit(), frame(rings()[index()]!)),
+            widestDisk: (disk) => {
+                const [, most, step] = DISK_KNOBS.width.range
+                return Math.max(Math.round(diskKnobs(disk).width / step), lastFit(Math.round(most / step), (steps) => frame(withDiskKnobs(disk, { width: steps * step })) <= limit()))
+            },
+            diskTaken: () => rings().some((ring, i) => i !== index() && isDisk(ring)),
             cap: (key, current) => {
                 if (key !== 'distance' && key !== 'width' && key !== 'thickness' && key !== 'scale' && key !== 'shape') return 1000
                 const position = key === 'shape' ? Math.round(current.shape * 100) : CURVES[key].place(current[key])
                 const read = key === 'shape' ? (step: number) => step / 100 : CURVES[key].read
                 if (key === 'shape' && !isRocky(current.style)) return 100
                 return Math.max(position, lastFit(key === 'shape' ? 100 : 1000,
-                    (step) => ringFrameCells({ ...current, [key]: read(step) }, pixels()) <= limit))
+                    (step) => frame({ ...current, [key]: read(step) }) <= limit()))
             },
-            setRing: (ring, settled) => setRings(replace(index(), ring), settled),
+            setRing: (ring, settled) => {
+                const restyled = ring.style !== rings()[index()]?.style
+                setRings(replace(index(), ring), settled)
+                // Each card's Disk option depends on the others
+                if (restyled) for (const other of cards) if (other.controls !== controls) other.controls.sync()
+            },
         })
         cards.push({ card, controls })
     }
 
     const sync = (): void => {
         while (cards.length < rings().length) mount()
-        while (cards.length > rings().length) cards.pop()!.card.remove()
+        while (cards.length > rings().length) {
+            // A Disk that left with its star takes its card along, so the others keep their locks.
+            const gone = rings().some(isDisk) ? -1 : cards.findIndex(({ controls }) => controls.wasDisk())
+            removeAt(gone < 0 ? cards.length - 1 : gone)
+        }
         for (const { controls } of cards) controls.sync()
         add.disabled = addition() === null
-        const tip = !options.hosts() ? 'addRingUnavailable' : rings().length >= MAX_RINGS ? 'addRingLimit'
+        const tip = !options.host() ? 'addRingUnavailable' : rings().length >= MAX_RINGS ? 'addRingLimit'
             : add.disabled ? 'addRingFit' : 'addRing'
         add.dataset['tip'] = tip
         if (add.disabled) add.parentElement!.dataset['tip'] = tip
         else delete add.parentElement!.dataset['tip']
-        $('ring-hint').hidden = options.hosts()
+        $('ring-hint').hidden = options.host() !== null
     }
     add.addEventListener('click', () => {
         const next = addition()

@@ -9,7 +9,7 @@ import type { LightRig } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* IceWorld.tscn's embedded lake shader; statement order follows Godot's fragment */
+/* IceWorld.tscn's embedded lake shader, in Godot's statement order */
 
 export interface LakesSharedUniforms {
     pixels: UF
@@ -40,7 +40,7 @@ export const createLakesLayer = (v: LayerValues, u: LakesUniforms): Mesh => {
         const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
 
         uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
-        // The circle mask comes from the rotated, pre-spherify uv, unlike every sibling
+        // From the rotated, pre-spherify uv, unlike every sibling
         const cutout = circleCutout(uv).toVar()
         // Back to the tilt alone, so the tip turns about the same axis as the sibling layers
         if (v.tip) uv.assign(rotateUv(tipMap(rotateUv(uv, float(-rotationOffset)), v.tip), float(rotationOffset)))

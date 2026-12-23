@@ -4,11 +4,12 @@ import type { RingSpec } from './ring/spec'
 import type { GasKnobs } from './planets/gasGiantSpec'
 import type { PlanetTypeId } from './values'
 import type { AshSettings } from './ashSpec'
+import type { StarChoice } from './star/choice'
 
 export const MAX_RINGS = 3
 
 export interface PlanetKnobs {
-    // Divides Godot's noise size (a frequency), so 2 doubles features
+    // Divides Godot's noise size, so 2 doubles features
     readonly scale: number
     // Octaves added to each fbm layer; at least one stays
     readonly detail: number
@@ -18,7 +19,7 @@ export interface PlanetKnobs {
     readonly ringRoll: number
     // Degrees: 0 edge-on, 90 face-on; negative puts the near half above center
     readonly ringPitch: number
-    // Degrees the north pole leans toward the viewer; the Asteroid's Pitch. Tilt is the recipe's body.rotation.
+    // Degrees the north pole leans toward the viewer; the Asteroid's Pitch
     readonly tip: number
     // Degrees about the spin axis, 360 being one loop of every layer; the Asteroid's Yaw
     readonly pivot: number
@@ -26,10 +27,11 @@ export interface PlanetKnobs {
     readonly atmosphere?: boolean
     readonly ash?: Partial<AshSettings>
     readonly pulsar?: PulsarKnobs
-    // Absent means no ring, which draws nothing extra
     readonly rings?: readonly RingSpec[]
     // Absent means DEFAULT_GAS
     readonly gas?: GasKnobs
+    // Absent means the seed's star
+    readonly star?: StarChoice
 }
 
 export const DEFAULT_KNOBS: PlanetKnobs = { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, tip: 0, pivot: 0 }
@@ -40,10 +42,9 @@ export const KNOB_LIMITS = {
     tip: [-90, 360], pivot: [0, 360],
 } as const
 
-/* Degrees. The flat types fake their roundness, so past 60° the far limb crowds into noise. The Galaxy lies flat at −18°,
-   and past 35° its arms reach the frame. The Black Hole's disk outgrows its frame, and the Legacy Asteroid is flat. */
+/* Degrees. Past 60° a flat type's far limb crowds into noise. The Galaxy lies flat at −18°, and it leaves its frame past 35°, as the Black Hole's disk does at any Tip. */
 export const tipLimits = (type: PlanetTypeId): readonly [number, number] =>
-    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'pulsar' ? [-90, 90]
+    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'pulsar' || type === 'star' ? [-90, 90]
         : type === 'galaxy' ? [-18, 35] : type === 'blackHole' || type === 'legacyAsteroid' ? [0, 0] : [-60, 60]
 
 // Lengths in planet widths; speed −1 runs backward at full speed
@@ -56,7 +57,7 @@ export const RING_LIMITS = {
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
     && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
-    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined
+    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.star === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0
@@ -66,7 +67,7 @@ export const wholeDegrees = (value: number): number => Math.round(value) + 0
 export const TILT_LIMITS = [0, 360] as const
 export const radians = (degrees: number): number => degrees * Math.PI / 180
 
-// Saved-scene ranges past the sliders; links pack the same ranges
+// Links pack the same ranges
 export const SCENE_RANGES = {
     // The planet's center in canvas widths and heights, and every animation phase
     decimal: [-1000, 1000],
@@ -85,13 +86,13 @@ export interface LightSource {
     readonly intensity: number
     // 0 hard edge to 100 widest dithered fade
     readonly focus: number
-    // How fast the planet dims as the light moves past LIGHT_REACH; 0 never dims
+    // How fast the planet dims past LIGHT_REACH; 0 never dims
     readonly falloff: number
     readonly on: boolean
 }
 
 export interface PlanetLook {
-    // Overlap: 0 lets the brightest light win, 1 adds the lights as real light does
+    // Overlap: 0 lets the brightest light win, 1 adds them
     readonly drama: number
     readonly tintStrength: number
     // Overexposure: how far light past full strength washes toward white

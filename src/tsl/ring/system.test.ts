@@ -15,7 +15,6 @@ it('reuses the warmed ring alone and keeps peer shadows when isolating a layer',
     expect(warm.visible).toBe(false)
     expect(warm.parent).toBe(rings.object)
     expect(rings.present()).toBe(false)
-    expect(rings.warmMesh('rubble')).toBeNull()
     rings.set([defaultRing()])
     expect(warm.visible).toBe(true)
     rings.set([defaultRing(), standingRing()])

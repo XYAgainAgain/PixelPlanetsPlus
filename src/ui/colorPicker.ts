@@ -7,7 +7,7 @@ import { paintSwatch } from './swatch'
 export interface PickRequest {
     readonly title: string
     readonly color: string
-    /* Where Reset goes back to; null hides it */
+    /* null hides Reset */
     readonly reset: string | null
     readonly quickPicks: readonly string[]
     /* #rrggbb, on every move */
@@ -222,7 +222,6 @@ export const setupColorPicker = (root: HTMLElement): ColorPicker => {
         const { trigger } = session
         session = null
         trigger.setAttribute('aria-expanded', 'false')
-        // A trigger whose panel was just hidden or disabled cannot take focus
         if (leftFocus && trigger.isConnected && trigger.getClientRects().length > 0 && !trigger.matches(':disabled')) trigger.focus()
     })
     addEventListener('resize', place)

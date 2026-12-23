@@ -8,20 +8,22 @@ import {
 } from 'three/webgpu'
 import { GpuLostError, buildFailed, watchGpuErrors, type GpuBackend, type GpuHost } from '../gpu'
 import { Color } from '../palette'
-import { PLANET_FACTORIES, createPlanet, type FrameTiming, type PlanetRuntime } from '../tsl/registry'
+import { PLANET_FACTORIES, createPlanet, loadPlanet, type FrameTiming, type PlanetRuntime } from '../tsl/registry'
 import { DEFAULT_LOOK } from '../tsl/settings'
-import { PLANETS } from '../tsl/values'
+import { PLANETS, type LayerValues } from '../tsl/values'
+import { DISK_FAR, extraPasses } from './contract'
 import { bodyFrameExtent, canonicalFrameSize, tiltRadians } from './layout'
 import { ditherModeOf, lightsOf } from './sceneLook'
 import { abortable, submitWhilePending } from './serialQueue'
 import { ringLoops } from './timing'
+import { isDisk } from '../tsl/ring/spec'
 import type { RenderProgress, SceneRecipeV3 } from './types'
 
 export { bodyLocalToLightUv, lightUvToBodyLocal } from './layout'
 
 export type ExportBackend = GpuBackend
 
-// Not a layer id of any type, so a Scene Package can isolate the ring beside them
+// Must not match any type's layer id
 const ringLayerId = (index: number): string => `Ring ${index + 1}`
 export type RenderProgressListener = (progress: RenderProgress) => void
 
@@ -62,7 +64,7 @@ export interface CreateExportSessionOptions {
     signal?: AbortSignal
     tileSide?: number
     previewSide?: number
-    // See animationTiming in timing.ts; without it every frame is a still
+    // Without it, every frame is a still
     timing?: FrameTiming
 }
 
@@ -143,13 +145,14 @@ export const createExportSession = async (
     options: CreateExportSessionOptions = {},
 ): Promise<ExportSession> => {
     throwIfAborted(options.signal)
+    await loadPlanet(recipe.celestialType, recipe.knobs?.rings)
+    throwIfAborted(options.signal)
     const planetName = PLANETS[recipe.celestialType].name
     const factory = PLANET_FACTORIES.find((entry) => entry.metadata.name === planetName)
     if (!factory) throw new Error(`unknown celestial body: ${recipe.celestialType}`)
-    // Bound to one device generation; fails after a loss
     const context = gpu.current()
     throwIfAborted(context.lost)
-    const width = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs)
+    const width = canonicalFrameSize(recipe.celestialType, recipe.pixels, recipe.knobs, recipe.seed)
     const height = width
     const side = options.tileSide ?? options.previewSide ?? width
     let runtime: PlanetRuntime | undefined
@@ -158,14 +161,16 @@ export const createExportSession = async (
     try {
         runtime = createPlanet(planetName, recipe.seed, recipe.knobs)
         applyRecipe(runtime, recipe)
-        const extras = runtime.group.children.filter(({ name, visible }) => visible && ['Ash & Smoke', 'Atmosphere'].includes(name))
+        const extraNames = extraPasses(recipe)
+        const extras = runtime.group.children.filter(({ name, visible }) => visible && extraNames.includes(name))
+        const layerShown = ({ node, follows }: LayerValues): boolean => recipe.layers.find(({ id }) => id === (follows ?? node))?.visible !== false
         if (runtime.solid) await abortable(abortable(runtime.solid.ready(), options.signal), context.lost)
 
         const scene = new Scene()
         const camera = new PerspectiveCamera(75, 1, 0.1, 100000)
         camera.position.z = 1
         const cameraHeight = 2 * Math.tan((camera.fov * Math.PI) / 360)
-        runtime.group.scale.setScalar(cameraHeight / bodyFrameExtent(runtime.metadata, recipe.pixels, recipe.knobs))
+        runtime.group.scale.setScalar(cameraHeight / bodyFrameExtent(runtime.metadata, recipe.pixels, recipe.knobs, recipe.seed))
         scene.add(runtime.group)
 
         target = new RenderTarget(side, side, { depthBuffer: runtime.depthBuffer(), stencilBuffer: false })
@@ -175,7 +180,6 @@ export const createExportSession = async (
         const disposedError = (): Error => new Error('The export session has been disposed.')
         const lostError = (): unknown => context.lost.reason ?? new GpuLostError()
 
-        // Leaves the shared renderer, which outlives every export
         const destroy = (): void => {
             if (disposed) return
             disposed = true
@@ -222,8 +226,7 @@ export const createExportSession = async (
                 if (layerId !== null && !ringAlone && !extraAlone && index < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
                 metadata.layers.forEach((layer, childIndex) => {
                     const child = runtime!.group.children[childIndex]
-                    const configured = recipe.layers.find((entry) => entry.id === layer.node)
-                    if (child) child.visible = configured?.visible === true && !ringAlone && !extraAlone && (layerId === null || childIndex === index)
+                    if (child) child.visible = layerShown(layer) && !ringAlone && !extraAlone && (layerId === null || childIndex === index)
                 })
                 for (const extra of extras) extra.visible = layerId === null || extra.name === layerId
                 ring?.setRingHidden(layerId !== null && !ringAlone, ringAlone ? selected : undefined)
@@ -231,13 +234,14 @@ export const createExportSession = async (
             // In drawing order, so stacking the passes as listed rebuilds the body
             visibleLayerIds: () => [
                 ...[
-                    ...runtime!.metadata.layers.flatMap(({ node }, index) => {
+                    ...runtime!.metadata.layers.flatMap((layer, index) => {
                         const child = runtime!.group.children[index]
-                        return child && recipe.layers.find((entry) => entry.id === node)?.visible ? [{ id: node, order: child.renderOrder }] : []
+                        return child && layerShown(layer) ? [{ id: layer.node, order: child.renderOrder }] : []
                     }),
-                    ...extras.map(({ name, renderOrder }) => ({ id: name, order: renderOrder })),
+                    // Drawn last, under everything
+                    ...extras.map(({ name, renderOrder }) => ({ id: name, order: name === DISK_FAR ? -1 : renderOrder })),
                 ].sort((a, b) => a.order - b.order).map(({ id }) => id),
-                ...(runtime!.ring ? (runtime!.knobs().rings ?? []).flatMap((ring, index) => ring.on ? [ringLayerId(index)] : []) : []),
+                ...(runtime!.ring ? (runtime!.knobs().rings ?? []).flatMap((ring, index) => ring.on && !(isDisk(ring) && recipe.celestialType === 'star') ? [ringLayerId(index)] : []) : []),
             ],
             renderFrame: async (phase, frameOptions) => {
                 if (disposeRequested) throw disposedError()
@@ -259,6 +263,7 @@ export const createExportSession = async (
                     const activeRuntime = runtime!
                     const timing = frameOptions.timing === undefined ? options.timing : frameOptions.timing ?? undefined
                     activeRuntime.rotation.value = 0
+                    activeRuntime.star?.setRingClock(recipe.body.ringClock)
                     if (timing) activeRuntime.setExportPhase(phase, ringLoops(recipe))
                     else activeRuntime.setStillPhase(phase)
                     activeRuntime.rotation.value += tiltRadians(recipe.body.rotation)

@@ -50,7 +50,7 @@ const ask = <T extends GifResponse['type']>(
 
 export const exportGif: ExportRunner = async (request, options): Promise<ExportRunOutput> => {
     if (request.format !== 'gif') throw new Error(`GIF export received ${request.format}.`)
-    // Everything that can reject the request runs before the session or worker exist, so nothing leaks.
+    // Runs before the session and worker exist, so a rejection leaks nothing.
     const phases = playbackPhases(request)
     const delays = distributeGifDelays(request.recipe.export.framesPerSecond, phases.length)
     const scale = request.recipe.export.scale

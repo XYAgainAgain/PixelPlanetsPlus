@@ -14,17 +14,16 @@ import { EYE, STYLE_IDS, beamLengthOf, tubeOf, type PulsarKnobs } from './spec'
 
 export { EYE }
 
-// Per pose, and the budget shared by all of an exposure's poses
+// Steps per pose, and the total an exposure's poses share
 const BEAM_STEPS = 6
 const BEAM_BUDGET = 12
-// One pose per stratum of the exposure
 const BEAM_POSES = 4
 const FOG_STEPS = 8
 const TRACE_STEPS = 12
 // Share of a step that dithers
 const HATCH = 0.7
 
-/* Draw order where two things share a pixel, 0–1; the strokes use the same scale */
+/* Draw order within a pixel, 0–1; the strokes share this scale */
 export const RANK = {
     halo: 0.1, fieldDeep: 0.2, beamDeep: 0.3, star: 0.4, fieldMiddle: 0.5, beamMiddle: 0.6, field: 0.7, beam: 0.8, spark: 0.9, core: 0.95,
 } as const
@@ -48,7 +47,7 @@ export const createPulsarUniforms = () => ({
     frame: uniform(2.0),
     samples: uniform(1, 'int'),
     bodyScale: uniform(2.0),
-    // Each beam's quad: middle line start→end, and half its width
+    // Middle line, start → end, and half-width
     beamQuads: [0, 1].map(() => ({ line: uniform(new Vector4()), half: uniform(0.0) })),
     beamSteps: uniform(BEAM_STEPS, 'int'),
     beamPoses: uniform(1, 'int'),
@@ -58,7 +57,6 @@ export const createPulsarUniforms = () => ({
     starX: poseVectors(1, 0, 0),
     starY: uniform(new Vector3(0, 1, 0)),
     starZ: poseVectors(0, 0, 1),
-    // cos and sin of two opposite turns
     churn: uniform(new Vector4(1, 0, 1, 0)),
     // Noise cells, within one period
     flow: uniform(0.0),
@@ -113,7 +111,6 @@ export const writePulsar = (u: PulsarUniforms, spec: PulsarKnobs, seed: number, 
     u.tube.value = tube
 }
 
-/* Along the beam for one pose; a box around every pose's beam otherwise */
 const quadOf = (quad: PulsarUniforms['beamQuads'][number], exposure: Exposure, sign: number, length: number, widest: number): void => {
     let [half, lowX, lowY, highX, highY] = [0, 0, 0, 0, 0]
     const tips = exposure.poses.map(({ magnetic: [, [x, y, z]] }) => {
@@ -211,7 +208,7 @@ const currentOf = (u: PulsarUniforms, n: NV3): NF => {
     return clamp(drift.add(u.field.mul(0.6)).sub(0.2).mul(2.5), 0.0, 1.0)
 }
 
-/* After Mommyship's galaxy-map pulsar; the far side skips the fine veins */
+/* After Mommyship's galaxy-map pulsar */
 const plasmaSkin = (u: PulsarUniforms, at: NV3, near: boolean): NF => {
     const round = sqrt(at.x.mul(at.x).add(at.z.mul(at.z))).max(0.0001).toVar()
     const heading = at.xz.div(round).toVar()
@@ -294,7 +291,7 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
             const b = vec3(spot.mul(-1 / EYE), 1.0).toVar()
             const from = toMagnetic(axes, vec3(spot, 0.0)).toVar()
             const way = toMagnetic(axes, b).toVar()
-            // Ball just past the field; perspective widens its rim past `outer`
+            // Ball just past the field, because perspective widens its rim past `outer`
             const lean = away.mul(away).div(EYE).toVar()
             const squared = away.mul(away).div(EYE * EYE).add(1.0).toVar()
             const cross = sqrt(max(lean.mul(lean).sub(squared.mul(away.mul(away).sub(outer.mul(outer).mul(1.02)))), 0.0))
@@ -302,14 +299,13 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
             const farthest = lean.sub(cross).div(squared).toVar()
             If(u.style.lessThan(0.5), () => {
                 const at = (z: NF): NV3 => from.add(way.mul(z))
-                // The torus lies between planes at ±tube
                 const tilt = select(abs(way.y).lessThan(0.0001), float(0.0001), way.y).toVar()
                 const top = u.tube.sub(from.y).div(tilt).toVar()
                 const bottom = u.tube.negate().sub(from.y).div(tilt).toVar()
                 const near = min(nearest, max(top, bottom)).toVar()
                 const far = max(max(farthest, min(top, bottom)), front).toVar()
                 const close = 0.006
-                // Short steps: a line of sight is longer than its height
+                // Steps stay short of the gap, because the ray is longer than its z
                 const walk = (spot: typeof near, way: number): void => {
                     Loop(TRACE_STEPS, () => {
                         const gap = tubeDistance(u, at(spot)).toVar()
@@ -318,7 +314,6 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
                     })
                 }
                 walk(near, -0.96)
-                // Arcs lasting a sliver of the exposure dim with it
                 const gain = u.field.mul(2.0).add(2.6).mul(u.pulse.mul(0.3).add(1.0)).div(sqrt(float(u.samples))).toVar()
                 const level = float(0.0).toVar()
                 If(tubeDistance(u, at(near)).lessThan(close).and(near.greaterThan(front)), () => {
@@ -357,7 +352,6 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
 
         const glint = u.flare.mul(u.pulse.mul(0.6).add(0.4))
         const shine = float(1.0).sub(max(abs(spot.x), abs(spot.y)).div(glint.mul(0.75).max(0.001))).toVar()
-        // Thin where both arms meet, so the middle stays a point and never a box
         const arm = max(abs(spot.x), abs(spot.y))
         const width = min(shine.mul(shine).mul(0.022), arm.mul(0.3)).max(u.texelArt.div(u.pixels))
         If(shine.greaterThan(0.0).and(min(abs(spot.x), abs(spot.y)).lessThan(width)), () => {
@@ -375,7 +369,7 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
     return mesh
 }
 
-/* `bakedLight` is the whole-turn light the bake mesh writes: middle in xyz, strength in w */
+/* `bakedLight` comes from the bake mesh: middle in xyz, strength in w */
 export const createBeamLayer = (u: PulsarUniforms, sign: 1 | -1, bakedLight: Texture): { live: Mesh, bake: Mesh } => {
     const { line, half } = u.beamQuads[sign > 0 ? 0 : 1]!
     const placed = Fn(() => {
@@ -412,7 +406,6 @@ export const createBeamLayer = (u: PulsarUniforms, sign: 1 | -1, bakedLight: Tex
                 If(picked.w.lessThanEqual(0.0), () => { picked.assign(vec4(middle, light)) })
             })
         })
-        // Tone curve: a smear shows, dimmer than a beam at rest
         return vec4(picked.xyz, sqrt(total.div(float(u.beamPoses)).mul(most)))
     }
 
@@ -432,7 +425,7 @@ export const createBeamLayer = (u: PulsarUniforms, sign: 1 | -1, bakedLight: Tex
             const place = float(0.0).toVar()
             const baked = u.beamsBaked.greaterThan(0.5).toVar()
             If(baked, () => { light.assign(texture(bakedLight).load(ivec2(floor(screenCoordinate)))) })
-            // A whole turn's quad spans most of the frame; the baked light decides which pixels go on
+            // A whole turn's quad spans most of the frame, so pixels without baked light stop here
             If(baked.not().or(light.w.greaterThan(0.0)), () => {
                 const at = pixelAt(u, world)
                 const { rank, axes, put } = at

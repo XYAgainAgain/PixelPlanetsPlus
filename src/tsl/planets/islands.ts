@@ -10,20 +10,18 @@ import { createCloudLayer, createCloudUniforms } from '../layers/cloudLayer'
 
 const [WATER, LAND, CLOUD] = PLANETS.islands.layers
 
-/* Godot rerolls cloud_cover per seed (LandMasses.gd:22), so the tscn's 0.415 never survives; derive it or a seed URL wouldn't replay. */
+/* Godot rerolls cloud_cover per seed (LandMasses.gd:22), so its scene's 0.415 never shows */
 const cloudCoverForSeed = (rootSeed: number): number => {
     const [lo, hi] = CLOUD.cloudCoverRange
     return lo + createRng(deriveSeed(rootSeed, 3)).next() * (hi - lo)
 }
 
-/* Fans seed, light, tilt, and pixels to every layer, like Godot's set_* calls. */
 export const createIslandsUniforms = (rootSeed: number) => {
     const shared = {
         pixels: uniform(100.0),
-        // Axial tilt, Godot's "Rotation" slider; the land layer adds its scene +0.2 offset
+        // Axial tilt, Godot's "Rotation"
         rotation: uniform(0.0),
         rig: createLightRig(true),
-        // Godot's converted-seed domain
         seed: seedUniform(rootSeed),
     }
     const water = createPlanetUnderUniforms(WATER, shared)
@@ -38,7 +36,6 @@ export const reseedIslands = (u: IslandsUniforms, rootSeed: number): void => {
     u.seed.value.set(...convertSeed(rootSeed))
 }
 
-/* Godot feeds each layer t·get_multiplier·k every frame (Planet.gd:_process); t is the phase */
 export const updateIslandsTime = (u: IslandsUniforms, t: number, pivot = 0): void => {
     const [water, land, cloud] = u.tuning.layers
     u.water.time.value = pivot === 0 ? t * layerRate(water) : t * layerRate(water) + pivot * getMultiplier(water.size, water.timeSpeed)

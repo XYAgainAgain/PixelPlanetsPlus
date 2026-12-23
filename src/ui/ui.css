@@ -1,4 +1,4 @@
-/* Pixel Frames: parts set --edge, --inset, and --drop; one 2px edge per side leaves stepped corners */
+/* Parts set --edge, --inset, and --drop; one 2px edge per side leaves stepped corners */
 :where(.ui-frame, .ui-btn, .ui-segments, .ui-input, .ui-select, .ui-readout, .ui-pill, .ui-switch, .ui-tip, .ui-tooltip, .ui-listbox, .ui-swatch, .ui-strip, .ui-progress, .ui-chips, .ui-picker-field) {
   --edge: var(--color-line);
   --edge-size: 2px;
@@ -55,7 +55,6 @@
   }
 }
 
-/* Fallback below the parts' rings */
 :focus-visible {
   outline: 2px solid var(--color-accent-bright);
   outline-offset: 2px;
@@ -287,7 +286,7 @@
   }
 }
 
-/* Sections: <details class="ui-section ui-frame"><summary>Title</summary><div class="ui-body">…</div></details> */
+/* Sections */
 .ui-section {
   background: var(--color-card);
 
@@ -472,7 +471,7 @@
   }
 }
 
-/* Fields: <div class="ui-field"><div class="ui-row"><label>…</label><button class="ui-tip">?</button>…</div> control </div> */
+/* Fields */
 .ui-field {
   display: flex;
   min-inline-size: 0;
@@ -595,7 +594,7 @@
   cursor: pointer;
 }
 
-/* select.ts hides the native select behind its button, out of the tab order */
+/* select.ts puts a button in its place */
 select.ui-select[data-enhanced] {
   position: fixed;
   inset: 0 auto auto 0;
@@ -733,7 +732,7 @@ select.ui-select[data-enhanced] {
   color: var(--color-spark);
 }
 
-/* Switches, on <input type="checkbox" role="switch"> */
+/* Switches */
 .ui-switch {
   --edge: var(--color-field-line);
   position: relative;
@@ -814,7 +813,7 @@ select.ui-select[data-enhanced] {
   }
 }
 
-/* Planet Sliders: --at and --zero are 0–1, written by slider.ts */
+/* Sliders: --at and --zero are 0–1, written by slider.ts */
 .ui-slider {
   --edge: var(--color-field-line);
   --knob: 2.25rem;
@@ -833,6 +832,10 @@ select.ui-select[data-enhanced] {
 
   &:is([data-planet='tilt'], [data-planet='tip'], [data-planet='pivot'], [data-planet^='ring-'], [data-planet='orbit']) {
     --knob: 2.75rem;
+    block-size: 2.75rem;
+  }
+
+  &[data-star]:not([data-planet]) {
     block-size: 2.75rem;
   }
 
@@ -912,7 +915,6 @@ select.ui-select[data-enhanced] {
     }
   }
 
-  /* Zero mark, then a notch per step for sliders with 12 or fewer */
   > input {
     --zero-mark: linear-gradient(var(--color-line-strong) 0 0) no-repeat calc(var(--knob) / 2 + var(--zero) * (100% - var(--knob) + 2px) - 1px) 50% / 2px 1.125rem;
     --notches: linear-gradient(90deg, var(--color-line-strong) 2px, transparent 2px) repeat-x calc(var(--knob) / 2 - 1px) 50% / calc((100% - var(--knob)) / var(--steps)) 0.625rem;
@@ -990,7 +992,7 @@ select.ui-select[data-enhanced] {
   opacity: 0.5;
 }
 
-/* Every disabled control, after the hover rules so that it wins */
+/* After the hover rules, so it wins */
 :is(.ui-btn, .ui-segments > button, .ui-swatch, .ui-input, .ui-select, .ui-switch, .ui-tip, .ui-card-toggle):disabled {
   --edge: var(--color-line);
   --drop: 0 0 #0000;
@@ -1374,7 +1376,7 @@ select.ui-select[data-enhanced] {
   user-select: all;
 }
 
-/* Fingers: bigger targets, and 16px fields (iOS zooms the page on focus below that) */
+/* 16px fields, because iOS zooms the page on focus below that */
 @media (pointer: coarse) {
   .ui-btn,
   .ui-tab,
@@ -1445,7 +1447,7 @@ select.ui-select[data-enhanced] {
   }
 }
 
-/* themeSweep.ts animates the stepped circle; these rules hold the snapshots still */
+/* themeSweep.ts animates the circle; these rules hold the snapshots still */
 @media (prefers-reduced-motion: no-preference) {
   :root[data-theme-sweep]::view-transition-old(root),
   :root[data-theme-sweep]::view-transition-new(root) {

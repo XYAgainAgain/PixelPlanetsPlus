@@ -28,7 +28,7 @@ export const createGasLayersUniforms = (v: LayerValues, shared: GasLayersSharedU
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
     darkColors: (v.darkColors ?? v.colors).map((c) => uniform(new Vector4(...c))),
 })
-/* Scales for each side of a moved cut; [1, 1] at Godot's 0.625 */
+/* For each side of a moved cut; [1, 1] at Godot's 0.625 */
 export const stormScales = (cut: number): [number, number] => [0.625 / cut, 0.375 / Math.max(1 - cut, 0.01)]
 
 export type GasLayersUniforms = ReturnType<typeof createGasLayersUniforms>
@@ -63,7 +63,7 @@ export const createGasLayersLayer = (v: LayerValues, u: GasLayersUniforms): Mesh
             turb.addAssign(circleNoise(guard ? at.add(vec2(guard.x, 0.0)) : at, u.seed, size))
         })
 
-        // Scrolls, unlike Godot's; one period more keeps it above 0, since below it GPU mod() can miss the wrap
+        // Scrolls, unlike Godot's. One period more keeps it above 0, below which GPU mod() can miss the wrap.
         const at1 = uv.mul(size).add(vec2(roundedSize(size).mul(2.0), 0.0)).sub(scroll)
         const fbm1 = fbm(guard ? at1.add(guard) : at1, u.seed, size)
         const at2 = uv.mul(vec2(1.0, 2.0)).mul(size).add(fbm1).sub(scroll).add(turb)

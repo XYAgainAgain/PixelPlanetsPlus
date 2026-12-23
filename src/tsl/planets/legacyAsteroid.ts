@@ -41,7 +41,7 @@ const SAMPLES = 400
 const samples = (field: Field): number[] =>
     Array.from({ length: SAMPLES }, (_, cell) => field((cell % 20) / 20, Math.floor(cell / 20) / 20))
 
-// Share of the quad the body covers, or -1 when it reaches the quad's edge at some rotation.
+// -1 when the body reaches the quad's edge at some rotation
 const coverage = (field: Field): number => {
     for (const radius of [0.48, 0.5, 0.52, 0.54]) {
         for (let step = 0; step < 96; step++) {
@@ -52,12 +52,10 @@ const coverage = (field: Field): number => {
     return samples(field).filter((value) => value >= ROCK_CUTOFF).length / SAMPLES
 }
 
-// Below this share of the quad a body reads as debris.
 const SMALLEST_COVERAGE = 0.07
 
 const MOST_DRAWS = 120
 
-/* Noise size sets the character: 2 is one smooth lump, 7 a cluster of shards. A seed with no whole body at 12 sizes nudges its hash multiplier, and after MOST_DRAWS keeps the fullest draw. */
 type AsteroidShape = { size: number, seed: [number, number, number], covered: number }
 
 export const asteroidShape = (rootSeed: number): AsteroidShape => {
@@ -75,7 +73,7 @@ export const asteroidShape = (rootSeed: number): AsteroidShape => {
     return best
 }
 
-/* How far the field must rise to keep the tuned size, since big features and few octaves can sink it under the edge; 0 for nearly every setting. */
+/* How far to raise the field, so big features and few octaves can't sink the body; usually 0 */
 export const asteroidLift = (seed: readonly [number, number, number], size: number, octaves: number, bias: number): number => {
     const sorted = samples(silhouette(seed, size, octaves, bias)).sort((a, b) => b - a)
     return Math.max(0, ROCK_CUTOFF - sorted[Math.ceil(SAMPLES * SMALLEST_COVERAGE) - 1]!)
@@ -104,7 +102,7 @@ export const updateLegacyAsteroidTime = (u: AsteroidUniforms, t: number, pivot =
 }
 
 export const setLegacyAsteroidCustomTime = (u: AsteroidUniforms, t: number, pivot = 0): void => {
-    // Negated: the rock turns clockwise on screen as the phase rises, matching every type's Rotation arrow
+    // Negated: turns clockwise as the phase rises, like every type
     u.asteroid.spin.value = -(pivot === 0 ? t : turned(t, pivot)) * Math.PI * 2.0
 }
 
@@ -127,7 +125,7 @@ export const createLegacyAsteroid = (rootSeed: number) => {
         cover: knob.cover,
         buildLayers: () => buildAsteroidLayers(uniforms),
         turns: true,
-        // One turn takes as long as Islands takes to wrap.
+        // Matches Islands' wrap
         phaseRate: 1 / 25,
         settle: () => {
             knob.settle()

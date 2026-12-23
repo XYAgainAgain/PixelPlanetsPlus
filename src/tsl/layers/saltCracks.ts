@@ -20,10 +20,9 @@ export const createSaltCracksLayer = (v: LayerValues, u: SaltCracksUniforms): Me
     const line = float(0.0).toVar()
     const draw = (cells: NF, salt: number, width: number, kept: number): void => {
         const { distance, run, shared } = readPolygons(playa, cells, u.hashSeed.add(uint(salt)))
-        // Near the limb the polygons get too narrow to outline.
+        // Near the limb the polygons get too narrow to outline
         line.assign(max(line, step(distance, max(run.mul(0.5), width)).mul(step(run, 0.14)).mul(step(shared, kept))))
     }
-    // Cracks stop where terraces, shorelines, and pools cover them, unless those layers are hidden
     const dry = height.greaterThan(highWater(u)).and(height.lessThan(u.coast)).or(u.terracesShown.lessThan(0.5).and(height.greaterThanEqual(brineHeight(u))))
     const drained = u.brineShown.lessThan(0.5).and(height.lessThan(brineHeight(u)))
     If(dry.or(drained).and(dark.not()), () => {

@@ -1,7 +1,7 @@
 import { applyPalette, quantize, type GifPalette } from 'gifenc'
 
 export const HISTOGRAM_SIZE = 16 * 16 * 16
-// GIF transparency is one bit: lower alpha is clear, the rest is solid.
+// GIF transparency is one bit.
 export const ALPHA_CUTOFF = 128
 const SAMPLES_PER_FRAME = 16_384
 export const EXACT_COLOR_CAP = 4096
@@ -44,7 +44,6 @@ const sampleHistogram = ({ histogram, width, transparent }: GifColorCounts, rgba
     }
 }
 
-/* False once the map passes EXACT_COLOR_CAP colors. */
 const countExact = (exact: Map<number, number>, texels: Uint32Array, transparent: boolean): boolean => {
     let key = -1
     let run = 0
@@ -68,7 +67,7 @@ const countExact = (exact: Map<number, number>, texels: Uint32Array, transparent
     return true
 }
 
-/* Every pixel counts toward the exact colors, because a sample cannot prove the animation fits the palette. */
+/* Counts every pixel, since a sample can't prove the animation fits the palette. */
 export const countGifColors = (counts: GifColorCounts, rgba: Uint8ClampedArray): void => {
     sampleHistogram(counts, rgba)
     if (counts.exact && !countExact(counts.exact, texelsOf(rgba), counts.transparent)) counts.exact = null
@@ -149,7 +148,7 @@ export const indexGifFrame = (rgba: Uint8ClampedArray, { palette, transparent, i
         if (key !== lastKey) {
             lastKey = key
             let index = indices.get(key)
-            // Only a frame rendered again after counting can bring a color the map has not seen.
+            // Only a re-rendered frame can bring a color the count missed.
             if (index === undefined) {
                 index = nearestIndex(unpack(key), opaque) + (transparent ? 1 : 0)
                 if (indices.size < EXACT_COLOR_CAP * 2) indices.set(key, index)

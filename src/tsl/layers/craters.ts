@@ -7,7 +7,7 @@ import type { LightRig } from '../lightRig'
 import type { NF, NV2, NV3, UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* NoAtmosphere/Craters.gdshader; statement order follows Godot's fragment */
+/* NoAtmosphere/Craters.gdshader, in Godot's statement order */
 
 export interface CratersSharedUniforms {
     rotation: UF
@@ -26,10 +26,10 @@ export const createCratersUniforms = (v: LayerValues, shared: CratersSharedUnifo
 })
 export type CratersUniforms = ReturnType<typeof createCratersUniforms>
 
-// Fields added on top of Godot's two at Cover 1
+// Fields on top of Godot's two at Cover 1
 const MOST_FIELDS = 6
 
-/* From coverStep: below the seed's cover Godot's two fields thin out; above it more join */
+/* `step` is from coverStep: below 0 Godot's two fields thin out, and above it more join */
 export const craterFields = (step: number): { keep: number, extra: number } =>
     ({ keep: Math.min(1, 1 + step), extra: Math.max(0, step) * MOST_FIELDS })
 
@@ -41,7 +41,7 @@ export const createCratersLayer = (v: LayerValues, u: CratersUniforms, crowds = 
     const rotationOffset = v.rotationOffset ?? 0.0
     const pixelScale = v.pixels / 100
 
-    // smoothstep(0.9r, r, m), not common.ts's 0–r ramp
+    // Ramps over 0.9r–r, unlike common.ts's 0–r
     const circleNoise = Fn(([uvIn, seed, sz, share]: [NV2, NV3, NF, NF]) => {
         const uv = vec2(uvIn).toVar()
         const uvY = floor(uv.y).toVar()

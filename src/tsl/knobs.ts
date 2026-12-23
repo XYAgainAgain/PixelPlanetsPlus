@@ -12,7 +12,7 @@ export const ringPerspective = (pitch: number, standing: number): number => {
     return pitch < 0 ? -squash : squash
 }
 
-/* A squash that bakes in a viewing angle, taken as 1 / sin(elevation) and leaned by Tip degrees; Tip 0 keeps it exactly */
+/* 1 / sin(viewing elevation), leaned by Tip degrees; Tip 0 is exact */
 export const tippedSquash = (standing: number, tip: number): number => {
     if (tip === 0) return standing
     const seen = Math.asin(1 / standing) * 180 / Math.PI + tip
@@ -30,19 +30,19 @@ type TunedLayers<T extends readonly LayerValues[]> = { readonly [K in keyof T]: 
 
 export interface LayerTuning<T extends readonly LayerValues[] = readonly LayerValues[]> {
     readonly layers: TunedLayers<T>
-    /* Returns true when the shaders must be rebuilt */
+    /* True when the shaders must be rebuilt */
     setSeed: (rootSeed: number) => boolean
     /* As setSeed; while settled is false, crossing the defaults keeps the live shaders */
     set: (knobs: PlanetKnobs, settled: boolean) => boolean
 }
 
-// n octaves average (1 - 2^-n) / 2; restoring the base mean keeps coverage and brightness fixed while Detail changes roughness
+// n octaves average (1 − 2^-n) / 2; the bias restores the base mean
 const octaveBias = (base: number, octaves: number): number => (2 ** -octaves - 2 ** -base) / 2
 
 // The CPU loop rates and the shader must round the same size: cut to 4 decimals, clear of float32 error
 const scaledSize = (size: number, scale: number): number => Math.round(size / scale * 10_000) / 10_000
 
-/* Defaults keep size and octaves as constants, so knobless links compile Godot's exact shaders; others use uniforms */
+/* Defaults keep size and octaves as constants, so knobless links compile Godot's exact shaders */
 export const createLayerTuning = <const T extends readonly LayerValues[]>(base: T, ground: readonly number[] = []): LayerTuning<T> => {
     // Speed goes as round(size)/size, so every ground layer takes the largest one's ratio to stay locked
     const reference = ground.reduce((best, index) => base[index]!.size! > base[best]!.size! ? index : best, ground[0] ?? -1)

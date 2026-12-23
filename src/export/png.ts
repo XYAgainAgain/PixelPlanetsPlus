@@ -21,7 +21,7 @@ export const assertPngAdmission = (request: Parameters<ExportRunner>[0], options
     const limits = options.preflightLimits ?? runtimeLimits(options)
     const maxTextureDimension2D = Math.min(limits.maxTextureDimension2D, options.gpu.current().textureLimit)
     const result = preflightRenderRequest(request, { ...limits, maxTextureDimension2D })
-    if (!result.admitted) throw Object.assign(new RangeError(result.reasons[0]), { details: result.details })
+    if (!result.admitted) throw new RangeError(result.reasons[0])
     return result.estimate
 }
 

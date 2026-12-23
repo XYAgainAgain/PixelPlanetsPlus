@@ -5,7 +5,7 @@ import type { RockReply, RockRequest } from './rock.worker'
 export interface RockClient {
     /* Replaces the last request; delivery is never synchronous. */
     request: (spec: RockSpec) => void
-    /* Delivers nothing afterward; the last client out stops the worker. */
+    /* The last client out stops the worker */
     close: () => void
 }
 
@@ -13,7 +13,6 @@ interface Client {
     deliver: (rock: BuiltRock, spec: RockSpec) => void
     fail: (reason: unknown) => void
     wanted: RockSpec | null
-    // Last delivered rock, shared with other clients
     held: { key: string, rock: BuiltRock } | null
 }
 
@@ -28,7 +27,6 @@ interface Job {
 
 // ms; the slowest rock takes about 1.5 s on a busy desktop
 const WORKER_TIMEOUT = 20_000
-// Workers tried before the page builds the rock
 const WORKERS_PER_JOB = 2
 
 export const rockKey = ({ seed, scale, detail, craters = 1 }: RockSpec): string => `${seed} ${scale} ${detail} ${craters}`

@@ -2,7 +2,7 @@ import { clamp } from './color'
 
 const EMPTY = -1
 
-/* Cells hold packed colors. */
+/* Packed colors, or EMPTY */
 export interface Sprite {
     readonly width: number
     readonly height: number
@@ -16,6 +16,12 @@ export const setCell = (sprite: Sprite, x: number, y: number, color: number): vo
     if (x >= 0 && y >= 0 && x < sprite.width && y < sprite.height) sprite.cells[y * sprite.width + x] = color
 }
 
+export const raise = (sprite: Sprite, rows: number): Sprite => {
+    const shift = rows * sprite.width
+    sprite.cells.copyWithin(0, shift).fill(EMPTY, sprite.cells.length - shift)
+    return sprite
+}
+
 /* x, y from −1 to 1 across the disc; u, v the same point with the sphere's bulge */
 export interface DiscCell {
     readonly column: number
@@ -24,11 +30,11 @@ export interface DiscCell {
     readonly y: number
     readonly u: number
     readonly v: number
-    /* 1 at a light on the upper left, falling to about −0.3 at the far edge */
+    /* 1 at a light on the upper left, about −0.3 at the far edge */
     readonly lit: number
 }
 
-/* A shade of null leaves the cell alone; offset shifts the disc right, for strips */
+/* null leaves the cell alone; offset shifts the disc right, for strips */
 export const paintDisc = (sprite: Sprite, radius: number, shade: (cell: DiscCell) => number | null, offset = 0, center = sprite.height / 2): Sprite => {
     for (let row = 0; row < sprite.height; row++) {
         for (let column = 0; column < sprite.height; column++) {

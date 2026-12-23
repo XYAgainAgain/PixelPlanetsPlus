@@ -41,7 +41,7 @@
   color-scheme: dark;
 }
 
-/* Hα Pink: Cosmorph's Hα accent, oklch(0.68 0.19 30), turned toward pink, with its [O III] teal */
+/* Hα Pink: Cosmorph's Hα accent, oklch(0.68 0.19 30), turned pink, and its [O III] teal */
 [data-theme='ha-pink'] {
   --color-void: oklch(0.15 0.025 2);
   --color-panel: oklch(0.178 0.036 2);
@@ -79,7 +79,6 @@
   --color-badge-ink: oklch(0.86 0.09 7);
 }
 
-/* Phosphor */
 [data-theme='phosphor'] {
   --color-void: #000000;
   --color-panel: #000000;
@@ -117,7 +116,7 @@
   --color-badge-ink: #8affaa;
 }
 
-/* CRT scanlines on the panel only; the stage and export preview show the art as is */
+/* Panel only, so the stage and export preview show the art as is */
 [data-theme='phosphor'] .ui-panel {
   position: relative;
 

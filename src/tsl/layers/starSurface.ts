@@ -43,7 +43,7 @@ const makeCells = (tiles: number, direction: NV2) => Fn(([pIn, numCells]: [NV2, 
 export const createStarSurfaceLayer = (v: LayerValues, u: StarSurfaceUniforms): Mesh => {
     const cells = makeCells(v.tiles ?? 1.0, v.noise?.seeded ? u.seed.yz : vec2(53.3158, 43.6143))
     const timeSpeed = float(v.timeSpeed ?? 0.05)
-    // Whole cells only: the grid wraps at the count, so a fraction would show a seam.
+    // Whole cells only: the grid wraps at the count, so a fraction shows a seam
     const cellCount = (count: number): NF => v.nodes ? floor(float(count).div(v.nodes.scale).add(0.5)) : float(count)
     const nColors = v.nColors ?? 4
     const rotationOffset = v.rotationOffset ?? 0.0
@@ -60,10 +60,10 @@ export const createStarSurfaceLayer = (v: LayerValues, u: StarSurfaceUniforms): 
             uv.assign(spherify(uv))
         }
 
-        // Whole grid repeats, so the far limb's negative uv stays positive; the grid repeats every 1/tiles uv
+        // Whole grid repeats, so the far limb's negative uv stays positive
         if (v.tip) uv.addAssign(8.0)
         const tiled = float(1.0 / (v.tiles ?? 1.0))
-        // Floor-based, so the shifted grid stays positive for any time and either direction
+        // Positive for any time and either direction
         const drift = (rate: number): NF => {
             const scroll = u.time.mul(timeSpeed).mul(rate)
             return scroll.sub(floor(scroll.div(tiled)).mul(tiled))

@@ -33,10 +33,10 @@ const runtimeLimits = (options: ExportRunOptions): PreflightLimits => {
 
 export const preflightAnimatedExport = (request: RenderRequest, options: AnimatedExportRunOptions): void => {
     const result = preflightRenderRequest(request, options.preflightLimits ?? runtimeLimits(options))
-    if (!result.admitted) throw Object.assign(new RangeError(result.reasons[0]), { details: result.details })
+    if (!result.admitted) throw new RangeError(result.reasons[0])
 }
 
-// Forward follows the planet's turn: a rising phase turns it clockwise, so a counterclockwise recipe runs end to start
+// A rising phase turns the planet clockwise, so a counterclockwise recipe runs end to start
 export const playbackPhases = ({ recipe }: Pick<RenderRequest, 'recipe'>): number[] => {
     const { startPhase, endPhase, frameCount, direction, counterclockwise } = recipe.export
     const [from, to] = counterclockwise ? [endPhase, startPhase] : [startPhase, endPhase]
@@ -51,7 +51,7 @@ export interface AnimationPlan {
     grid: SpritesheetGrid
 }
 
-// Ping-Pong renders each outbound cell once, then plays the interior cells back: 0 1 2 3 2 1.
+// Ping-Pong renders each outbound cell once: 0 1 2 3 2 1.
 export const animationPlan = (request: RenderRequest, cellWidth: number, cellHeight: number): AnimationPlan => {
     const { export: settings } = request.recipe
     const played = playbackPhases(request)
@@ -73,7 +73,7 @@ export const encodePngBytes = async (pixels: Uint8ClampedArray, width: number, h
     new Uint8Array(await (await encodePng(pixels, width, height, signal, worker)).arrayBuffer())
 
 export const animatedFrameSize = (request: RenderRequest): number =>
-    bodyFrameSize(request.recipe.celestialType, request.recipe.pixels, request.recipe.export.scale, request.recipe.knobs)
+    bodyFrameSize(request.recipe.celestialType, request.recipe.pixels, request.recipe.export.scale, request.recipe.knobs, request.recipe.seed)
 
 export const hasFrozenBackdrop = (request: RenderRequest): boolean =>
     request.recipe.backdrop.base.kind !== 'transparent' || request.recipe.backdrop.stars !== null
@@ -82,7 +82,7 @@ const frozenBackdrop = async (request: RenderRequest, size: number, signal?: Abo
     ? (await createBackdropRasterizer(request.recipe.backdrop, size, size, undefined, signal)).renderBand(0, size)
     : null
 
-/* Returns a fresh buffer, safe to transfer to a worker. chromaticOffset also covers the backdrop, like the PNG composite. */
+/* Returns a fresh buffer, safe to transfer to a worker. */
 export const upscaleFrame = (
     frame: ExportFrame,
     scale: number,
@@ -149,7 +149,7 @@ const postEffects = (request: RenderRequest, width: number): { postEffects?: Pos
 const backdropSummary = (request: RenderRequest): BackdropSummaryV2 =>
     ({ base: request.recipe.backdrop.base.kind, stars: request.recipe.backdrop.stars !== null })
 
-// Every sampler in timing.ts spaces its outbound phases evenly, so two numbers describe them all.
+// Every sampler in timing.ts spaces its outbound phases evenly.
 const phaseRange = (phases: readonly number[]): PhaseRangeV2 =>
     ({ first: phases[0] ?? 0, step: phases.length > 1 ? (phases[phases.length - 1]! - phases[0]!) / (phases.length - 1) : 0 })
 

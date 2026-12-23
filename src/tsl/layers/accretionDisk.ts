@@ -26,7 +26,7 @@ export const createAccretionDiskUniforms = (v: LayerValues, shared: AccretionDis
 })
 export type AccretionDiskUniforms = ReturnType<typeof createAccretionDiskUniforms>
 
-// Godot passes falling or meeting edges, which smoothstep() leaves undefined in WGSL and GLSL
+// Godot passes falling or meeting edges, where smoothstep() is undefined in WGSL and GLSL
 const anySmoothstep = Fn(([edge0, edge1, x]: [NF, NF, NF]) => {
     const span = float(edge1.sub(edge0)).toVar()
     If(span.abs().lessThan(0.000001), () => {

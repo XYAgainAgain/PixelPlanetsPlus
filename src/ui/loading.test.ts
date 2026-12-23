@@ -14,6 +14,7 @@ const FIXTURE_COPY = {
     rubble: 'rubble',
     broken: 'broken',
     ice: 'ice',
+    disk: 'disk',
     shadow: 'shadow',
     slow: 'slow',
 }

@@ -1,6 +1,7 @@
 import type { Node } from 'three/webgpu'
 import { Fn, floor, int, mix, uint, uvec3, uvec4, vec3, vec4 } from 'three/tsl'
 import type { NF, NV3 } from '../common'
+import { every, four } from '../layers/gasNoise'
 
 export type NU = Node<'uint'>
 
@@ -12,11 +13,7 @@ const SALT = 0x27D4EB2F
 // Cells along z before the noise repeats; a power of two, so the wrap is exact on every GPU
 export const PERIOD = 16
 
-// The bitwise operators take vectors, but their types only allow a single number.
-const four = (value: Node<'uvec4'>): NU => value as unknown as NU
-const every = (value: number): NU => four(uvec4(value))
-
-/* 0–1 in integer math, so every backend agrees; moving whole periods along z is an exact loop */
+/* 0–1, in integer math so every backend agrees */
 export const loopNoise = Fn(([at, salt]: [NV3, NU]) => {
     const cell = floor(at).toVar()
     const f = at.sub(cell).toVar()

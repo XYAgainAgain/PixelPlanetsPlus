@@ -6,7 +6,7 @@ import { SHARD_LENGTH } from './spec'
 export const NOISE_SIDE = 32
 export const NOISE_CELLS = 8
 
-/* A tiling 3D noise: its slope in x, y, and z, then its height, each 0–1. Every rock reads it at another offset. */
+/* Tiling 3D noise, 0–1: its slope in x, y, and z, then its height */
 export const bakeRockNoise = (seed: number): Data3DTexture => {
     const { next } = createRng(seed)
     const n = NOISE_SIDE
@@ -52,12 +52,10 @@ export const bakeRockNoise = (seed: number): Data3DTexture => {
     return texture
 }
 
-// Steepest change in height over two texels that the texture's slope can hold
+// Steepest change in height over two texels that the slope can hold
 export const SLOPE_RANGE = 0.5
-// Noise cells across one unit of the ball's radius
 export const CELLS_PER_RADIUS = 1.15
 
-/* An icosahedron with each edge cut into `cuts`, pushed out to a unit ball, with shared corners. */
 export const createBall = (cuts: number): BufferGeometry => {
     const g = (1 + Math.sqrt(5)) / 2
     const corners = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
@@ -87,7 +85,7 @@ export const createBall = (cuts: number): BufferGeometry => {
         const at = (i: number, j: number): number => {
             const k = cuts - i - j
             const index = corner([0, 1, 2].map((axis) => a[axis] * k + b[axis] * i + c[axis] * j))
-            // Keep the subdivided vertices coplanar on each shard face.
+            // Keeps each shard face coplanar
             for (let axis = 0; axis < 3; axis += 1) {
                 shards[index * 3 + axis] = (l[axis] * k + m[axis] * i + n[axis] * j) / cuts
             }
@@ -107,12 +105,11 @@ export const createBall = (cuts: number): BufferGeometry => {
     return geometry
 }
 
-/* A detail level: drawn for rocks whose radius on screen is under `below` pixels. */
 export interface BallLevel {
     geometry: BufferGeometry
     below: number
 }
 
-// Cuts per icosahedron edge, then the radius in pixels that each level serves
+// Cuts per icosahedron edge, then the radius in pixels that each level serves up to
 const BALL_LEVELS = [[1, 2.5], [2, 9], [3, 20], [6, 60], [10, 160], [14, Infinity]] as const
 export const createBallLevels = (): BallLevel[] => BALL_LEVELS.map(([cuts, below]) => ({ geometry: createBall(cuts), below }))

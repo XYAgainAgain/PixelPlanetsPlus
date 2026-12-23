@@ -1,29 +1,28 @@
 import type { PulsarKnobs, PulsarSpec } from './spec'
 
-// Degrees a beam can miss the viewer by before its pulse fades
+// Degrees
 const NEAR_MISS = 35
 // Turns
 const ATTACK = 0.07
 const DECAY = 0.22
-// The most poses one exposure blends, and the turn between two of them, in radians
+// Poses per exposure, and radians between two of them
 export const MOST_SAMPLES = 12
 const SAMPLE_TURN = 0.2
 const PULSE_STEPS = 64
-// Seconds a live frame and a still stay open
+// Seconds a live frame or a still stays open
 export const LIVE_EXPOSURE = 1 / 60
-// Seconds the live field takes to loop: a divisor of PHASE_WRAP in main.ts, so the wrap never shows
+// Seconds; must divide PHASE_WRAP in main.ts, so the wrap never shows
 export const LIVE_LOOP = 12.5
 
-/* Whole turns per loop, so it closes; slower than one turn a loop, the loop stretches to one turn. Negative reverses; 0 holds still. */
+/* Whole turns per loop, so it closes; a slower spin stretches the loop to one turn */
 export const loopOf = (hertz: number, seconds: number): { turns: number, seconds: number } => {
     if (!(Math.abs(hertz) > 0)) return { turns: 0, seconds }
     const turns = Math.round(hertz * seconds)
     return turns !== 0 ? { turns, seconds } : { turns: Math.sign(hertz), seconds: 1 / Math.abs(hertz) }
 }
 
-// Seconds, also a divisor of PHASE_WRAP
+// Seconds; must also divide PHASE_WRAP
 export const CALM_LOOP = 25
-/* For reduced motion */
 export const calmed = <T extends PulsarKnobs>(spec: T): T => ({ ...spec, spin: Math.min(spec.spin, 1 / CALM_LOOP), pulse: spec.pulse * 0.25, arcs: 0 })
 
 type V3 = readonly [number, number, number]
@@ -35,7 +34,7 @@ export interface Pose {
     star: Frame
 }
 export interface Exposure {
-    // Poses at the edges between samples, so one more than `samples`
+    // At the edges between samples, so one more than `samples`
     poses: Pose[]
     samples: number
     // Both 0–1, averaged over the exposure
@@ -55,10 +54,10 @@ const beat = (turn: number): number => {
     return smooth(0, 1, away < 0 ? 1 + away / ATTACK : 1 - away / DECAY)
 }
 
-/* At Pivot 0, a beam is nearest the viewer when a turn starts. `spun` may run past 1. */
+/* At Pivot 0, a beam is nearest the viewer when a turn starts */
 const poseAt = (spec: PulsarSpec, spun: number): Pose & { pulse: number, flare: number } => {
     const turn = spec.pivot % 360 === 0 ? spun : spun + spec.pivot % 360 / 360
-    // Negative: a rising phase slides the near side left, as on every type
+    // Negative: the near side slides left, as on every type
     const [tip, roll, lean, angle] = [radians(spec.tip), radians(spec.roll), radians(spec.lean), -(turn - Math.floor(turn)) * 2 * Math.PI]
     const toView = ([x, y, z]: V3): V3 => {
         const [spunX, spunZ] = [x * Math.cos(angle) + z * Math.sin(angle), z * Math.cos(angle) - x * Math.sin(angle)]
@@ -76,9 +75,9 @@ const poseAt = (spec: PulsarSpec, spun: number): Pose & { pulse: number, flare: 
     }
 }
 
-/* Blends the pulsar over the `open` turns it makes while the frame is open, like a long exposure */
+/* `open` is the turns made while the frame is open */
 export const exposureOf = (spec: PulsarSpec, turn: number, open: number): Exposure => {
-    // A whole turn holds every pose, so a longer exposure looks the same and holds still
+    // A whole turn holds every pose, so a longer exposure looks the same
     const whole = open >= 1
     const at = (share: number): number => (whole ? 0 : turn) + Math.min(1, open) * (share - 0.5)
     const samples = Math.max(1, Math.min(MOST_SAMPLES, Math.ceil(Math.min(1, open) * 2 * Math.PI / SAMPLE_TURN)))

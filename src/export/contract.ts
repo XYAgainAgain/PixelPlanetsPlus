@@ -1,5 +1,8 @@
 import type { GpuBackend, GpuHost } from '../gpu'
-import type { RenderProgress, RenderRequest } from './types'
+import { seededAsh } from '../tsl/ashSpec'
+import { atmosphereActive } from '../tsl/atmosphereSpec'
+import { isDisk } from '../tsl/ring/spec'
+import type { RenderProgress, RenderRequest, SceneRecipeV3 } from './types'
 
 export type ExportBackend = GpuBackend
 
@@ -29,3 +32,12 @@ export const SCENE_PACKAGE_BASE_PASSES = [
     { name: 'background.png', mode: 'background' },
     { name: 'silhouette.png', mode: 'mask' },
 ] as const
+
+/* A star's Disk is two passes with the star between them, and a planet's is a ring pass. */
+export const DISK_FAR = 'Disk Far'
+/* Names match the planet's group. Preflight counts all, and the session draws the visible ones. */
+export const extraPasses = ({ celestialType, seed, knobs }: SceneRecipeV3): readonly string[] => [
+    ...(celestialType === 'lavaWorld' && { ...seededAsh(celestialType, seed), ...knobs?.ash }.on ? ['Ash & Smoke'] : []),
+    ...(atmosphereActive(celestialType, knobs) ? ['Atmosphere'] : []),
+    ...(celestialType === 'star' && knobs?.rings?.some((ring) => ring.on && isDisk(ring)) ? [DISK_FAR, 'Disk Near'] : []),
+]

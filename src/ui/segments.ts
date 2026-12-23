@@ -1,4 +1,4 @@
-/* value is a button's data-value; null releases them all. */
+/* null releases them all */
 export const pressSegment = (group: HTMLElement, value: string | null): void => {
     for (const button of group.querySelectorAll<HTMLButtonElement>('button[data-value]')) {
         button.setAttribute('aria-pressed', String(button.dataset['value'] === value))

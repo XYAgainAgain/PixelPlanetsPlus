@@ -16,10 +16,10 @@ export const RELIEF_SEAM = 0.02
 // Any wider and the asteroid's light and dark bands squeeze out the middle tone
 const RELIEF_SOFTEST = 0.09
 const ASTEROID_FORM = 1.15
-// Quad units from the center where the asteroid's edge shading ends
+// Quad units from the center
 const FORM_RADIUS = 0.2
 
-// Shares of the default seam and the widest fade, blending linearly above the default focus
+// Shares of the default seam and the widest fade
 const focusShares = (focus: number): { hard: number, soft: number } => {
     if (focus <= DEFAULT_FOCUS) return { hard: focus / DEFAULT_FOCUS, soft: 0 }
     const soft = (focus - DEFAULT_FOCUS) / (100 - DEFAULT_FOCUS)
@@ -34,11 +34,9 @@ unshaded.needsUpdate = true
 
 /* One per planet instance, so an export never moves the live light; all uniforms, so no light edit recompiles */
 export const createLightRig = (ringHost = false) => ({
-    // One channel per light slot, read at the planet's art pixel; ringHost gives the slot for it
     ringShadow: ringHost ? texture(unshaded) : null,
-    // Fragments across the planet in that texture, or 0 to skip the read
+    // Fragments across the planet in that texture; 0 skips the read
     ringShadowSide: uniform(0),
-    // Fragment where the planet's quad starts in it
     ringShadowFrom: uniform(new Vector2()),
     // Effective lights first; power 0 marks an empty slot
     slots: Array.from({ length: MAX_LIGHTS }, () => ({
@@ -64,13 +62,11 @@ export type LightRig = ReturnType<typeof createLightRig>
 interface EffectiveLight {
     light: LightSource
     color: Color
-    // Dimmed by the light's distance past the reach
     power: number
-    // Where Deep-Fold's bands measure the light from
     at: readonly [number, number]
 }
 
-/* The handle itself inside LIGHT_REACH. Past it, the spot on the reach toward the handle, dimmed by (reach/distance) ^ falloff. */
+/* Past LIGHT_REACH, the spot on the reach toward the handle, dimmed by (reach/distance) ^ falloff */
 export const standIn = ({ position, falloff }: LightSource): { at: readonly [number, number], dim: number } => {
     const away = Math.hypot(position[0], position[1])
     if (away <= LIGHT_REACH) return { at: position, dim: 1 }
@@ -78,13 +74,12 @@ export const standIn = ({ position, falloff }: LightSource): { at: readonly [num
     return { at: [position[0] * share, position[1] * share], dim: share ** falloff }
 }
 
-// Color brightness folds into power, so a black or zero-intensity light counts as off
+// Color brightness folds into power, so a black light counts as off
 export const effectiveLights = (lights: readonly LightSource[]): EffectiveLight[] => lights.flatMap((light) => {
     if (!light.on) return []
     const color = new Color(light.color)
     const peak = Math.max(color.r, color.g, color.b)
     const { at, dim } = standIn(light)
-    // Filtered after dimming, since power 0 marks an empty slot in the shaders
     const power = light.intensity * peak * dim
     return power > 0 ? [{ light, color: color.multiplyScalar(1 / peak), power, at }] : []
 })
@@ -134,7 +129,6 @@ export const writeLightRig = (rig: LightRig, lights: readonly LightSource[], loo
     rig.ditherMode.value = DITHER_MODES.indexOf(dither)
     rig.overlap.value = look.drama
     rig.tintStrength.value = look.tintStrength
-    // Below the default only the brightening fades; above it exposure climbs and the wash starts
     const past = Math.max(0, (look.highlight - DEFAULT_LOOK.highlight) / (1 - DEFAULT_LOOK.highlight))
     rig.exposure.value.set(EXPOSURE_STOPS * past, Math.min(1, look.highlight / DEFAULT_LOOK.highlight), past)
 }

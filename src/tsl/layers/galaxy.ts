@@ -8,7 +8,7 @@ import type { DitherModeUniform } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* Galaxy/Galaxy.gdshader; Godot's set_light is a no-op. Statement order follows its fragment. */
+/* Galaxy/Galaxy.gdshader, in Godot's statement order; its set_light is a no-op */
 
 export interface GalaxySharedUniforms {
     pixels: UF
@@ -26,7 +26,7 @@ export const createGalaxyUniforms = (v: LayerValues, shared: GalaxySharedUniform
     layerHeight: uniform(v.layerHeight ?? 0.4),
     zoom: uniform(v.zoom ?? 2.0),
     swirl: uniform(v.swirl ?? -9.0),
-    // Godot's 0.7
+    // Godot's value
     reach: uniform(0.7),
     rim: uniform(10.0),
     colors: uniformArray<'vec4'>(v.colors.map((c) => new Vector4(...c)), 'vec4'),

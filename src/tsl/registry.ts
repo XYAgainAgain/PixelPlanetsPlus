@@ -17,7 +17,9 @@ import {
 } from './lightRig'
 import type { PlanetValues } from './values'
 import type { SolidBody } from './rock/body'
-import { createRingSystem, type RingSystem } from './ring/system'
+import type { RingClock, StarHost } from './ring/common'
+import { isDisk, type RingSpec } from './ring/spec'
+import { createRingSystem, loadDisks, type RingSystem } from './ring/system'
 import { createAsteroid, asteroidMetadata } from './planets/asteroid'
 import { createBlackHole, blackHoleMetadata, reseedBlackHole, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { createEvaporite, reseedEvaporite, setEvaporiteCustomTime, updateEvaporiteTime } from './planets/evaporite'
@@ -34,7 +36,9 @@ import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWor
 import { createLegacyAsteroid, legacyAsteroidMetadata, reseedLegacyAsteroid, setLegacyAsteroidCustomTime, updateLegacyAsteroidTime } from './planets/legacyAsteroid'
 import { createNoAtmosphere, reseedNoAtmosphere, setNoAtmosphereCustomTime, updateNoAtmosphereTime } from './planets/noAtmosphere'
 import { createPulsar, pulsarMetadata } from './planets/pulsar'
-import { createStar, starMetadata, starPalette, reseedStar, setStarCustomTime, updateStarTime } from './planets/star'
+import {
+    createLegacyStar, legacyStarMetadata, legacyStarPalette, reseedLegacyStar, setLegacyStarCustomTime, updateLegacyStarTime,
+} from './planets/legacyStar'
 import { createTerranDry, terranDryMetadata, reseedTerranDry, setTerranDryCustomTime, updateTerranDryTime } from './planets/terranDry'
 import { createTerranWet, terranWetMetadata, reseedTerranWet, setTerranWetCustomTime, updateTerranWetTime } from './planets/terranWet'
 import { PLANETS, type PlanetTypeId } from './values'
@@ -44,7 +48,7 @@ export interface QuadPoint {
     readonly y: number
 }
 
-/* Degrees, as the pose store keeps them */
+/* Degrees */
 export interface Tilted {
     readonly tilt: number
     readonly tip: number
@@ -56,7 +60,7 @@ interface NumberUniform {
 
 export interface PlanetLights {
     get: () => readonly LightSource[]
-    /* Replaces the whole list; throws past MAX_LIGHTS */
+    /* Throws past MAX_LIGHTS */
     set: (lights: readonly LightSource[]) => void
 }
 
@@ -73,7 +77,6 @@ export interface PlanetRuntime {
     /* Live-view phase units */
     setStillPhase: (phase: number) => void
     setDither: (mode: DitherMode) => void
-    /* Does nothing on self-lit bodies */
     setLook: (look: PlanetLook) => void
     /* settled: false mid-drag, so crossing a default does not recompile shaders */
     setKnobs: (knobs: PlanetKnobs, settled?: boolean) => void
@@ -83,31 +86,47 @@ export interface PlanetRuntime {
     /* Keeps the surface under a pointer moving between two quad uvs */
     dragPhase: (from: QuadPoint, to: QuadPoint) => number
     phasePerQuad: () => number
-    // A drag reads as an angle about the center
     turnsAsDisc: boolean
     // Phase per second at Speed 0.1
     phaseRate: number
-    /* Phase of one turn about the spin axis; absent on a body that turns in the picture plane */
+    /* Phase per second for a type that ignores Rotation; runs on under a drag */
+    phasePerSecond?: () => number
+    /* Phase of one turn about the spin axis (Pivot degrees on a star); absent on a body that turns in the picture plane */
     phasePerTurn?: () => number
-    /* Phase for a drag between two quad points while the pose goes from `before` to `after`; `spin` is the trackball's
-       turn about the axis in degrees. Present with phasePerTurn. */
+    /* `spin` is the trackball's turn about the axis in degrees. Present with phasePerTurn. */
     spinPhase?: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => number
     setLayerVisible: (index: number, visible: boolean) => void
     palette: PaletteController
     ashLayer: () => { readonly colors: readonly string[], readonly visible: boolean } | null
     /* Grows with every picture change except pixels, rotation, or time */
     revision: () => number
-    // Only on a body that turns in 3D under a drag, where dragPhase and phasePerQuad don't apply
+    // Turns in 3D under a drag, where dragPhase and phasePerQuad don't apply
     solid?: SolidBody
-    /* Runs before each render into a side×side target, after time, tilt, and pixels are set; no timing means a still */
+    star?: StarLive
+    /* Runs before each render into a side×side target, once time, tilt, and pixels are set; no timing means a still */
     prepareFrame?: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live?: boolean, windowCells?: number) => void
-    /* The frame needs a depth buffer: a solid body, or a ring, shown or not */
     depthBuffer: () => boolean
-    // Only on a ring host
     ring?: RingSystem
     knobs: () => PlanetKnobs
+    seed: () => number
     /* Frees GPU resources once no shader build holds them */
     dispose: () => void
+}
+
+export interface StarLive {
+    /* Phase to add once after setKnobs, so a changed loop shows the same surface; null when the loop held */
+    takeShift: () => number | null
+    /* Degrees on top of Pivot, left over from such a change */
+    spin: () => number
+    /* The rings' live clocks at phase 0, which such a change moves too */
+    ringClock: () => RingClock
+    setRingClock: (clock?: RingClock) => void
+    /* null erupts where the star is active; a place off the star does nothing */
+    erupt: (at: QuadPoint | null) => void
+    /* Call before each updateTime. `pace` is how fast a hand or coast moves the surface: star radii a second, y down. */
+    advance: (seconds: number, pace: readonly [number, number]) => void
+    /* Art pixels a side: the export's frame plus room for clicked eruptions */
+    frameCells: () => number
 }
 
 /* One phase unit plays in loopSeconds */
@@ -117,9 +136,9 @@ export interface FrameTiming {
 }
 
 interface CommonUniforms {
-    pixels: UF
+    // A uniform wherever there is a rig
+    pixels: NumberUniform
     rotation: NumberUniform
-    // A self-lit body has no rig, so it holds the dither mode alone
     rig?: LightRig
     ditherMode?: NumberUniform
     tuning: LayerTuning
@@ -128,30 +147,33 @@ interface CommonUniforms {
 interface CreatedPlanet<U> {
     uniforms: U
     ashPlanet?: LavaWorldUniforms
-    // One object per entry in the metadata's layers
     buildLayers: () => Object3D[]
+    // See extraPasses in export/contract.ts
+    extras?: readonly Object3D[]
     // forSeed returns a threshold: 1 − cover
     cover?: { uniform: NumberUniform, forSeed: (seed: number) => number }
     aimRing?: (knobs: PlanetKnobs) => void
     onKnobs?: (knobs: PlanetKnobs) => void
     paletteForSeed?: (seed: number) => Color[]
     onLights?: (lights: readonly LightSource[]) => void
-    // From the layer the eye follows; absent with no scrolling surface
     phasePerQuad?: () => number
     // Turns in the picture plane, one turn per phase unit
     turns?: boolean
     phasePerTurn?: () => number
     phaseRate?: number
+    phasePerSecond?: () => number
     solid?: SolidBody
+    star?: StarLive
     dragPhase?: (from: QuadPoint, to: QuadPoint) => number
-    // A true 3D turn, where the trackball's spin is the phase; flat types scroll their projected noise instead
+    // A true 3D turn, where the trackball's spin is the phase
     spinsRigid?: boolean
     prepareFrame?: PlanetRuntime['prepareFrame']
     // Grows when the picture changes for a reason no setter sees
     revision?: () => number
     dispose?: () => void
     settle?: () => void
-    // Custom time takes live units and skips live-only extras such as the pulsar's calming
+    ringStar?: StarHost
+    // Custom time takes live units and skips live-only extras
     stillOnCustomTime?: boolean
 }
 
@@ -161,7 +183,7 @@ const meshesOf = (layer: Object3D): Mesh[] => {
     return meshes
 }
 
-// Swirling bodies have no surface to follow the pointer, so they spin at the Islands pace
+// For bodies with no surface to follow the pointer
 const STILL_PHASE_PER_QUAD = layerPhasePerQuad(PLANETS.islands.layers[1])
 
 // 4 decimals, as links carry
@@ -171,7 +193,6 @@ export const standingLight = (metadata: PlanetValues): LightSource => {
     return defaultLight([local(x), local(y)])
 }
 
-// A rising phase turns the picture clockwise, one turn per phase unit
 const turnPhase = (from: QuadPoint, to: QuadPoint): number => discTurns(from, to)
 
 const builds = new WeakMap<Mesh, Promise<unknown>>()
@@ -217,7 +238,7 @@ const runtime = <U extends CommonUniforms>(
         const surface = (created.paletteForSeed?.(rootSeed) ?? paletteGroups.flat().map((target) => target.read()))
             .map((color) => color.toHex())
         return createAtmosphereUniforms(
-            { pixels: created.uniforms.pixels, rig },
+            { pixels: created.uniforms.pixels as UF, rig },
             ATMOSPHERE_BORDERS[type],
             atmosphereColorsFor(type, surface),
         )
@@ -256,10 +277,10 @@ const runtime = <U extends CommonUniforms>(
     tuning.setSeed(rootSeed)
     const layers = created.buildLayers()
     const meshes = layers.flatMap(meshesOf)
-    // Transparent quads share z=0, so renderOrder sets the Godot stacking; even orders leave room for the atmosphere
-    layers.forEach((layer, index) => { layer.renderOrder = index * 2 })
+    // Transparent quads share z=0; even orders leave room for the atmosphere
+    layers.forEach((layer, index) => { layer.renderOrder = (metadata.layers[index]!.order ?? index) * 2 })
     const group = new Group()
-    group.add(...layers)
+    group.add(...layers, ...created.extras ?? [])
     let atmoMesh: Mesh | null = null
     const syncAtmosphere = (on: boolean): void => {
         if (!atmosphereUniforms) return
@@ -303,12 +324,12 @@ const runtime = <U extends CommonUniforms>(
         ash.set(settings)
         ash.update(knobsSet.tip)
     }
-    const ring = metadata.ringHost && rig ? createRingSystem({
-        rig,
+    const ring = metadata.ringHost ? createRingSystem({
+        rig, star: created.ringStar,
         span: stillSpan(type),
         pixels: () => created.uniforms.pixels.value,
         rotation: () => created.uniforms.rotation.value,
-        frameCells: () => bodyFrameCells(metadata, created.uniforms.pixels.value, knobsSet),
+        frameCells: () => bodyFrameCells(metadata, created.uniforms.pixels.value, knobsSet, currentSeed),
         afterBuilds,
         hold: holdWhileBuilding,
         tip: () => knobsSet.tip,
@@ -318,7 +339,6 @@ const runtime = <U extends CommonUniforms>(
         ring.object.renderOrder = layers.length * 2 + 1000
         group.add(ring.object)
     }
-    // 360 wraps to 0, so a whole turn draws exactly what none does
     const pivot = (): number => knobsSet.pivot % 360 / 360
     let lights: readonly LightSource[] = [standingLight(metadata)]
     let look = DEFAULT_LOOK
@@ -400,8 +420,8 @@ const runtime = <U extends CommonUniforms>(
         setStillPhase: (phase) => {
             (created.stillOnCustomTime ? setExportPhase : updateTime)(created.uniforms, phase, pivot())
             ash?.update(knobsSet.tip)
-            if (created.stillOnCustomTime) ring?.setLoopPhase(phase)
-            else ring?.setLiveTime(phase)
+            // A ring has no live-only extras, so a still always takes the live clock.
+            ring?.setLiveTime(phase)
         },
         setDither: revises((mode: DitherMode) => {
             dither = mode
@@ -414,9 +434,10 @@ const runtime = <U extends CommonUniforms>(
         setKnobs: revises((knobs: PlanetKnobs, settled = true) => {
             knobsSet = knobs
             pinnedCover = knobs.cover
+            // First, since a seeded Cover may depend on what the knobs chose
+            created.onKnobs?.(knobs)
             applyCover()
             created.aimRing?.(knobs)
-            created.onKnobs?.(knobs)
             const stale = tuning.set(knobs, settled)
             created.settle?.()
             syncAtmosphere(atmosphereActive(type, knobs))
@@ -430,7 +451,6 @@ const runtime = <U extends CommonUniforms>(
             if (created.dragPhase) return created.dragPhase(from, to)
             if (created.turns) return turnPhase(from, to)
             if (!created.phasePerQuad) return (to.x - from.x) * STILL_PHASE_PER_QUAD
-            // The surface scrolls only along its tilted equator
             const tilt = created.uniforms.rotation.value
             return ((to.x - from.x) * Math.cos(tilt) - (to.y - from.y) * Math.sin(tilt)) * created.phasePerQuad()
         },
@@ -438,25 +458,31 @@ const runtime = <U extends CommonUniforms>(
         phasePerQuad: () => created.turns ? 1 / Math.PI : created.phasePerQuad?.() ?? STILL_PHASE_PER_QUAD,
         turnsAsDisc: created.turns === true || (created.dragPhase !== undefined && !created.spinsRigid),
         phaseRate: created.phaseRate ?? 1,
+        ...(created.phasePerSecond && { phasePerSecond: created.phasePerSecond }),
         ...(!created.turns && {
             phasePerTurn: created.phasePerTurn ?? (() => stillSpan(typeOf(metadata))),
             spinPhase: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => {
                 // A rising phase slides the front left, so a rightward spin lowers it
                 if (created.spinsRigid) return -spin / 360 * (created.phasePerTurn?.() ?? stillSpan(typeOf(metadata)))
                 if (created.dragPhase) return created.dragPhase(from, to)
-                // Keeps the projected surface point under the pointer, which the tipped scroll needs
                 const at = (point: QuadPoint, pose: Tilted) => surfaceX(point, tiltRadians(pose.tilt), pose.tip * Math.PI / 180)
                 return (at(to, after) - at(from, before)) / SPHERE_CENTER_SLOPE * (created.phasePerQuad?.() ?? STILL_PHASE_PER_QUAD)
             },
         }),
         setLayerVisible: revises((index: number, visible: boolean) => {
-            group.children[index]!.visible = visible
-            onLayerVisibilityChange(index, visible)
+            const { node, follows } = metadata.layers[index]!
+            if (follows !== undefined) return
+            metadata.layers.forEach((layer, other) => {
+                if (other !== index && layer.follows !== node) return
+                group.children[other]!.visible = visible
+                onLayerVisibilityChange(other, visible)
+            })
         }),
         palette,
         ashLayer: () => ash && { colors: ash.colors, visible: ash.mesh.visible },
         revision: () => revision + (created.solid?.revision() ?? 0) + (created.revision?.() ?? 0) + (ring?.revision() ?? 0),
         ...(created.solid && { solid: created.solid }),
+        ...(created.star && { star: created.star }),
         ...((created.prepareFrame || ring) && {
             prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live = false, windowCells?: number) => {
                 created.prepareFrame?.(renderer, camera, side, timing, live, windowCells)
@@ -466,16 +492,14 @@ const runtime = <U extends CommonUniforms>(
         depthBuffer: () => metadata.solid === true || metadata.depthBuffer === true || ring?.present() === true,
         ...(ring && { ring }),
         knobs: () => knobsSet,
+        seed: () => currentSeed,
         dispose: () => {
             group.removeFromParent()
-            const extra = [...(atmoMesh ? [atmoMesh] : []), ...(ash ? [ash.mesh] : [])]
-            const ringMeshes: Mesh[] = []
-            ring?.object.traverse((object) => { if (object instanceof Mesh) ringMeshes.push(object) })
-            afterBuilds([...meshes, ...extra, ...ringMeshes], () => {
-                for (const mesh of [...meshes, ...extra]) {
-                    mesh.geometry.dispose()
-                    ;(mesh.material as Material).dispose()
-                }
+            // Covers meshes a type adds after it is made; the ring disposes itself
+            const own = new Set([...meshes, ...group.children.filter((child) => child !== ring?.object).flatMap(meshesOf)])
+            afterBuilds([...own, ...(ring ? meshesOf(ring.object) : [])], () => {
+                const parts = new Set([...own].flatMap(({ geometry, material }) => [geometry, material as Material]))
+                for (const part of parts) part.dispose()
                 ring?.dispose()
                 created.dispose?.()
             })
@@ -492,6 +516,10 @@ const uniformTargets = (uniforms: readonly { value: Vector4 }[]): PaletteTarget[
     vectorTargets(uniforms.map((entry) => entry.value))
 
 const arrayTargets = (array: readonly unknown[] | null): PaletteTarget[] => vectorTargets(array as readonly Vector4[])
+
+// Few visits open a star, so its shaders stay out of the first download.
+let star: typeof import('./planets/star') | null = null
+let starLoading: Promise<void> | null = null
 
 // Menu order
 export const PLANET_FACTORIES = [
@@ -545,10 +573,10 @@ export const PLANET_FACTORIES = [
         const p = createGasGiant()
         return runtime(gasGiantMetadata, p, reseedGasGiant, updateGasGiantTime, setGasGiantCustomTime, [uniformTargets(p.uniforms.colors)], seed)
     } },
-    { metadata: starMetadata, create: (seed: number) => {
-        const p = createStar(seed)
-        return runtime(starMetadata, { ...p, paletteForSeed: starPalette }, reseedStar, updateStarTime, setStarCustomTime,
-            [uniformTargets(p.uniforms.blobs.colors), uniformTargets(p.uniforms.surface.colors), uniformTargets(p.uniforms.flares.colors)], seed)
+    { metadata: PLANETS.star, create: (seed: number) => {
+        if (!star) throw new Error('loadPlanet comes before a star.')
+        const p = star.createStar(seed, afterBuilds)
+        return runtime(PLANETS.star, { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
     } },
     { metadata: blackHoleMetadata, create: (seed: number) => {
         const p = createBlackHole(seed)
@@ -583,6 +611,11 @@ export const PLANET_FACTORIES = [
         return runtime(legacyAsteroidMetadata, p, reseedLegacyAsteroid, updateLegacyAsteroidTime, setLegacyAsteroidCustomTime,
             [uniformTargets(p.uniforms.asteroid.colors)], seed)
     } },
+    { metadata: legacyStarMetadata, create: (seed: number) => {
+        const p = createLegacyStar(seed)
+        return runtime(legacyStarMetadata, { ...p, paletteForSeed: legacyStarPalette }, reseedLegacyStar, updateLegacyStarTime, setLegacyStarCustomTime,
+            [uniformTargets(p.uniforms.blobs.colors), uniformTargets(p.uniforms.surface.colors), uniformTargets(p.uniforms.flares.colors)], seed)
+    } },
 ] as const
 
 const loopOf = ({ timeK }: { timeK: number }): number => 1 / timeK
@@ -599,7 +632,8 @@ const STILL_SPANS: Record<PlanetTypeId, number> = {
     gasGiant1: GAS_GIANT_SPAN,
     legacyGasGiant: loopOf(PLANETS.legacyGasGiant.layers[1]),
     legacyRingedGasGiant: loopOf(PLANETS.legacyRingedGasGiant.layers[0]),
-    star: 25,
+    legacyStar: 25,
+    star: 1,
     blackHole: 25,
     galaxy: 1000 / 89,
     asteroid: 1,
@@ -628,6 +662,14 @@ export const stillPhaseAt = (turn: number, position: number, span: number): numb
     const start = turnStart(turn, span)
     const end = turnStart(turn + 1, span)
     return Math.min(Math.round((start + position * (end - start)) * 1e4) / 1e4, Math.round(end * 1e4 - 1) / 1e4)
+}
+
+/* null when the planet can be made at once */
+export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = []): Promise<void> | null => {
+    if (type !== 'star') return rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
+    if (star) return null
+    // A star's rings can move on to a planet, so the Disk's code comes along.
+    return starLoading ??= Promise.all([import('./planets/star'), loadDisks()]).then(([loaded]) => { star = loaded }).finally(() => { starLoading = null })
 }
 
 export const createPlanet = (name: string, seed: number, knobs: PlanetKnobs = DEFAULT_KNOBS): PlanetRuntime => {

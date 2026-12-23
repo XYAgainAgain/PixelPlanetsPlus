@@ -17,7 +17,7 @@ const CRATER_SHIFT = 0.04
 // The rock exists where noise minus center distance passes the cutoff; past the neutral depth it reads raised
 export const ROCK_CUTOFF = 0.2
 const NEUTRAL_DEPTH = 0.3
-// Quad units: a light this near brightens the rock under it
+// Quad units
 const POOL_RADIUS = 0.2
 const POOL_RELIEF = 0.2
 

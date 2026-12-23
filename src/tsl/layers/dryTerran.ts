@@ -11,7 +11,7 @@ import type { LightRig } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* DryTerran.tscn inline shader; statement order follows Godot. */
+/* DryTerran.tscn's inline shader, in Godot's statement order */
 
 export interface DryTerranSharedUniforms {
     pixels: UF

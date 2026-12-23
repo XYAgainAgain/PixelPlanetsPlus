@@ -11,7 +11,7 @@ const SALT = 0x27D4EB2F
 
 const lattice = (cell: NV3) => uvec3(uint(int(cell.x)), uint(int(cell.y)), uint(int(cell.z))).mul(uvec3(X, Y, Z)).toVar()
 
-/* Three values 0–1 for a cell, and a spin of −1 or 1. Whole-number math, so every browser and backend agrees. */
+/* Three values 0–1, then a spin of −1 or 1, in integer math so every backend agrees */
 export const hashCell = Fn(([cell, salt]: [NV3, NU]) => {
     const at = lattice(cell)
     const h = at.x.bitXor(at.y).bitXor(at.z).bitXor(salt.mul(uint(SALT))).toVar()
@@ -24,11 +24,11 @@ export const hashCell = Fn(([cell, salt]: [NV3, NU]) => {
     )
 }).setLayout({ name: 'gasCell', type: 'vec4', inputs: [{ name: 'cell', type: 'vec3' }, { name: 'salt', type: 'uint' }] })
 
-// The bitwise operators take vectors, but their types only allow a single number.
-const four = (value: Node<'uvec4'>): NU => value as unknown as NU
-const every = (value: number): NU => four(uvec4(value))
+// The bitwise operators take vectors, but their types only allow a scalar
+export const four = (value: Node<'uvec4'>): NU => value as unknown as NU
+export const every = (value: number): NU => four(uvec4(value))
 
-/* Solid value noise, 0–1. Read on a sphere it has no seam, no poles, and nothing that repeats. */
+/* 0–1, with no seam or poles when read on a sphere */
 export const solidNoise = Fn(([at, salt]: [NV3, NU]) => {
     const cell = floor(at).toVar()
     const f = at.sub(cell).toVar()

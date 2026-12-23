@@ -3,7 +3,7 @@ export interface Tabs {
     select: (name: string) => void
 }
 
-/* Wires a role="tablist" whose tabs carry data-tab and aria-controls. onChange runs after the panels switch, onRepeat on a press of the open tab. */
+/* Tabs carry data-tab and aria-controls. onChange runs after the panels switch, onRepeat on a press of the open tab. */
 export const setupTabs = (
     list: HTMLElement, onChange: (name: string, previous: string) => void = () => {}, onRepeat: () => void = () => {},
 ): Tabs => {

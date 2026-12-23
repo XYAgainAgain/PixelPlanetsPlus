@@ -6,7 +6,7 @@ const MIN_RECT_BYTES = 11
 const MIN_PATH_BYTES = 25
 // Int32 x, y, width, height per rectangle, with up to 1.5× growth slack
 const STORED_RECT_BYTES = 24
-// The builder's worst-case rectangle storage before a size refusal frees it
+// Worst case, before a size refusal frees it
 export const SVG_RECT_STORE_BYTES = Math.ceil(SVG_MAX_BYTES / MIN_RECT_BYTES) * STORED_RECT_BYTES
 
 export interface RectGroup {
@@ -22,7 +22,7 @@ export interface RectSet {
     groups: readonly RectGroup[]
     rectCount: number
     minimumBytes: number
-    // True once minimumBytes passes the builder's limit; the rectangles are dropped.
+    // True past the builder's limit, where `groups` is empty
     refused: boolean
 }
 
@@ -40,7 +40,7 @@ const FOOTER = '</svg>\n'
 const wrapperBytes = (width: number, height: number, grid: number, title: string): number =>
     new TextEncoder().encode(header(width, height, grid, title) + FOOTER).length
 
-/* Merges same-color runs per row, then stacks runs with equal x, width, and color down the rows into one rectangle. Fed in bands of whole rows. */
+/* Merges same-color runs per row, then stacks equal runs down the rows. */
 export const createRectBuilder = (width: number, height: number, maxBytes = Infinity) => {
     const groups = new Map<number, { rgba: [number, number, number, number], rects: Int32Array, length: number }>()
     let openX: number[] = []
@@ -89,7 +89,7 @@ export const createRectBuilder = (width: number, height: number, maxBytes = Infi
         minimumBytes += MIN_RECT_BYTES
     }
 
-    // False once the file is proven too big, so later bands are skipped
+    // False once the file is proven too big
     const addRows = (pixels: Uint8Array | Uint8ClampedArray, rowCount: number): boolean => {
         if (pixels.length !== width * rowCount * 4 || y + rowCount > height) throw new Error('SVG band dimensions do not match the image.')
         if (refused) return false
@@ -161,7 +161,7 @@ const gcd = (a: number, b: number): number => {
     return a
 }
 
-// The largest grid every rectangle and the canvas sit on, so a planet on its zoom grid writes art pixels.
+// Lets a zoomed planet write art pixels, which shortens the file.
 export const commonGrid = (set: RectSet): number => {
     let grid = gcd(set.width, set.height)
     for (const { rects } of set.groups) {
@@ -177,13 +177,13 @@ const fillAttributes = ([r, g, b, a]: readonly number[]): string => {
     const short = [r, g, b].every((value) => value! % 17 === 0)
     const color = short ? `#${[r, g, b].map((value) => (value! / 17).toString(16)).join('')}` : `#${hex(r!)}${hex(g!)}${hex(b!)}`
     if (a === 255) return `fill="${color}"`
-    /* Rounded up, so opacity × 255 lands within half a step above the alpha and both rounding and truncating renderers recover it. */
+    /* Rounded up, so both rounding and truncating renderers recover the alpha. */
     const opacity = Math.ceil(a! / 255 * 1000) / 1000
     return `fill="${color}" fill-opacity="${String(opacity).replace(/^0/, '')}"`
 }
 
 
-// Bytes up to the limit, then only a count, so an oversized file reports its exact size.
+// Past the limit it only counts, so an oversized file reports its exact size.
 const createByteWriter = (limit: number) => {
     let buffer: Uint8Array<ArrayBuffer> = new Uint8Array(Math.min(limit, 1 << 16))
     let length = 0
@@ -226,7 +226,7 @@ const createByteWriter = (limit: number) => {
 const SPACE = 32
 const [UPPER_M, LOWER_M, LOWER_H, UPPER_H, LOWER_V, LOWER_Z] = [...'MmhHvz'].map((letter) => letter.charCodeAt(0)) as [number, number, number, number, number, number]
 
-/* The file's exact UTF-8 bytes, or only its exact size when that passes maxBytes. */
+/* `bytes` is null past maxBytes; `size` is always exact. */
 export const writeSvg = (set: RectSet, title: string, maxBytes = Infinity): { size: number, bytes: Uint8Array<ArrayBuffer> | null } => {
     if (set.refused) throw new Error('This rectangle set was refused.')
     const grid = commonGrid(set)

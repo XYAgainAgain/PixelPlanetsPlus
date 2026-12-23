@@ -36,7 +36,7 @@ export const setupSelect = (select: HTMLSelectElement): void => {
     select.after(button, list)
 
     let active = -1
-    // Kept by identity, so a rebuild that adds or drops options keeps the highlight
+    // By identity, so a rebuild that adds or drops options keeps the highlight
     let activeOption: HTMLOptionElement | null = null
     let typed = ''
     let typedAt = 0
@@ -208,7 +208,7 @@ export const setupSelect = (select: HTMLSelectElement): void => {
         select.dispatchEvent(new Event('change', { bubbles: true }))
     }
 
-    // Matches typed letters against each label's start, from the next option on, so one letter cycles
+    // From the next option on, so one repeated letter cycles
     const find = (key: string, from: number): number => {
         const now = performance.now()
         typed = now - typedAt > TYPE_PAUSE ? key : typed + key
@@ -291,7 +291,7 @@ export const setupSelect = (select: HTMLSelectElement): void => {
         if (node) choose(Number(node.dataset['index']))
     })
 
-    // A label focuses the select; pass it to the button
+    // A label focuses the select
     select.addEventListener('focus', () => { button.focus() })
     select.addEventListener('input', render)
     select.addEventListener('change', render)

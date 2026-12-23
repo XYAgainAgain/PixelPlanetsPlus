@@ -17,7 +17,7 @@ const fract = (value: number): number => value - Math.floor(value)
 
 const PROBE = 40
 
-/* The river cutoff that puts `cover` of the planet under lava, sampled on the CPU over the disc and the whole loop; one cutoff for every seed leaves some bare and drowns others. */
+/* The river cutoff that puts `cover` of the planet under lava, averaged over the whole loop */
 export const lavaCutoff = (
     [multiplier, directionX, directionY]: readonly [number, number, number], size: number, octaves: number, bias: number, cover: number,
 ): number => {
@@ -53,7 +53,7 @@ export const lavaCutoff = (
     }
     levels.sort((a, b) => b - a)
     const level = levels[Math.min(levels.length - 1, Math.max(0, Math.floor(levels.length * cover)))]!
-    // Cut to 4 decimals, clear of the last-digit sine differences between browsers. At 0 the shader would flood the disc.
+    // 4 decimals hide last-digit sine differences between browsers; 0 floods the disc
     return Math.max(0.0001, Math.round(level * 10_000) / 10_000)
 }
 
@@ -107,7 +107,7 @@ export const createLavaWorld = (rootSeed: number) => {
         const threshold = uniforms.cover.value
         // 1 - (1 - x) can miss x by a bit, which moves a pixel.
         const share = threshold === SEEDED_COVERS.lavaWorld(seed) ? lavaCover(seed) : 1 - threshold
-        // The ends skip the sampled cutoff, which can miss the field's true peak and trough: 2 is above it, 0 floods it.
+        // 2 is above the field's peak and 0 floods it; a sampled cutoff can miss both ends
         uniforms.lavaRivers.riverCutoff.value = share <= 0 ? 2 : share >= 1 ? 0
             : lavaCutoff(uniforms.seed.value.toArray(), size!, octaves!, nodes?.bias.value ?? 0, share)
     }

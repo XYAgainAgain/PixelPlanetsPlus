@@ -1,10 +1,11 @@
 import { parseHex } from './color'
 import { GAS_FRAMES, KNOBS, isKnobName, knobPicture, type KnobLook } from './knobs'
-import { drawSprite } from './pixelArt'
+import { drawSprite, type Sprite } from './pixelArt'
+import type { StarKnobName } from './starKnobs'
 
 const DEFAULT_LIGHT = 0xfff4d6
-// ms per gas turn at speed 1
-const GAS_TURN = 3600
+// ms per loop of a strip at rate 1
+const STRIP_TIME = 3600
 
 // Cells; the moon at full Pixels outnumbers the knob's CSS px, so it scales down smoothly
 const SMOOTH_FROM = 100
@@ -15,23 +16,41 @@ const refreshers = new WeakMap<HTMLInputElement, () => void>()
 /* Call after code sets a slider's value, min, max, or a data-* attribute its planet reads */
 export const refreshSlider = (input: HTMLInputElement): void => refreshers.get(input)?.()
 
+export interface StarWear {
+    readonly colors: readonly number[]
+    // Handed in, so the drawings load with the star's code
+    readonly knobs: Pick<typeof import('./starKnobs'), 'STAR_KNOBS' | 'STRIPS' | 'starKnobPicture' | 'stripRate'>
+}
+let star: StarWear | null = null
+const starSliders = new Set<() => void>()
+/* null gives the data-star sliders back their planets */
+export const wearStar = (next: StarWear | null): void => {
+    star = next
+    for (const refresh of starSliders) refresh()
+}
+
+// A new palette repaints every star knob, so only the ones near the screen pay for it.
+const enters = new WeakMap<Element, (near: boolean) => void>()
+const watcher = typeof IntersectionObserver === 'undefined' ? null
+    : new IntersectionObserver((entries) => { for (const { target, isIntersecting } of entries) enters.get(target)?.(isIntersecting) }, { rootMargin: '200px' })
+
 const spin = (canvas: HTMLCanvasElement): Animation => {
     const turn = canvas.animate(
         { objectPosition: ['0% 0', '100% 0'], easing: [`steps(${GAS_FRAMES}, jump-none)`, 'linear'] },
-        { duration: GAS_TURN, iterations: Infinity },
+        { duration: STRIP_TIME, iterations: Infinity },
     )
     // Far from 0, because playing backward stops there.
-    turn.currentTime = GAS_TURN * 1e6
+    turn.currentTime = STRIP_TIME * 1e6
     return turn
 }
 
-/* <div class="ui-slider" data-planet="…"><input type="range"></div>. data-center fills from 0 instead of the left end;
-   data-light, data-variant, and data-seeded feed the planet. */
+/* data-center fills from 0; data-light, data-variant, and data-seeded feed the planet; data-star names the knob worn while a star is shown */
 export const setupSlider = (root: HTMLElement): void => {
     const input = root.querySelector<HTMLInputElement>('input[type="range"]')
     const name = root.dataset['planet']
     if (!input || refreshers.has(input)) return
-    if (!isKnobName(name)) throw new Error(`Unknown planet knob: ${name}`)
+    const starName = root.dataset['star'] as StarKnobName | undefined
+    if (name === undefined ? !starName : !isKnobName(name)) throw new Error(`Unknown planet knob: ${name}`)
 
     const knob = document.createElement('span')
     const canvas = document.createElement('canvas')
@@ -41,8 +60,28 @@ export const setupSlider = (root: HTMLElement): void => {
     root.append(knob)
     root.classList.add('is-live')
 
-    const turn = name === 'gas' ? spin(canvas) : null
+    let turn: Animation | null = null
+    const play = (rate: number | null): void => {
+        if (rate === null) {
+            turn?.cancel()
+            turn = null
+            return
+        }
+        turn ??= spin(canvas)
+        turn.playbackRate = rate
+        if (stillness.matches || rate === 0) turn.pause()
+        else turn.play()
+    }
+    let near = !starName || !watcher
     let drawn = ''
+    const draw = (key: string, paint: () => Sprite): void => {
+        if (key === drawn) return
+        drawn = key
+        const sprite = paint()
+        root.style.setProperty('--knob', star && starName ? `${sprite.height / 8}rem` : '')
+        canvas.classList.toggle('is-smooth', sprite.height > SMOOTH_FROM)
+        drawSprite(canvas, sprite)
+    }
 
     const refresh = (): void => {
         const min = Number(input.min || 0)
@@ -55,23 +94,21 @@ export const setupSlider = (root: HTMLElement): void => {
         const steps = span / Number(input.step || 1)
         if (steps <= 12) root.style.setProperty('--steps', String(steps))
 
-        if (turn) {
-            turn.playbackRate = value
-            if (stillness.matches || value === 0) turn.pause()
-            else turn.play()
+        if (star && starName) {
+            const { colors, knobs: { STAR_KNOBS, STRIPS, starKnobPicture, stripRate } } = star
+            play(STRIPS.has(starName) ? stripRate(starName, value) : null)
+            if (near) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => STAR_KNOBS[starName]({ at, value, colors }))
+            return
         }
+        play(name === 'gas' ? value : null)
+        if (!isKnobName(name)) return
         const look: KnobLook = {
             at, value,
             light: parseHex(root.dataset['light'] ?? '') ?? DEFAULT_LIGHT,
             variant: Number(root.dataset['variant'] ?? 0),
             seeded: root.hasAttribute('data-seeded'),
         }
-        const key = knobPicture(name, look)
-        if (key === drawn) return
-        drawn = key
-        const sprite = KNOBS[name](look)
-        canvas.classList.toggle('is-smooth', sprite.height > SMOOTH_FROM)
-        drawSprite(canvas, sprite)
+        draw(knobPicture(name, look), () => KNOBS[name](look))
     }
 
     refreshers.set(input, refresh)
@@ -93,12 +130,16 @@ export const setupSlider = (root: HTMLElement): void => {
         input.dispatchEvent(new Event('input', { bubbles: true }))
         input.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    // A slider removed from the page unsubscribes at the next change
     const onStillness = (): void => {
         if (root.isConnected) refresh()
         else stillness.removeEventListener('change', onStillness)
     }
-    if (turn) stillness.addEventListener('change', onStillness)
+    if (name === 'gas' || starName) stillness.addEventListener('change', onStillness)
+    if (starName) {
+        starSliders.add(refresh)
+        enters.set(root, (now) => { near = now; refresh() })
+        watcher?.observe(root)
+    }
     refresh()
 }
 

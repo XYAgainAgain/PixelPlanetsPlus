@@ -9,7 +9,6 @@ export const unpack = (color: number): [number, number, number] => [color >> 16 
 
 export const toHex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
-/* 3 or 6 digits, # optional */
 export const parseHex = (text: string): number | null => {
     const digits = text.trim().replace(/^#/, '')
     if (!/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(digits)) return null
@@ -22,7 +21,6 @@ export const mix = (from: number, to: number, amount: number): number => {
     return pack(a[0] + (b[0] - a[0]) * amount, a[1] + (b[1] - a[1]) * amount, a[2] + (b[2] - a[2]) * amount)
 }
 
-/* Light falling on a surface; amount 0 leaves the surface alone */
 export const tint = (surface: number, light: number, amount: number): number => {
     const s = unpack(surface)
     const l = unpack(light)
@@ -44,7 +42,6 @@ export const fromHsv = ({ h, s, v }: Hsv): number => {
     return pack(channel(5), channel(3), channel(1))
 }
 
-/* Greys have no hue, so they keep the one passed in. */
 export const toHsv = (color: number, greyHue = 0): Hsv => {
     const [r, g, b] = unpack(color)
     const max = Math.max(r, g, b)

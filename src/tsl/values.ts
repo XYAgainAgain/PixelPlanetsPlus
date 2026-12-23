@@ -1,5 +1,6 @@
 import { evaporitePalette } from './planets/evaporitePalette'
 import { COLOR_SETS } from './pulsar/spec'
+import { SEEDED_STAR, standingStar } from './star/choice'
 import { GAS_PALETTES } from './planets/gasGiantSpec'
 import type { NoiseSpec, UF, UI } from './common'
 
@@ -11,10 +12,14 @@ export type Vec4Tuple = readonly [number, number, number, number]
 export interface LayerValues {
     node: string
     shader: string
-    // Oversized layers scale the mesh and the shared pixels by this
+    // Scales the mesh and the shared pixels
     quadScale: number
     pixels: number
     colors: readonly Vec4Tuple[]
+    // Drawing order; the layer's index when absent
+    order?: number
+    // The node whose eye also rules this layer. It gets no row, so it must have no colors.
+    follows?: string
     darkColors?: readonly Vec4Tuple[]
     // The layer adds this to the tilt; recipes pass bare tilt
     rotationOffset?: number
@@ -64,9 +69,9 @@ export interface LayerValues {
     stormWidth?: number
     stormDitherWidth?: number
     scale?: number
-    // Set only by knobs.ts: live uniforms replacing the shader's size and octaves constants
+    // Set only by knobs.ts: live uniforms for size and octaves
     nodes?: { scale: UF, size: UF, octaves: UI, bias: UF }
-    // Set only by knobs.ts while Tip is nonzero: radians, and its presence compiles the tipped shaders
+    // Set only by knobs.ts while Tip is nonzero: radians; its presence compiles the tipped shaders
     tip?: UF
 }
 
@@ -83,11 +88,11 @@ export interface PlanetValues {
     // A 3D mesh: it needs a depth buffer, and Scale and Detail reach it through rock/field.ts
     solid?: boolean
     depthBuffer?: boolean
-    // The frame follows the beams' reach, so it depends on the knobs
-    reachFrame?: boolean
-    // Float targets a whole-turn exposure bakes the beams into; texelBytes sums all of them
+    // The frame follows this part's reach, so it depends on the knobs and the seed
+    reachFrame?: 'beams' | 'corona'
+    // texelBytes sums all the float targets
     beamBake?: { largestSide: number, texelBytes: number }
-    // Takes the ring card; the body fills its quad
+    // A planet fills its quad; hostBody in export/layout.ts measures a star
     ringHost?: boolean
     legacy?: boolean
     layers: readonly LayerValues[]
@@ -96,17 +101,15 @@ export interface PlanetValues {
 const MAIN = { hash: 15.5453 } as const
 const DRY = { hash: 43758.5453 } as const
 
-const PULSAR_COLORS = COLOR_SETS.lighthouse.colors.map((hex): Vec4Tuple => {
+const tupleOf = (hex: string): Vec4Tuple => {
     const value = Number.parseInt(hex.slice(1), 16)
     return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255, 1]
-})
-
+}
+const PULSAR_COLORS = COLOR_SETS.lighthouse.colors.map(tupleOf)
+const STAR_COLORS = standingStar(1, SEEDED_STAR).colors.map(tupleOf)
 const EVAPORITE_COLORS = evaporitePalette(1).map(({ r, g, b, a }): Vec4Tuple => [r, g, b, a])
-const GAS_COLORS = GAS_PALETTES.sand.map((hex): Vec4Tuple => {
-    const value = Number.parseInt(hex.slice(1), 16)
-    return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255, 1]
-})
-// The four layers read one elevation field, so they share what shapes and moves it
+const GAS_COLORS = GAS_PALETTES.sand.map(tupleOf)
+// The four layers read one elevation field
 const PLAYA = {
     shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.34, 0.32],
     timeSpeed: 0.2, timeK: 0.02, size: 5.0, octaves: 3,
@@ -265,7 +268,7 @@ export const PLANETS = {
                 // Size and octaves only mark Scale and Detail as live; the layer reads both knobs as uniforms.
                 node: 'Clouds', shader: 'none', quadScale: 1,
                 pixels: 100.0, lightOrigin: [0.16, 0.18], size: 2.7, octaves: 3,
-                // The Standing Giant's sand; gasGiantSpec.ts recolors each seed
+                // gasGiantSpec.ts recolors each seed
                 colors: GAS_COLORS,
             },
         ],
@@ -504,6 +507,24 @@ export const PLANETS = {
     },
     star: {
         name: 'Star',
+        scene: 'none',
+        // With guiZoom 1, the disc fills half the stage's shorter side
+        relativeScale: 1.3,
+        guiZoom: 1.0,
+        reachFrame: 'corona',
+        depthBuffer: true,
+        ringHost: true,
+        layers: [
+            // Size and octaves only say that Scale and Detail work here. Seed 1's colors; the star's class recolors each seed.
+            { node: 'Surface', shader: 'none', quadScale: 1, pixels: 100.0, order: 1, size: 5, octaves: 4, colors: STAR_COLORS.slice(0, 7) },
+            { node: 'Corona', shader: 'none', quadScale: 1, pixels: 100.0, order: 3, colors: STAR_COLORS.slice(7, 10) },
+            { node: 'Prominences', shader: 'none', quadScale: 1, pixels: 100.0, order: 2, colors: STAR_COLORS.slice(10) },
+            { node: 'CoronaBack', shader: 'none', quadScale: 1, pixels: 100.0, order: 0, follows: 'Corona', colors: [] },
+        ],
+    },
+    legacyStar: {
+        name: 'Legacy Star',
+        legacy: true,
         scene: 'Star/Star.tscn',
         relativeScale: 2.0,
         guiZoom: 2.0,
@@ -570,7 +591,7 @@ export const PLANETS = {
             { ...PLAYA, node: 'SaltFlats', colors: EVAPORITE_COLORS.slice(0, 7) },
             { ...PLAYA, node: 'Cracks', colors: EVAPORITE_COLORS.slice(7, 9) },
             { ...PLAYA, node: 'Terraces', colors: EVAPORITE_COLORS.slice(9, 17) },
-            // The dryness: 1 − cover
+            // 1 − cover
             { ...PLAYA, node: 'Brine', cloudCoverRange: [0.54, 0.75], colors: EVAPORITE_COLORS.slice(17, 25) },
         ],
     },
@@ -581,9 +602,8 @@ export const PLANETS = {
         relativeScale: 0.5,
         guiZoom: 2.0,
         layerMenu: [],
-        reachFrame: true,
+        reachFrame: 'beams',
         depthBuffer: true,
-        // Two RGBA float targets
         beamBake: { largestSide: 2048, texelBytes: 32 },
         layers: [{ node: 'Pulsar', shader: 'none', quadScale: 2, pixels: 100.0, colors: PULSAR_COLORS }],
     },

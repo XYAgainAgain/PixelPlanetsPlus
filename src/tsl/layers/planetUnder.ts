@@ -9,7 +9,7 @@ import type { LightRig } from '../lightRig'
 import type { UF, UV3 } from '../common'
 import type { LayerValues } from '../values'
 
-/* LandMasses/PlanetUnder.gdshader; statement order follows Godot's fragment */
+/* LandMasses/PlanetUnder.gdshader, in Godot's statement order */
 
 export interface SharedPlanetUniforms {
     pixels: UF
@@ -23,7 +23,7 @@ export const createPlanetUnderUniforms = (v: LayerValues, shared: SharedPlanetUn
     time: uniform(0.0),
     lightBorder1: uniform(v.lightBorder1 ?? 0.4),
     lightBorder2: uniform(v.lightBorder2 ?? 0.6),
-    // Godot's inline 0.3
+    // Godot's inline value
     lightIntensity: uniform(0.3),
     colors: v.colors.map((c) => uniform(new Vector4(...c))),
 })
@@ -35,7 +35,7 @@ export const createPlanetUnderLayer = (v: LayerValues, u: PlanetUnderUniforms): 
     const timeSpeed = float(v.timeSpeed ?? 0.1)
 
     const fragment = Fn(() => {
-        // TSL inlines lazily: freeze pre-mutation reads with .toVar() or they evaluate post-spherify (full square)
+        // TSL inlines lazily: without .toVar(), pre-mutation reads evaluate post-spherify and the disc fills the square
         const raw = planetUv().toVar()
         const uv = pixelize(raw, u.pixels).toVar()
         const light = createLighting(uv, raw, u.pixels, u.rig, 'seam')

@@ -5,14 +5,11 @@ import {
     type ColorSetId, type LookName, type NumberKnob, type PulsarKnobs, type PulsarLook, type StyleId,
 } from '../tsl/pulsar/spec'
 import { setAvailable } from '../ui/hint'
-import { $, moveSlider, showReadout } from './controls'
+import { $, amount, degrees, moveSlider, percent, showReadout } from './controls'
 import { createSectionLock } from './sectionLock'
 
 const ARROWS: Readonly<Record<string, 1 | -1>> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }
-const percent = (value: number): string => `${Math.round(value * 100)}%`
-const degrees = (value: number): string => `${value}°`
-const amount = (value: number): string => (value ? percent(value) : 'None')
-// Of one body width, which is twice the radius
+// From a radius to percent of a body width
 const diameter = (value: number): string => `${Math.round(value * 200)}%`
 
 const SLIDERS: readonly (readonly [string, NumberKnob, (value: number) => string])[] = [
@@ -37,7 +34,6 @@ export interface PulsarControlsOptions {
 export interface PulsarControls {
     sync: (shown: boolean) => void
     refresh: () => void
-    /* Holds every pulsar knob and the colors */
     locked: () => boolean
     unlock: () => void
 }
@@ -64,7 +60,6 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
             return preset.seed === options.seed() && samePulsar(preset.knobs, knobs) && hex(preset.colors.map((c) => Color.fromHex(c))) === hex(options.palette().colors())
         }) ?? 'seeded'
     }
-    // Field and Beams hold pulsar knobs too, so the Pulsar section's lock covers all three.
     const lock = createSectionLock($('sec-pulsar'), () => {
         sync(true)
         options.onLock()
@@ -75,12 +70,11 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
     const selects = (): void => {
         colors.value = colorSetOf()
         look.value = lookOfKnobs()
-        // Picking Seeded again fires no change, so the button brings back the seed's pulsar.
         const seeded = seededLook()
         const shaped = samePulsar(options.knobs(), seeded.knobs) && hex(seeded.colors.map((c) => Color.fromHex(c))) === hex(options.palette().colors())
         reset.disabled = look.value !== 'seeded' || shaped || lock.locked()
     }
-    // Readouts only: a dragged thumb must not jump to its snapped value.
+    // Leaves the thumbs alone, so a drag doesn't jump to its snapped value.
     const readouts = (): void => {
         const knobs = options.knobs()
         for (const { input, key, show } of sliders) showReadout(input, show(knobs[key]))

@@ -16,7 +16,7 @@ const pngEncodingError = (details: string): Error => Object.assign(
     { cause: new Error(details), details },
 )
 
-/* Source-over on premultiplied, display-encoded 8-bit values, as the browser stacks canvases; no linearizing, so soft edges match the screen. */
+/* Source-over on display-encoded values, as the browser stacks canvases; linearizing would change soft edges. */
 export const blendOver = (
     target: Uint8ClampedArray,
     targetOffset: number,
@@ -61,7 +61,7 @@ export const composeBand = (
             ?? new Uint8ClampedArray(width * rowCount * 4)
     if (mode === 'background' || !body || !placement) return output
     paintBodyBand(output, width, body, startY, rowCount, placement, mode === 'mask')
-    // Only the flattened composite carries the effect; passes stay clean for recombination and masks.
+    // Passes stay clean, so they recombine.
     if (mode === 'composite') applyChromaticAberration(output, width, rowCount, effectiveChromaticAberration(recipe, width))
     return output
 }
@@ -107,7 +107,7 @@ interface EncodeOptions {
     onProgress?: (progress: RenderProgress) => void
     band: (startY: number, rowCount: number, signal?: AbortSignal) => Uint8ClampedArray | Promise<Uint8ClampedArray>
     maxBytes?: number
-    // Reused across images and terminated by the caller; without one, each image starts and stops a worker.
+    // The caller terminates it; without one, each image starts a worker.
     worker?: Worker
 }
 

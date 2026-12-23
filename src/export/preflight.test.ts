@@ -83,9 +83,9 @@ describe('export preflight', () => {
 
     it('reduces the still preview while fitting the canvas from full-resolution bounds', () => {
         const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
-        expect(compositePreviewSide('terranWet', 15378, limits)).toBe(1024)
-        expect(compositePreviewSide('terranWet', 1300, limits)).toBe(1300)
-        expect(compositePreviewSide('terranWet', 16385, limits)).toBe(0)
+        expect(compositePreviewSide('terranWet', 15378, limits, undefined, 1)).toBe(1024)
+        expect(compositePreviewSide('terranWet', 1300, limits, undefined, 1)).toBe(1300)
+        expect(compositePreviewSide('terranWet', 16385, limits, undefined, 1)).toBe(0)
         const wide = request({ pixels: 15378 }, 'svg')
         expect(proposeFit(wide, { x: 12, y: 1000, width: 15000, height: 12000 }, limits))
             .toEqual({ canvas: { width: 15000, height: 12000 } })
@@ -127,7 +127,7 @@ describe('export preflight', () => {
         expect(result.estimate.encoderBytes).toBeGreaterThan(8193 * 512 * 4)
         expect(preflightRenderRequest(large, { ...limits, maxWorkingBytes: result.estimate.peakWorkingBytes - 1 }).reasons[0])
             .toMatch(/more memory/)
-        expect(previewRefusal('terranWet', 8193, limits)).toMatch(/too big to preview/)
+        expect(previewRefusal('terranWet', 8193, limits, undefined, 1)).toMatch(/too big to preview/)
         expect(preflightRenderRequest(request({ pixels: 2049 }, 'gif'), limits).admitted).toBe(false)
     })
 
@@ -266,19 +266,19 @@ describe('export preflight', () => {
     })
 
     it('refuses a preview whose canonical frame the device cannot render', () => {
-        expect(previewRefusal('legacyRingedGasGiant', 2048, { maxTextureDimension2D: 4096 })).toMatch(/too big to preview/)
-        expect(previewRefusal('legacyRingedGasGiant', 1024, { maxTextureDimension2D: 4096 })).toBe('')
-        expect(previewRefusal('terranWet', 4096, { maxTextureDimension2D: 16384, maxWorkingBytes: 64 * 1024 ** 2 })).toMatch(/more memory/)
+        expect(previewRefusal('legacyRingedGasGiant', 2048, { maxTextureDimension2D: 4096 }, undefined, 1)).toMatch(/too big to preview/)
+        expect(previewRefusal('legacyRingedGasGiant', 1024, { maxTextureDimension2D: 4096 }, undefined, 1)).toBe('')
+        expect(previewRefusal('terranWet', 4096, { maxTextureDimension2D: 16384, maxWorkingBytes: 64 * 1024 ** 2 }, undefined, 1)).toMatch(/more memory/)
         // Firefox and Safari report no deviceMemory: 512 MiB budget
         const limits = { maxTextureDimension2D: 8192, maxWorkingBytes: 512 * 1024 ** 2 }
         for (const type of Object.keys(PLANETS) as PlanetTypeId[]) {
             for (const pixels of [626, 1024, 2048]) {
                 const base = request({ width: 64, height: 64, pixels })
                 const still = preflightRenderRequest({ ...base, recipe: { ...base.recipe, celestialType: type } }, limits)
-                if (!still.estimate.tileSide) expect(previewRefusal(type, pixels, limits) === '').toBe(still.admitted)
+                if (!still.estimate.tileSide) expect(previewRefusal(type, pixels, limits, undefined, 1) === '').toBe(still.admitted)
             }
         }
-        expect(previewRefusal('legacyRingedGasGiant', 2048, limits)).toBe('')
+        expect(previewRefusal('legacyRingedGasGiant', 2048, limits, undefined, 1)).toBe('')
     })
 
     it('proposes a fit only when the fitted canvas could export', () => {

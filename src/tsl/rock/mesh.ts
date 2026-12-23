@@ -97,7 +97,6 @@ const bakeShadow = (field: Float32Array, n: number): Uint8Array<ArrayBuffer> => 
     return data
 }
 
-// Points per cube side
 const GRID = 96
 const CUT_REACH = 0.465
 

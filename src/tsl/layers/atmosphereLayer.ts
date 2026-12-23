@@ -9,7 +9,7 @@ import { createLighting } from '../lighting'
 import type { LightRig } from '../lightRig'
 import type { UF } from '../common'
 
-/* Optional rim from the JS port; no Godot ancestor */
+/* From the JS port; no Godot ancestor */
 
 // Rim alpha past each light border
 const LIT_MID = 0.55
@@ -57,6 +57,6 @@ export const createAtmosphereLayer = (u: AtmosphereUniforms): Mesh => {
 
     const material = new MeshBasicNodeMaterial({ transparent: true })
     material.fragmentNode = fragment()
-    // The quad needs at least 1.04 + 2/pixels (pixelize stops short of the edge); 1.2 clears 16–4096
+    // The quad must reach 1.04 + 2/pixels, since pixelize stops short of the edge; 1.2 clears 16 pixels
     return new Mesh(new PlaneGeometry(1.2, 1.2), material)
 }

@@ -37,7 +37,6 @@ export const createPlayaUniforms = (rig: LightRig) => ({
     swing: uniform(0.6),
     lightBorder1: uniform(0.42),
     lightBorder2: uniform(0.62),
-    // Elevation where the seabed ends and the terraces start
     coast: uniform(0.1),
     stepHeight: uniform(0.06),
     // The old shorelines count up and down from it
@@ -45,7 +44,6 @@ export const createPlayaUniforms = (rig: LightRig) => ({
     ringHeight: uniform(0.04),
     // Shorelines above the waterline
     ringCount: uniform(2.0),
-    // 0 calm to 1 wind-carved ridges
     wind: uniform(0.0),
     // Per elevation cell; a whole number keeps them on the loop
     polygons: uniform(4.0),
@@ -57,7 +55,7 @@ export const createPlayaUniforms = (rig: LightRig) => ({
 })
 export type PlayaUniforms = ReturnType<typeof createPlayaUniforms>
 
-/* Two values 0–1 per cell, in integer math so every backend agrees. Cells are at most one period out, so one step wraps them.
+/* Two values 0–1, in integer math so every backend agrees. One step wraps a cell, so it may be at most one period out.
    Not mod(): it can round the wrong way, and integer division is slow on Apple GPUs. */
 export const hashCell = Fn(([cell, period, salt]: [NV2, NV2, NU]) => {
     const at = cell.add(period.mul(step(cell, vec2(-0.5)))).sub(period.mul(step(period.sub(0.5), cell))).toVar()
@@ -85,10 +83,10 @@ const corners = (at: NV2, period: NV2, salt: NU) => {
     return { f, right, down, twist, ease, value }
 }
 
-/* Two unrelated value noises, 0–1, wrapping at `period` */
+/* Two noises, 0–1, wrapping at `period` */
 export const plainNoises = (at: NV2, period: NV2, salt: NU): NV2 => corners(at, period, salt).value
 
-/* The same noises, each as (value, slope x, slope y). */
+/* plainNoises, each as (value, slope x, slope y) */
 const slopedNoises = (at: NV2, period: NV2, salt: NU): { first: NV3, second: NV3 } => {
     const { f, right, down, twist, ease, value } = corners(at, period, salt)
     const slope = f.mul(float(1.0).sub(f)).mul(6.0).toVar()
@@ -109,12 +107,12 @@ const openPlaya = (v: LayerValues, u: PlayaUniforms, raw: NV2, uv: NV2, flat: NV
 
     const period = vec2(2.0, 1.0).mul(floor(size.add(0.5))).max(2.0).toVar()
     const { tip } = v
-    // Elevation units at a disc point, before the scroll
+    // Elevation cells at a disc point, before the scroll
     const tippedAt = (point: NV2): NV2 => tipMap(vec2(point.x.mul(c).sub(point.y.mul(s)), point.x.mul(s).add(point.y.mul(c))).mul(0.5).add(0.5), tip!).mul(size)
     // The hash wraps only one period out, and the tipped far limb reaches several
     const at = (tip ? mod(tippedAt(flat).add(vec2(u.scroll, 0.0)), period) : turned.mul(bulge).mul(0.5).add(0.5).mul(size).add(vec2(u.scroll, 0.0))).toVar()
 
-    // Tipped, the map's slopes per art pixel come from half a pixel either way (flat spans 2 across the disc)
+    // The tipped map's slopes per art pixel, from half a pixel either way; flat spans 2 across the disc
     const half = float(1.0).div(u.pixels)
     const across = tip ? tippedAt(flat.add(vec2(half, 0.0))).sub(tippedAt(flat.sub(vec2(half, 0.0)))).toVar() : null
     const down = tip ? tippedAt(flat.add(vec2(0.0, half))).sub(tippedAt(flat.sub(vec2(0.0, half)))).toVar() : null
@@ -142,7 +140,7 @@ const openPlaya = (v: LayerValues, u: PlayaUniforms, raw: NV2, uv: NV2, flat: NV
         return floor(u.swing.div(sqrt(max(power, 0.0001))).mul(4096.0).add(0.5)).div(4096.0).toVar()
     }
 
-    // Breaks up value noise's boxy basins; a whole number of waves fits the period
+    // Breaks up value noise's boxy basins; whole waves fit the period
     const sway = () => {
         const waves = max(floor(period.div(WAVE_CELLS).add(0.5)), 1.0).mul(2 * Math.PI).div(period).toVar()
         const x = at.y.mul(waves.y).add(u.sway).toVar()
@@ -155,7 +153,7 @@ const openPlaya = (v: LayerValues, u: PlayaUniforms, raw: NV2, uv: NV2, flat: NV
         return { height, chemistry, shaded: d.greaterThan(u.lightBorder1).toVar(), dark: d.greaterThan(u.lightBorder2).toVar() }
     }
 
-    /* Elevation around 0, and chemistry, whose sign splits the two brines */
+    /* Elevation around 0, and chemistry, whose sign picks the brine */
     const readHeight = () => {
         const { bent } = sway()
         const sum = vec2(0.0).toVar()
@@ -169,7 +167,7 @@ const openPlaya = (v: LayerValues, u: PlayaUniforms, raw: NV2, uv: NV2, flat: NV
         return surface(height, chemistry)
     }
 
-    /* The same, with the screen slope and its run: the elevation one art pixel covers */
+    /* readHeight, plus the screen slope and its run: the elevation one art pixel covers */
     const readRelief = () => {
         const { waves, x, y, bent } = sway()
         const land = vec3(0.0).toVar()
@@ -185,7 +183,7 @@ const openPlaya = (v: LayerValues, u: PlayaUniforms, raw: NV2, uv: NV2, flat: NV
         land.assign(straighten(land).mul(gain))
         brine.assign(straighten(brine).mul(gain))
 
-        // Salt bar where two brines would meet in one pool; mirrors readHeight
+        // The salt bar between two brines; mirrors readHeight
         const sunk = float(BAR_TOP).sub(land.x).toVar()
         const bar = float(1.0).sub(abs(brine.x).div(BAR_WIDTH)).toVar()
         If(sunk.greaterThan(0.0).and(bar.greaterThan(0.0)), () => {
@@ -208,7 +206,7 @@ const probeHash = (column: number, row: number, cells: number, salt: number): nu
     return ((h ^ h >>> 15) >>> 16) / 65536
 }
 
-/* readHeight on the CPU, before the gain and without the salt bars. `size` is whole. */
+/* Mirrors readHeight, before the gain and without the salt bars. `size` is whole. */
 export const probeElevation = (x: number, y: number, size: number, hashSeed: number, sway: number, weights: readonly number[]): number => {
     const wave = (period: number): number => Math.max(Math.round(period / WAVE_CELLS), 1) * 2 * Math.PI / period
     const ease = (f: number): number => f * f * (3 - 2 * f)
@@ -240,14 +238,14 @@ export const createPlayaMesh = (v: LayerValues, u: PlayaUniforms, paint: (playa:
 
 export const brineHeight = (u: PlayaUniforms): NF => mix(float(brineLevel(0)), brineLevel(1), u.dryness)
 
-// Share of ringHeight one shoreline takes
+// Share of ringHeight
 export const RING_WIDTH = 0.26
 
-/* Salt the brine wets or has wet: up to the highest old shoreline, and always a strip around the pools */
+/* The highest old shoreline, and always a strip around the pools */
 export const highWater = (u: PlayaUniforms): NF =>
     max(u.waterline.add(u.ringHeight.mul(u.ringCount.sub(1.0).add(RING_WIDTH))), brineHeight(u).add(0.03))
 
-/* Nearest salt-polygon border, count per elevation cell: distance in polygon widths, screen run, and a value both sides share */
+/* The nearest border of `count` polygons per elevation cell: distance in polygon widths, screen run, and a value both sides share */
 export const readPolygons = ({ at, period, toScreen }: Playa, count: NF, salt: NU) => {
     const spot = at.mul(count).toVar()
     const wrap = period.mul(count).toVar()

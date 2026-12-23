@@ -1,6 +1,6 @@
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 
-/* Characters. The Firestore rules cap a stored payload at the same length. */
+/* Characters; the Firestore rules cap a stored payload at the same length */
 export const MAX_PAYLOAD = 512
 const PAYLOAD = new RegExp(`^[0-9A-Za-z]{5,${MAX_PAYLOAD}}$`)
 
@@ -23,7 +23,7 @@ const checked = (value: number, min: number, max: number): number => {
 const withFlag = (reading: boolean, range: Stream['range']): Stream =>
     ({ reading, range, flag: (value) => range(value ? 1 : 0, 0, 1) === 1 })
 
-// Fields fill from the low bits up. A 1 above the last one marks the end, so missing and extra bits both show.
+// Low bits first; a 1 above the last field marks the end, so missing and extra bits both show
 export const createWriter = (): Stream & { finish: () => string } => {
     let bits = 0n
     let length = 0

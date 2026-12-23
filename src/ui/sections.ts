@@ -21,7 +21,6 @@ export const setupCard = (card: Element): void => {
     })
 }
 
-/* Remembers which <details class="ui-section" id="…"> elements the user closed. */
 export const setupSections = (scope: ParentNode): void => {
     const closed = readClosed()
     for (const section of scope.querySelectorAll<HTMLDetailsElement>('details.ui-section[id]')) {

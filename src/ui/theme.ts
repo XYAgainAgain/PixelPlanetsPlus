@@ -31,7 +31,7 @@ export const setupThemes = (button: HTMLButtonElement, onChange: (theme: Theme) 
         const from = active
         active = THEMES[(THEMES.indexOf(active) + 1) % THEMES.length] ?? THEMES[0]
         remember(THEME_KEY, active.id)
-        // Where the button is only Prince Peony, the new theme's name appears beside him for a moment.
+        // Shows the name beside an icon-only button for a moment
         button.toggleAttribute('data-named', true)
         clearTimeout(naming)
         naming = window.setTimeout(() => { button.removeAttribute('data-named') }, NAME_MS)

@@ -12,7 +12,7 @@ export interface CopyLinkOptions {
     /* May take a while, and fails with a message for the user. */
     readonly getLink: () => string | Promise<string>
     readonly getShortCode: (link: string) => Promise<ShortCode>
-    /* False with no short-code service, which drops the Get a Short Code button */
+    /* False drops the Get a Short Code button */
     readonly shortCodes?: boolean
 }
 
@@ -20,7 +20,7 @@ export interface CopyLinkOptions {
 type NoteState = 'waiting' | 'copied' | 'refused' | 'broken' | 'working' | 'short' | 'short-refused' | 'failed' | 'failed-refused'
 
 const FADE = 8000
-// Long enough that a link that is ready at once shows no waiting note
+// Long enough that an instant link shows no waiting note
 const PATIENCE = 120
 // Chromium can hold a copy open behind a permission prompt; after this long the note shows the link
 const COPY_LIMIT = 1500
@@ -45,7 +45,7 @@ const copyByCommand = (text: string): boolean => {
     }
 }
 
-/* Resolves to whether the text reached the clipboard, and writes nothing once current() is false. Safari allows a slow copy only when the write starts inside the click. */
+/* Writes nothing once current() is false. Safari allows a slow copy only when the write starts inside the click. */
 const copyWhenReady = async (text: Promise<string>, current: () => boolean): Promise<boolean> => {
     const blob = text.then((ready) => {
         if (!current()) throw new Error('A newer copy took over.')
@@ -68,7 +68,7 @@ const copyWhenReady = async (text: Promise<string>, current: () => boolean): Pro
     }
 }
 
-/* Like copyWhenReady, but false when the browser sits on the copy; onLate runs if it then goes through after all. */
+/* False when the browser sits on the copy; onLate runs if it goes through after all */
 const copyOrGiveUp = async (text: Promise<string>, current: () => boolean, onLate: () => void): Promise<boolean> => {
     const copying = copyWhenReady(text, current)
     const limit = text.then(() => new Promise<null>((resolve) => { setTimeout(resolve, COPY_LIMIT, null) }))
@@ -119,7 +119,6 @@ export const setupCopyLink = ({ button, note, getLink, getShortCode, shortCodes 
         }
         if (!note.matches(':popover-open')) note.showPopover()
         placeBeside(note, button, 'below')
-        // The button that was pressed is often one that this state hides.
         if (hadFocus && !focused?.checkVisibility()) part(note, 'close', HTMLButtonElement).focus()
         announce(spoken.join(' '))
         fadeLater()

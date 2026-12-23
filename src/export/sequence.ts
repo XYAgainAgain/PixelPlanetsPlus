@@ -41,7 +41,7 @@ export const exportPngSequence: ExportRunner = async (request, options): Promise
             const frame = await session.renderFrame(phases[index]!, { requestId: request.id, signal: options.signal })
             await encoding
             encoding = encodeFrame(index, upscaleFrame(frame, scale, backdrop, chromaticOffset))
-            // Awaited above or below; this only stops an unhandled rejection when a render fails first.
+            // Stops an unhandled rejection when a render fails first
             encoding.catch(() => {})
         }
         await encoding

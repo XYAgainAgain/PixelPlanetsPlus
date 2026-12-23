@@ -7,10 +7,9 @@ import { DEFAULT_GAS, seededGasColors } from './gasGiantSpec'
 
 export const gasGiantMetadata = PLANETS.gasGiant1
 
-// Live units per turn; it divides the live wrap of 1,000.
+// Live units per turn; must divide the live wrap of 1,000
 export const GAS_GIANT_SPAN = 20
 
-// Every knob is a uniform, so Scale and Detail never ask for a rebuild.
 const steadyTuning = (): LayerTuning => ({ layers: gasGiantMetadata.layers, setSeed: () => false, set: () => false })
 
 export const createGasGiantUniforms = () => ({ ...createGasUniforms(), tuning: steadyTuning() })
@@ -18,8 +17,7 @@ export type GasGiantUniforms = GasUniforms & { tuning: LayerTuning }
 
 export const reseedGasGiant = (u: GasGiantUniforms, rootSeed: number): void => { reseedGas(u, rootSeed) }
 
-// Wrapped before the 2π, so phase 1 draws exactly what phase 0 does. Pivot is a share of a turn.
-// Negated: a rising phase slides the near side left, as on every type.
+// Wrapped before the 2π, so phase 1 matches phase 0 to the bit; negated like every type. Pivot is a share of a turn.
 const turnAt = (turns: number, pivot: number): number => {
     const turned = -(pivot === 0 ? turns : turns + pivot)
     return (turned - Math.floor(turned)) * 2 * Math.PI
@@ -34,7 +32,7 @@ export const createGasGiant = () => {
     return {
         uniforms,
         buildLayers: () => [createGasCloudsLayer(uniforms)],
-        // The rim at the center travels π quad widths per turn.
+        // The disc's middle travels π quad widths per turn
         phasePerQuad: () => -GAS_GIANT_SPAN / Math.PI,
         spinsRigid: true,
         cover: { uniform: uniforms.coverThreshold, forSeed: SEEDED_COVERS.gasGiant1 },

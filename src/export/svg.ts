@@ -39,7 +39,7 @@ export const exportCompositeSvg = async (
     try {
         let settle: ((response: SvgWorkerResponse) => void) | null = null
         let fail: ((reason: unknown) => void) | null = null
-        // A worker that fails to load reports before the first call waits, so the failure is kept for it.
+        // A worker that fails to load reports before the first call waits.
         let failure: unknown = null
         const next = (): Promise<SvgWorkerResponse> => new Promise((resolve, reject) => {
             if (failure) reject(failure)

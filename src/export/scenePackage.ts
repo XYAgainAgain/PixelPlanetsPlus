@@ -54,7 +54,7 @@ export const exportScenePackage: ExportRunner = async (request, options) => {
                 data: await encodePass(request, pass.mode === 'background' ? null : body, pass.mode, options, usesBackdrop ? backdrop : null, placement),
             })
         }
-        // Recombining the passes reproduces the composite only before its post effects, so say which ran.
+        // Recombined passes match the composite only before its post effects.
         const chromaticAberration = effectiveChromaticAberration(request.recipe, request.recipe.canvas.width)
         const scene = chromaticAberration > 0
             ? { ...request.recipe, postEffects: { chromaticAberration: { offsetPixels: chromaticAberration, appliedTo: ['composite.png'] } } }

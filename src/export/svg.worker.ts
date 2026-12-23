@@ -5,7 +5,7 @@ type Request =
     | { type: 'band', rows: Uint8ClampedArray, rowCount: number }
     | { type: 'finish', title: string }
 
-// `atLeast` marks a size proven only as a lower bound, from rows read so far.
+// `atLeast` marks a lower bound
 export type SvgWorkerResponse =
     | { type: 'ready' }
     | { type: 'too-big', bytes: number, atLeast: boolean }

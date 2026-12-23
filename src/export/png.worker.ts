@@ -35,7 +35,7 @@ const reply = (message: PngResponse, transfer: Transferable[] = []): void => {
     self.postMessage(message, { transfer })
 }
 
-/* None keeps repeated colors matchable and Up suits near-repeat rows; the smallest-residual pick of all five is slower and makes larger sprites. */
+/* None keeps repeated colors matchable, and Up suits near-repeat rows; trying all five is slower and makes larger sprites. */
 const UP_MAX_CHANGED = 0.02
 
 const filterRow = (row: Uint32Array, target: Uint8Array): void => {

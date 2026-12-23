@@ -1,14 +1,17 @@
-/* Free of three.js, so the link codec can share it. */
+/* Free of three.js, so the link codec can share it */
 import { createRng, deriveSeed } from '../../rng'
+import { followDisk, seededDisk, wearsDisk, type DiskLookId } from '../disk/spec'
 import { toLch } from '../oklch'
 import { seededGiant } from '../planets/gasGiantSpec'
 import { MAX_RINGS, RING_LIMITS, hundredths } from '../settings'
+import { SEEDED_STAR, settingsOf, starOf, type StarChoice } from '../star/choice'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../values'
 import {
-    CURVED_KEYS, CURVES, HOST_RADIUS, MATCH_PLANET_SPEED, RING_UNITS, isRocky, outerEdge, ringFrameCells, ringsFit, seededRingColors,
-    type CurvedKey, type RingSpec, type StyleId,
+    CURVED_KEYS, CURVES, HOST_RADIUS, MATCH_PLANET_SPEED, RING_UNITS, isDisk, isRocky, outerEdge, ringFrameCells, ringsFit, sameRing, seededRingColors,
+    type CurvedKey, type DiskRing, type RingSpec, type StyleId as AnyStyle,
 } from './spec'
 
+type StyleId = Exclude<AnyStyle, 'disk'>
 type Template = Pick<RingSpec, Exclude<CurvedKey, 'speed'> | 'pitch'>
 const TEMPLATES: Record<StyleId, readonly Template[]> = {
     classic: [{ distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714, detail: 0.5, pitch: 10 }],
@@ -36,7 +39,7 @@ const STYLE_ODDS: Partial<Record<PlanetTypeId, Odds>> = {
     gasGiant1: GIANT_ODDS, legacyGasGiant: GIANT_ODDS, legacyRingedGasGiant: GIANT_ODDS,
     iceWorld: ICY_ODDS, noAtmosphere: ROCKY_ODDS, lavaWorld: ROCKY_ODDS, terranDry: ROCKY_ODDS,
 }
-// Shares of a ringed Gas Giant's seeds, except CROSSED: a share of the sets with two or more rings
+// Shares of a ringed Gas Giant's seeds; CROSSED is of its sets with two or more rings
 const TWO_RINGS = 1 / 4
 const THREE_RINGS = 1 / 12
 const CROSSED = 1 / 6
@@ -44,7 +47,7 @@ const CROSSED = 1 / 6
 const RINGED = 1 / 8
 
 export const SEEDED_FIT = { pixels: 2048, cells: 8192 } as const
-// Slider positions a seeded value may stray from its template's
+// Slider positions a value may stray from its template's
 const SPREAD: Record<Exclude<CurvedKey, 'speed'>, number> = { distance: 70, width: 80, thickness: 40, density: 90, scale: 70, detail: 140 }
 
 const pickStyle = (odds: Odds, roll: number): StyleId => {
@@ -53,21 +56,19 @@ const pickStyle = (odds: Odds, roll: number): StyleId => {
     return (styles.find(([, weight]) => (left -= weight) < 0) ?? styles[0]!)[0]
 }
 
-// Blue to cyan, in OKLCH degrees
+// Cyan to blue, in OKLCH degrees
 const isIcy = ([, light]: RingSpec['colors']): boolean => {
     const [, , hue] = toLch(light)
     return hue > 180 && hue < 285
 }
 
-/* Narrowed until the frame fits the texture ceiling at the most Pixels */
 const fitted = (ring: RingSpec): RingSpec => {
     let width = CURVES.width.place(ring.width)
     while (width > 10 && ringFrameCells({ ...ring, width: CURVES.width.read(width) }, SEEDED_FIT.pixels) > SEEDED_FIT.cells) width -= 10
     return { ...ring, width: CURVES.width.read(width) }
 }
 
-/* `index` is the ring's place in the planet's set, which shares one set of colors.
-   `kept` is the ring being rerolled: a ring locked to the equator keeps its pitch, which the lock may leave to the planet. */
+/* `index` is the ring's place in the planet's set. A `kept` equatorial ring keeps its stored pitch. */
 export const seededRing = (
     seed: number, index: number, palette: readonly string[], type: PlanetTypeId, kept?: Pick<RingSpec, 'equatorial' | 'pitch' | 'on' | 'shadow'>,
 ): RingSpec => {
@@ -105,8 +106,35 @@ const ringCount = (type: PlanetTypeId, seed: number): number => {
     return Math.min(MAX_RINGS, roll < THREE_RINGS ? 3 : roll < THREE_RINGS + TWO_RINGS ? 2 : 1)
 }
 
+/* Whether a tip near 0 shrinks a ring to a hairline. tipWithDisk covers a star's Disk. */
+export const ridesEquator = (type: PlanetTypeId, rings: readonly RingSpec[]): boolean =>
+    rings.some((ring) => ring.equatorial && !(type === 'star' && isDisk(ring)))
+
+export const starDisk = (seed: number, choice: StarChoice = SEEDED_STAR, look?: DiskLookId): { readonly worn: boolean, readonly ring: DiskRing } => {
+    const star = starOf(seed, choice)
+    const { preset } = settingsOf(seed, choice)
+    return { worn: wearsDisk(star, preset), ring: seededDisk(seed, { kind: star.kind, look: look ?? (typeof preset?.disk === 'string' ? preset.disk : undefined) }) }
+}
+/* The seed's Disk, whether or not the seed puts one on */
+export const standingDisk = (type: PlanetTypeId, seed: number, palette: readonly string[], star?: StarChoice, look?: DiskLookId): DiskRing =>
+    type === 'star' ? starDisk(seed, star, look).ring : seededDisk(seed, { colors: seededRingColors(seed, palette), ...(look && { look }) })
+/* Across a class change, an untouched Disk comes and goes, and one that stays has its unmoved values follow */
+export const followStarDisk = (seed: number, from: StarChoice, to: StarChoice, rings: readonly RingSpec[], touched: (ring: RingSpec) => boolean = () => false): readonly RingSpec[] => {
+    const [before, after] = [starDisk(seed, from), starDisk(seed, to)]
+    const disk = rings.find(isDisk)
+    if (!disk) return before.worn || !after.worn || rings.length === MAX_RINGS ? rings : [...rings, after.ring]
+    if (before.worn && !after.worn && !touched(disk) && sameRing(disk, before.ring)) return rings.filter((ring) => ring !== disk)
+    const look = disk.disk.look === before.ring.disk.look ? undefined : disk.disk.look
+    const followed = followDisk(disk, starDisk(seed, from, look).ring, starDisk(seed, to, look).ring)
+    return sameRing(followed, disk) ? rings : rings.map((ring) => ring === disk ? followed : ring)
+}
+
 /* Inside out. Legacy types get none, so they open as their originals. */
-export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly string[]): readonly RingSpec[] => {
+export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly string[], star?: StarChoice): readonly RingSpec[] => {
+    if (type === 'star') {
+        const { worn, ring } = starDisk(seed, star)
+        return worn ? [ring] : []
+    }
     const count = ringCount(type, seed)
     const rolled = Array.from({ length: count }, (_, index) => seededRing(seed, index, palette, type))
     if (count < 2) return rolled

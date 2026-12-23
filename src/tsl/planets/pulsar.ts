@@ -5,6 +5,7 @@ import {
 import { bodyFrameCells } from '../../export/layout'
 import { buildFailed } from '../../gpu'
 import { Color } from '../../palette'
+import { calm, calmChanges } from '../calm'
 import { DEFAULT_KNOBS, type LayerTuning, type PlanetKnobs } from '../knobs'
 import { createBeamLayer, createPulsarLayer, createPulsarUniforms, writePulsar } from '../pulsar/body'
 import { MOST_ARCS, MOST_LINES, buildArcs, buildField } from '../pulsar/field'
@@ -16,30 +17,19 @@ import { PLANETS } from '../values'
 
 export const pulsarMetadata = PLANETS.pulsar
 
-// Times a spark runs its stroke in one loop
+// Per loop
 const SPARK_RUNS = 3
-// The body's quad, in body widths
 const BODY_SCALE = 2
-// Texels a side: the live view's cap, 128 MiB of bake at full size. Export preflight counts it from the metadata.
+// Texels a side, the live view's cap; a bake takes 128 MiB there
 const BAKE_LIMIT = pulsarMetadata.beamBake.largestSide
 
 const TUNING: LayerTuning = { layers: pulsarMetadata.layers, setSeed: () => false, set: () => false }
 
-// Each change of the system's reduced-motion setting, so a paused live view redraws
-let calmChanges = 0
-let reducedMotion: MediaQueryList | null | undefined
-const calm = (): boolean => {
-    if (reducedMotion === undefined) {
-        reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
-        reducedMotion?.addEventListener('change', () => { calmChanges += 1 })
-    }
-    return reducedMotion?.matches ?? false
-}
 type Clock = { live: true, seconds: number } | { live: false, phase: number }
 
 export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise<void>) => void, bakeLimit = BAKE_LIMIT) => {
     const u = createPulsarUniforms()
-    // Radians, negated like every tilt uniform (tiltRadians in export/layout.ts)
+    // Radians, negated like every tilt uniform
     const rotation = { value: 0 }
     const uniforms = { pixels: u.pixels, rotation, ditherMode: u.ditherMode, tuning: TUNING, colors: u.colors }
     const targets = [0, 1].map(() => {
@@ -66,10 +56,8 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     let built = ''
     let baked = ''
     let bakedBy: WebGPURenderer | null = null
-    // Per renderer: whether the bake's pipelines are built, so the live view never waits on them
     const bakeBuilds = new WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>()
 
-    // Base quads: twice the farthest the beams reach
     const extent = (): number => 2 * pulsarReach(knobs)
     const shown = (): PulsarSpec => {
         const posed = { ...knobs, tip: planetKnobs.tip, roll: Math.round(-rotation.value * 180 / Math.PI * 1e6) / 1e6 + 0, pivot: planetKnobs.pivot }
@@ -78,7 +66,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     const hertz = (): number => shown().spin
     const fraction = (value: number): number => value - Math.floor(value)
 
-    /* The picture's exposure and where the field stands in its loop, 0–1. A still at phase p is the live view at p seconds. */
+    /* `phase` is 0–1. A still at phase p is the live view at p seconds. */
     const moment = (timing: FrameTiming | undefined): { exposure: Exposure, phase: number } => {
         const spec = shown()
         if (clock.live || !timing) {
@@ -113,7 +101,6 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         }
     }
 
-    /* Builds the bake's pipelines in the background; true once they are ready. */
     const bakeReady = (renderer: WebGPURenderer, camera: Camera, scene: Object3D): boolean => {
         const state = bakeBuilds.get(renderer)
         if (state) return state === 'ready'
@@ -130,7 +117,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
                 mesh.visible = false
                 return build
             })
-            // Not Promise.all: the shared hold must outlast every beam's compile, even after one rejects.
+            // Not Promise.all: the hold must outlast every compile, even after one rejects
             const done = Promise.allSettled(builds).then((results) => {
                 bakeBuilds.set(renderer, results.every((result) => result.status === 'fulfilled' && !result.value) ? 'ready' : 'failed')
             })
@@ -146,7 +133,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         renderer: WebGPURenderer, camera: Camera, side: number, timing?: FrameTiming, live?: boolean, windowCells?: number,
     ): void => {
         const pixels = u.pixels.value
-        const fullCells = bodyFrameCells(pulsarMetadata, pixels, planetKnobs)
+        const fullCells = bodyFrameCells(pulsarMetadata, pixels, planetKnobs, seed)
         const frame = fullCells / Math.max(1, pixels)
         u.frame.value = frame
         const cells = windowCells ?? fullCells
@@ -170,7 +157,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
 
         let scene: Object3D = layer
         while (scene.parent) scene = scene.parent
-        // Exports never wait on a build; their pipelines build inside render(), under the export's error scopes.
+        // Exports build inside render(), under the export's error scopes
         const wanted = exposure.whole && (tiled ? fullCells : side) <= bakeLimit && layer.visible && floatTargets(renderer)
             && (!clock.live || bakeReady(renderer, camera, scene))
         u.beamsBaked.value = wanted ? 1 : 0
@@ -184,7 +171,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
             side, cells, frame, pixels, u.ditherMode.value, u.samples.value, u.beamPoses.value, u.beamSteps.value, u.star.value, u.beamLength.value,
             u.beamFoot.value, u.beamSpread.value, u.flare.value, ...magnetic,
         ].join()
-        // An export bake is judged only by its frame's error scopes, so it is never reused.
+        // An export's bake is judged only by its frame's error scopes, so it is never reused
         if (bakeKey === baked && bakedBy === renderer && clock.live) return
         bake(renderer, camera, scene, side)
         baked = bakeKey
@@ -203,7 +190,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         phasePerQuad: () => -1 / extent() / hertz(),
         phasePerTurn: () => 1 / hertz(),
         spinsRigid: true,
-        revision: () => calmChanges,
+        revision: calmChanges,
         paletteForSeed: (next: number) => seededColors(next).map((hex) => Color.fromHex(hex)),
         onKnobs: (next: PlanetKnobs) => {
             planetKnobs = next

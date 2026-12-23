@@ -113,7 +113,6 @@ body {
   text-align: center;
 }
 
-/* Only where the bar collapses; opens the rest of it */
 #zoom-toggle {
   display: none;
 }
@@ -152,7 +151,7 @@ body {
   background: var(--color-danger-deep);
 }
 
-/* The OG GUI's RGB shift for the wordmark; the stage splits its colors as it draws */
+/* Wordmark only; liveView.ts and background.ts split the stage's colors */
 h1 {
   filter: url('#chromatic-aberration-text');
 }
@@ -174,7 +173,7 @@ body.ca-off h1 {
   block-size: 100%;
 }
 
-/* Sized by JS; centered so its longer side covers the stage both ways */
+/* Sized in background.ts */
 #star-layer {
   inset: 50% auto auto 50%;
   z-index: 0;
@@ -182,7 +181,6 @@ body.ca-off h1 {
   pointer-events: none;
 }
 
-/* The head, export footer, and Phosphor scanlines stay put while .panel-scroll scrolls (see the 30rem rule) */
 .editor-panel {
   display: flex;
   min-inline-size: 0;
@@ -266,7 +264,6 @@ body.ca-off h1 {
   }
 }
 
-/* A tight row shortens the theme button to its square, then Copy Link to its icon */
 @container (width < 27rem) {
   #theme {
     inline-size: 1.75rem;
@@ -365,7 +362,6 @@ body.ca-off h1 {
   flex-basis: auto;
 }
 
-/* The workspace covers the stage; its footer sits under the panel's scroll */
 .export-workspace {
   position: absolute;
   inset: 0;
@@ -439,7 +435,6 @@ body.ca-off h1 {
   }
 }
 
-/* Grab area at the planet's center; the dashed box shows while in use */
 .export-body-handle {
   z-index: 3;
   inline-size: var(--export-body-handle-size, 3rem);
@@ -465,7 +460,6 @@ body.ca-off h1 {
   }
 }
 
-/* Over a small planet the badge opens into a frame, under the planet's handle */
 .export-light-handle {
   z-index: 4;
   --ring: max(2rem, var(--export-light-handle-size, 0px));
@@ -585,7 +579,7 @@ body.ca-off h1 {
   }
 }
 
-/* Phones and narrow windows at 200%: stage on top, panel scrolls under it */
+/* Phones and narrow windows at 200% zoom */
 @media (width < 58rem) {
   .editor {
     grid-template: var(--layout-stage-block) minmax(0, 1fr) / minmax(0, 1fr);
@@ -638,7 +632,7 @@ body.ca-off h1 {
   }
 }
 
-/* Short and wide (phone on its side, zoomed laptop): a stage on top leaves no room to scroll */
+/* Phone on its side or a zoomed laptop: a stage on top leaves no room to scroll */
 @media (width >= 36rem) and (width < 58rem) and (height < 34rem) {
   .editor {
     --side-panel: var(--layout-panel-inline-short);
@@ -665,7 +659,6 @@ body.ca-off h1 {
   }
 }
 
-/* Pressing the open tab tucks a stacked panel down to its tab row, plus Export's footer */
 @media (width < 36rem), (width < 58rem) and (height >= 34rem) {
   .editor:has(> [data-tucked]) {
     grid-template-rows: minmax(0, 1fr) auto;
@@ -790,7 +783,7 @@ body.ca-off h1 {
   }
 }
 
-/* Keyboard up: the panel scrolls as one; excludes the deep-zoom conditions below, which scroll the page */
+/* Keyboard up: the panel scrolls as one. Excludes the deep-zoom conditions below. */
 @media (width < 58rem) and (height < 30rem) and (not ((width < 36rem) and (height < 18rem))) and (not ((width < 36rem) and (height < 26rem) and (pointer: fine))) {
   .editor-panel {
     overflow: hidden auto;

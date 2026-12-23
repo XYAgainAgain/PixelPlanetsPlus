@@ -15,7 +15,7 @@ describe('live body target', () => {
     it('uses the export frame exactly for every type, so live and exported pixels line up', () => {
         for (const type of Object.keys(PLANETS) as PlanetTypeId[]) {
             for (const pixels of [12, 100, 137]) {
-                expect(liveTargetSide(bodyFrameCells(PLANETS[type], pixels), 2048)).toBe(canonicalFrameSize(type, pixels))
+                expect(liveTargetSide(bodyFrameCells(PLANETS[type], pixels, undefined, 1), 2048)).toBe(canonicalFrameSize(type, pixels, undefined, 1))
             }
         }
     })
@@ -25,7 +25,7 @@ describe('live body target', () => {
             // Reach-framed bodies size by what they draw; the quad is only an upper bound.
             if (metadata.reachFrame) continue
             const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
-            expect(bodyFrameExtent(metadata, 100)).toBeGreaterThanOrEqual(largest)
+            expect(bodyFrameExtent(metadata, 100, undefined, 1)).toBeGreaterThanOrEqual(largest)
         }
     })
 

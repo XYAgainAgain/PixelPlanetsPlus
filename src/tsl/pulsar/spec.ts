@@ -15,7 +15,6 @@ export const SLOTS = [
 ] as const
 export type Colors = readonly string[]
 
-/* Shares run 0–1 */
 export interface PulsarKnobs {
     readonly style: StyleId
     // Hz
@@ -39,7 +38,7 @@ export interface PulsarKnobs {
 
 export type NumberKnob = Exclude<keyof PulsarKnobs, 'style'>
 
-/* The pose store's values, in degrees: roll is the Tilt, tip leans the spin axis toward the viewer, and pivot turns the star. */
+/* Degrees: roll is the Tilt slider, and tip leans the spin axis toward the viewer */
 export interface PulsarPose {
     readonly tip: number
     readonly roll: number
@@ -71,7 +70,7 @@ export const UNITS: Readonly<Record<NumberKnob, number>> = {
     beamWidth: 1, beamLength: 100, grain: 100, star: 1000, pulse: 100,
 }
 
-/* To link precision, inside the range; + 0 drops a negative zero */
+/* + 0 drops a negative zero */
 export const snapKnob = (key: NumberKnob, value: number): number => {
     const [low, high] = RANGES[key]
     return Math.min(high, Math.max(low, Math.round(value * UNITS[key]) / UNITS[key])) + 0
@@ -86,7 +85,6 @@ export const beamLengthOf = (spec: PulsarKnobs): number => spec.star + spec.beam
 const reachOf = (length: number): number => Math.max(FIELD_REACH, length / Math.sqrt(1 - (length / EYE) ** 2) + 0.02)
 export const pulsarReach = (spec: PulsarKnobs): number => reachOf(beamLengthOf(spec))
 
-// Logarithmic: equal travel is an equal ratio of speeds
 const [SLOWEST, FASTEST] = RANGES.spin
 const SPIN_STEPS = 1000
 export const hertzAt = (position: number): number => {
@@ -95,7 +93,7 @@ export const hertzAt = (position: number): number => {
     return snapKnob('spin', Math.round(hertz / digits) * digits)
 }
 export const spinPosition = (hertz: number): number => Math.round(SPIN_STEPS * Math.log(hertz / SLOWEST) / Math.log(FASTEST / SLOWEST))
-/* The next rate above (`way` 1) or below (−1); neighboring positions often round alike */
+/* Neighboring positions often round to the same rate */
 export const stepHertz = (hertz: number, way: 1 | -1): number => {
     for (let position = spinPosition(hertz) + way; position >= 0 && position <= SPIN_STEPS; position += way) {
         const next = hertzAt(position)
@@ -103,14 +101,12 @@ export const stepHertz = (hertz: number, way: 1 | -1): number => {
     }
     return hertz
 }
-/* Padded to the two significant digits the slider writes */
 export const showHertz = (hertz: number): string => {
     const stored = Math.round(hertz * UNITS.spin) / UNITS.spin
     const shown = stored.toLocaleString('en-US', { minimumFractionDigits: stored < 1 ? 2 : stored < 10 ? 1 : 0, maximumFractionDigits: 2 })
     return `${shown} Hz, ${Math.round(stored * 60).toLocaleString('en-US')} RPM`
 }
 
-/* The field's outer edge is `size`, and a thick tube closes the ring's hole. */
 export const tubeOf = ({ size, thickness }: PulsarKnobs): { ring: number, tube: number } => {
     const share = 0.12 + 0.87 * thickness
     const ring = size / (1 + share)
@@ -132,7 +128,6 @@ const oklch = (light: number, chroma: number, hue: number): string => {
 }
 
 const toward = (hue: number, target: number, share: number): number => hue + (((target - hue) % 360 + 540) % 360 - 180) * share
-/* Deep steps lean toward blue and violet, as pixel-art shadows do */
 export const schemeOf = (star: number, beam: number, field: number, vivid = 1): Colors => [
     oklch(0.985, 0.02, star),
     oklch(0.89, 0.09 * vivid, star),
@@ -159,7 +154,6 @@ export const COLOR_SETS = {
 } as const satisfies Record<string, { label: string, colors: Colors }>
 export type ColorSetId = keyof typeof COLOR_SETS
 
-/* Any 0–1 source works, so a seed and Random Palette pick the same way */
 export const randomScheme = (next: () => number): Colors => {
     const star = next() * 360
     const beam = star + (next() - 0.5) * 70
@@ -174,7 +168,6 @@ export const DEFAULT_PULSAR: PulsarKnobs = {
     beamWidth: 12, beamLength: 0.6, grain: 0.5, star: 0.11, pulse: 0.7,
 }
 
-// Its tip and roll are pose values, which lookOf hands back beside the knobs.
 const BASE: PulsarKnobs & Pick<PulsarPose, 'tip' | 'roll'> = {
     style: 'plasma', spin: 1, lean: 40, tip: 18, roll: 0, field: 0.6, size: 0.5, thickness: 0.8, twist: 0, arcs: 0.4,
     beamWidth: 14, beamLength: 0.9, grain: 0.5, star: 0.12, pulse: 0.6,
@@ -203,24 +196,22 @@ export interface PulsarLook {
     readonly seed: number
     readonly colors: Colors
     readonly knobs: PulsarKnobs
-    // Degrees, for the pose store: tip is Tip, roll is Tilt
+    // Degrees
     readonly tip: number
     readonly roll: number
 }
 
 const split = ({ tip, roll, ...knobs }: PulsarKnobs & Pick<PulsarPose, 'tip' | 'roll'>): Omit<PulsarLook, 'seed' | 'colors'> => ({ knobs, tip, roll })
 
-/* Knobs a look leaves out come from BASE. */
 export const lookOf = (name: LookName): PulsarLook => {
     const { seed, colors, knobs } = LOOKS[name]
     return { seed, colors, ...split({ ...BASE, ...knobs }) }
 }
 
-/* Starts at a named look and strays a little from each of its values, so every seed looks picked on purpose. */
 export const seededPulsarLook = (seed: number): Omit<PulsarLook, 'seed' | 'colors'> => {
     const rng = createRng(deriveSeed(seed, 71)).next
     const spread = (amount: number): number => (rng() * 2 - 1) * amount
-    // Its long-exposure cones hide the star, so it comes up less often.
+    // Its long-exposure cones hide the star, so it comes up less often
     const weight = (name: LookName): number => name === 'Millisecond Pulsar' ? 0.4 : 1
     let pick = rng() * LOOK_NAMES.reduce((sum, name) => sum + weight(name), 0)
     const picked = lookOf(LOOK_NAMES.find((name) => (pick -= weight(name)) < 0) ?? LOOK_NAMES[0]!)

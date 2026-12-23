@@ -61,7 +61,7 @@ let unhooked = false
 export const buildFailed = (renderer: WebGPURenderer, material: object): boolean =>
     failures.get(renderer)?.has(material) ?? false
 
-/* Call the returned close in the same turn as the watched work: it resolves with the first error message, or null (always null on WebGL). */
+/* Close in the same turn as the watched work; resolves with the first error, always null on WebGL. */
 export const watchGpuErrors = (renderer: WebGPURenderer): (() => Promise<string | null>) => {
     const device = (renderer.backend as unknown as { device?: ErrorScopes }).device
     if (!device) return () => Promise.resolve(null)
@@ -203,7 +203,7 @@ export const watchDeviceLoss = (renderer: WebGPURenderer): void => {
     watches.set(renderer, watch)
 }
 
-/* Assigning onDeviceLost directly stops deviceLoss() from rejecting; this adds a handler beside it. */
+/* Assigning onDeviceLost directly stops deviceLoss() from rejecting. */
 export const onDeviceLoss = (renderer: WebGPURenderer, handler: (info: DeviceLostInfo) => void): () => void => {
     if (!watches.has(renderer)) watchDeviceLoss(renderer)
     const { handlers } = watches.get(renderer)!
@@ -239,7 +239,7 @@ export class GpuLostError extends Error {
     }
 }
 
-/* Consumers keep separate scenes and targets, take the queue for every render-plus-readback, and treat an aborted `lost` as a dead generation. */
+/* Consumers keep separate scenes and targets, take the queue for every render and readback, and stop once `lost` aborts. */
 export interface GpuContext {
     readonly renderer: WebGPURenderer
     readonly backend: GpuBackend
@@ -268,12 +268,11 @@ export const createGpuContext = (
             lost: lost.signal,
             textureLimit: readTextureLimit(renderer),
         },
-        // Aborts `lost`, which rejects in-flight exports with GpuLostError
         markLost: () => { lost.abort(new GpuLostError()) },
     }
 }
 
-/* Firefox before 155 hangs its GPU process when a WebGPU canvas reconfigures on resize (Bugzilla 2045240, 2060449). ?backend= overrides. */
+/* Firefox before 155 hangs its GPU process when a WebGPU canvas resizes (Bugzilla 2045240, 2060449). */
 export const FIREFOX_WEBGPU_FLOOR = 155
 
 export interface BackendRoute {

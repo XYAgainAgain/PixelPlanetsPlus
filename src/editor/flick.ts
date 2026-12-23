@@ -4,7 +4,7 @@ export type Pace = readonly [x: number, y: number]
 // A slower hand places the body, and a faster one throws only the speed it has above this.
 const PLACING = 2.5
 const FASTEST = 10
-// Seconds of the drag, up to the release, that set the throw
+// Seconds before the release that set the throw
 const WATCHED = 0.05
 // Seconds for a coast to lose 63% of its speed
 export const COAST = 0.3

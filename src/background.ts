@@ -186,7 +186,7 @@ export const createBackground = (
             return
         }
         const shift = CHROMATIC_ABERRATION_FRACTION * stageWidth / displaySize * side
-        // Cut the gradient out under the stars first; adding onto it would wash them out.
+        // Adding onto the gradient would wash the stars out.
         backdropContext.globalCompositeOperation = 'destination-out'
         backdropContext.drawImage(starRaster, 0, 0, side, side)
         backdropContext.globalCompositeOperation = 'lighter'
