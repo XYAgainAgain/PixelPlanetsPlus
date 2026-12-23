@@ -114,8 +114,8 @@
                                     <p data-show="working">Getting a code…</p>
                                     <p data-show="short">Short link copied! The code is:</p>
                                     <p data-show="short-refused">Here's your code and its link:</p>
-                                    <p data-show="failed">No short code right now, sorry. Your full link is still copied.</p>
-                                    <p data-show="failed-refused">No short code right now, sorry. Here's the full link:</p>
+                                    <p data-show="failed"><span data-part="reason">No short code right now, sorry.</span> Your full link is still copied.</p>
+                                    <p data-show="failed-refused"><span data-part="reason">No short code right now, sorry.</span> Here's the full link:</p>
                                 </div>
                                 <button type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-part="close" aria-label="Close"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
                             </div>
@@ -1360,7 +1360,7 @@
                                     <div class="grid grid-cols-2 gap-2">
                                         <div class="ui-field">
                                             <label class="ui-label" for="export-frames">Frames</label>
-                                            <input id="export-frames" class="ui-input ui-input--number" type="number" min="1" step="1" value="64" inputmode="numeric" autocomplete="off">
+                                            <input id="export-frames" class="ui-input ui-input--number" type="number" min="1" step="1" value="60" inputmode="numeric" autocomplete="off">
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="export-columns">Columns</label>

@@ -8,6 +8,9 @@ const TIMEOUT = 8000
 /* An address can carry any number of bare words, and each one costs a read. */
 export const MAX_TRIES = 3
 const COLLECTION = 's'
+/* Codes one account may make in a window. The database rules enforce both numbers. */
+export const ALLOWANCE = 20
+const WINDOW = 24 * 60 * 60 * 1000
 
 export type ShortCodeFailure =
     | 'invalid-code'
@@ -18,6 +21,7 @@ export type ShortCodeFailure =
     | 'refused'
     | 'mismatch'
     | 'taken'
+    | 'allowance'
     // Usually a page that is neither https nor localhost, where browsers leave out crypto.subtle
     | 'no-hashing'
 
@@ -33,7 +37,14 @@ export interface ShortCodeOptions {
     /* Called on each use, because reading localStorage throws where it is blocked. */
     storage?: () => Pick<Storage, 'getItem' | 'setItem'>
     origin?: string
+    /* Goes before each sign-in host name. The Auth emulator serves both hosts as paths. */
+    authPrefix?: string
 }
+
+interface Maker { uid: string, idToken: string }
+interface Answer { status: number, body: unknown }
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 const fail = (reason: ShortCodeFailure): { ok: false, reason: ShortCodeFailure } => ({ ok: false, reason })
 
@@ -67,14 +78,16 @@ const tryFullCode = async (payload: string): Promise<string | null> => {
 }
 
 export const createShortCodes = ({
-    projectId, apiKey, opens, fetch = globalThis.fetch.bind(globalThis), storage = () => localStorage, origin = 'https://firestore.googleapis.com',
+    projectId, apiKey, opens, fetch = globalThis.fetch.bind(globalThis), storage = () => localStorage,
+    origin = 'https://firestore.googleapis.com', authPrefix = 'https://',
 }: ShortCodeOptions) => {
-    const collection = `${origin}/v1/projects/${projectId}/databases/(default)/documents/${COLLECTION}`
+    const documents = `projects/${projectId}/databases/(default)/documents`
     const key = `key=${encodeURIComponent(apiKey)}`
     // Scoped to the database, so a code saved in one project never answers for another.
     const scope = `ppp:${origin}/${projectId}:`
     const codeEntry = `${scope}code:`
     const payloadEntry = `${scope}payload:`
+    const makerEntry = `${scope}maker`
 
     const recall = (entry: string): string | null => {
         try {
@@ -83,14 +96,17 @@ export const createShortCodes = ({
             return null
         }
     }
-    const remember = (code: string, payload: string): void => {
+    const store = (entry: string, value: string): void => {
         try {
-            storage().setItem(codeEntry + code, payload)
-            storage().setItem(payloadEntry + payload, code)
+            storage().setItem(entry, value)
         } catch { /* blocked or full */ }
     }
+    const remember = (code: string, payload: string): void => {
+        store(codeEntry + code, payload)
+        store(payloadEntry + payload, code)
+    }
 
-    const request = async (url: string, init?: RequestInit): Promise<{ status: number, body: unknown } | null> => {
+    const request = async (url: string, init?: RequestInit): Promise<Answer | null> => {
         try {
             const response = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT) })
             return { status: response.status, body: await response.json().catch(() => null) }
@@ -102,9 +118,10 @@ export const createShortCodes = ({
     const payloadIn = (body: unknown): unknown => (body as { fields?: { p?: { stringValue?: unknown } } } | null)?.fields?.p?.stringValue
     const failureOf = (status: number | undefined): ShortCodeFailure =>
         status === 429 ? 'quota' : status === undefined || status >= 500 ? 'unreachable' : status === 404 ? 'not-found' : 'refused'
+    const savingFailureOf = (status: number | undefined): ShortCodeFailure => status === 404 ? 'refused' : failureOf(status)
 
     const read = async (code: string): Promise<ShortCodeResult<{ payload: string }>> => {
-        const answer = await request(`${collection}/${code}?${key}`)
+        const answer = await request(`${origin}/v1/${documents}/${COLLECTION}/${code}?${key}`)
         if (answer?.status !== 200) return fail(failureOf(answer?.status))
         const payload = payloadIn(answer.body)
         if (typeof payload !== 'string') return fail('unreachable')
@@ -140,7 +157,77 @@ export const createShortCodes = ({
         return result
     }
 
-    /* Writes to the public database, so call it only when the user asks for a short link. */
+    let maker: Maker | null = null
+    // Keeps one account per visit where storage is blocked or full.
+    let lastRefreshToken: string | null = null
+
+    const signedIn = (uid: unknown, idToken: unknown, refreshToken: unknown): ShortCodeResult<Maker> => {
+        if (typeof uid !== 'string' || typeof idToken !== 'string' || typeof refreshToken !== 'string') return fail('unreachable')
+        maker = { uid, idToken }
+        lastRefreshToken = refreshToken
+        store(makerEntry, refreshToken)
+        return { ok: true, ...maker }
+    }
+
+    const signIn = async (): Promise<ShortCodeResult<Maker>> => {
+        if (maker) return { ok: true, ...maker }
+        const refreshToken = lastRefreshToken ?? recall(makerEntry)
+        if (refreshToken !== null) {
+            const renewed = await request(`${authPrefix}securetoken.googleapis.com/v1/token?${key}`, {
+                method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }),
+            })
+            if (renewed?.status === 200) {
+                const { user_id, id_token, refresh_token } = (renewed.body ?? {}) as Record<string, unknown>
+                return signedIn(user_id, id_token, refresh_token)
+            }
+            // Only 400 rejects the token itself, and Google limits new accounts per address.
+            if (renewed?.status !== 400) return fail(savingFailureOf(renewed?.status))
+        }
+        const created = await request(`${authPrefix}identitytoolkit.googleapis.com/v1/accounts:signUp?${key}`, {
+            method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ returnSecureToken: true }),
+        })
+        if (created?.status !== 200) return fail(savingFailureOf(created?.status))
+        const { localId, idToken, refreshToken: first } = (created.body ?? {}) as Record<string, unknown>
+        return signedIn(localId, idToken, first)
+    }
+
+    const asMaker = async ({ idToken }: Maker, method: 'batchGet' | 'commit', body: unknown): Promise<Answer | null> => {
+        const answer = await request(`${origin}/v1/${documents}:${method}?${key}`, {
+            method: 'POST', headers: { ...JSON_HEADERS, Authorization: `Bearer ${idToken}` }, body: JSON.stringify(body),
+        })
+        // The server judges expiry, because the local clock can be wrong.
+        if (answer?.status === 401 || answer?.status === 403) maker = null
+        return answer
+    }
+
+    /* Saves a code and the counter write that pays for it. 'refused' is worth one more try, after reading the code again. */
+    const save = async (code: string, payload: string): Promise<ShortCodeResult<object>> => {
+        const signed = await signIn()
+        if (!signed.ok) return signed
+        const name = `${documents}/m/${signed.uid}`
+        const counted = await asMaker(signed, 'batchGet', { documents: [name] })
+        if (counted?.status !== 200) return fail(savingFailureOf(counted?.status))
+        const [counter] = (Array.isArray(counted.body) ? counted.body : []) as {
+            readTime?: string, found?: { fields?: { n?: { integerValue?: string }, d?: { timestampValue?: string } } }
+        }[]
+        if (!counter?.readTime) return fail('unreachable')
+        const { n, d } = counter.found?.fields ?? {}
+        const fresh = !counter.found || Date.parse(counter.readTime) - Date.parse(d?.timestampValue ?? '') >= WINDOW
+        if (!fresh && Number(n?.integerValue) >= ALLOWANCE) return fail('allowance')
+        const fields = { c: { stringValue: code }, ...(fresh && { n: { integerValue: '1' } }) }
+        const saved = await asMaker(signed, 'commit', { writes: [
+            { update: { name: `${documents}/${COLLECTION}/${code}`, fields: { p: { stringValue: payload } } }, currentDocument: { exists: false } },
+            {
+                update: { name, fields },
+                updateMask: { fieldPaths: Object.keys(fields) },
+                updateTransforms: [fresh ? { fieldPath: 'd', setToServerValue: 'REQUEST_TIME' } : { fieldPath: 'n', increment: { integerValue: '1' } }],
+            },
+        ] })
+        if (saved?.status !== 200) return fail(savingFailureOf(saved?.status))
+        return Array.isArray((saved.body as { writeResults?: unknown } | null)?.writeResults) ? { ok: true } : fail('unreachable')
+    }
+
+    /* Writes to the public database and may create an account, so call it only when the user asks for a short link. */
     const shorten = async (payload: string): Promise<ShortCodeResult<{ code: string }>> => {
         if (!isPayload(payload) || !opens(payload)) return fail('invalid-payload')
         const full = await tryFullCode(payload)
@@ -149,19 +236,19 @@ export const createShortCodes = ({
         if (known !== null && known.length >= SHORTEST && full.startsWith(known)) return { ok: true, code: known }
         for (let length = SHORTEST; length <= LONGEST; length += 1) {
             const code = full.slice(0, length)
-            const created = await request(`${collection}?documentId=${code}&${key}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ fields: { p: { stringValue: payload } } }),
-            })
-            if (created?.status === 200) {
-                if (payloadIn(created.body) !== payload) return fail('unreachable')
-            } else if (created?.status === 409 || created?.status === 403) {
-                // A taken code answers 409, and 403 is either that (the rules see an update) or a real refusal; a read tells.
-                const held = await read(code)
-                if (!held.ok && held.reason !== 'mismatch') return held.reason === 'not-found' ? fail('refused') : held
-                if (!held.ok || held.payload !== payload) continue
-            } else return fail(created?.status === 404 ? 'refused' : failureOf(created?.status))
+            // Reading first keeps a reused code free of both an account and the allowance.
+            let held = await read(code)
+            for (let attempt = 0; !held.ok && held.reason === 'not-found'; attempt += 1) {
+                // The second try is for an expired token, or for another tab or person writing at the same moment.
+                if (attempt === 2) return fail('refused')
+                const saved = await save(code, payload)
+                if (!saved.ok && saved.reason !== 'refused' && saved.reason !== 'unreachable') return saved
+                held = saved.ok ? { ok: true, payload } : await read(code)
+                // A save whose answer got lost may still have landed.
+                if (!saved.ok && saved.reason === 'unreachable' && !held.ok) return saved
+            }
+            if (!held.ok && held.reason !== 'mismatch') return held
+            if (!held.ok || held.payload !== payload) continue
             remember(code, payload)
             return { ok: true, code }
         }

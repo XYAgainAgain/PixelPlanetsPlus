@@ -191,20 +191,21 @@ describe('export preflight', () => {
         expect(packaged(true).passBufferBytes).toBe(canvasBytes * (4 + PLANETS.terranWet.layers.length))
     })
 
-    it('counts the Lava World ash pass in Scene Package layer passes only when ash is on', () => {
+    it('counts the ash and atmosphere passes in Scene Package layer passes only when they are on', () => {
         const canvasBytes = 256 * 256 * 4
         const base = request({}, 'scene-package')
-        const lava = (on: boolean) => preflightRenderRequest({
+        const lava = (on: boolean, atmosphere = false) => preflightRenderRequest({
             ...base,
             includeLayers: true,
             recipe: {
                 ...base.recipe,
                 celestialType: 'lavaWorld',
-                knobs: { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 0, tip: 0, pivot: 0, ash: { on } },
+                knobs: { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 0, tip: 0, pivot: 0, ash: { on }, atmosphere },
             },
         }, { maxTextureDimension2D: 4096 }).estimate
         const basePasses = 4 + PLANETS.lavaWorld.layers.length
         expect(lava(true).passBufferBytes).toBe(canvasBytes * (basePasses + 1))
+        expect(lava(true, true).passBufferBytes).toBe(canvasBytes * (basePasses + 2))
         expect(lava(false).passBufferBytes).toBe(canvasBytes * basePasses)
     })
 

@@ -30,6 +30,12 @@ const linearOf = ([light, chroma, hue]: Lch): [number, number, number] => {
     ]
 }
 
+/* OKLab's lightness, a, and b, where plain distance is perceptual. */
+export const toLab = (hex: string): Lch => {
+    const [light, chroma, hue] = toLch(hex)
+    return [light, chroma * Math.cos(hue * RADIAN), chroma * Math.sin(hue * RADIAN)]
+}
+
 /* Out of gamut, chroma drops and the hue and lightness hold. */
 export const toHex = ([light, chroma, hue]: Lch): string => {
     let c = chroma

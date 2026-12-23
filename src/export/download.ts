@@ -17,6 +17,9 @@ interface WritableFileStream {
 
 interface FileHandle {
     createWritable: () => Promise<WritableFileStream>
+    getFile: () => Promise<Blob>
+    // Chromium 110+
+    remove?: () => Promise<void>
 }
 
 export interface ExportSaveTarget {
@@ -87,4 +90,12 @@ export const saveExportFile = async (
     } finally {
         setTimeout(() => { URL.revokeObjectURL(url) }, URL_LIFETIME_MS)
     }
+}
+
+/* The picker creates the file as soon as a name is chosen, so an export that never finishes leaves an empty one. Never throws. */
+export const discardSaveTarget = async ({ handle }: ExportSaveTarget): Promise<void> => {
+    if (!handle?.remove) return
+    try {
+        if ((await handle.getFile()).size === 0) await handle.remove()
+    } catch { /* the export's error matters more */ }
 }

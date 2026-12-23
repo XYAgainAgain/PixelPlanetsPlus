@@ -83,6 +83,8 @@ export const setupCopyLink = ({ button, note, getLink, getShortCode, shortCodes 
     const code = part(note, 'code', HTMLElement)
     const problem = part(note, 'problem', HTMLElement)
     const fallbackProblem = problem.textContent
+    const reasons = note.querySelectorAll<HTMLElement>('[data-part="reason"]')
+    const fallbackReason = reasons[0]?.textContent ?? ''
     const shorten = part(note, 'shorten', HTMLButtonElement)
     if (!shortCodes) shorten.remove()
     const stateful = note.querySelectorAll<HTMLElement>('[data-show]')
@@ -165,8 +167,10 @@ export const setupCopyLink = ({ button, note, getLink, getShortCode, shortCodes 
             code.textContent = short.code
             linkField.value = short.link
             show(copied ? 'short' : 'short-refused')
-        } catch {
-            if (mine === run) show(linkCopied ? 'failed' : 'failed-refused')
+        } catch (error) {
+            if (mine !== run) return
+            for (const reason of reasons) reason.textContent = error instanceof Error && error.message ? error.message : fallbackReason
+            show(linkCopied ? 'failed' : 'failed-refused')
         }
     })
 

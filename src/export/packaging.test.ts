@@ -274,6 +274,8 @@ describe('export packaging', () => {
     })
 
     it('keeps star rasters deterministic, appends density, and changes with seed', async () => {
+        const side = 256
+        const band = 64
         const sprite = { width: 1, height: 1, data: new Uint8ClampedArray([255, 255, 255, 255]) }
         const frames = new Map<string, { image: typeof sprite, brightImage: typeof sprite }>()
         for (const special of [0, 1]) {
@@ -285,27 +287,43 @@ describe('export packaging', () => {
         const backdrop = { base: { kind: 'transparent' }, stars } as const
         const denser = { ...backdrop, stars: { ...stars, density: 0.2 } }
         const changed = { ...backdrop, stars: { ...stars, seed: 18 } }
-        const low = (await createBackdropRasterizer(backdrop, 512, 512, frames)).renderBand(0, 512)
-        const high = (await createBackdropRasterizer(denser, 512, 512, frames)).renderBand(0, 512)
-        const other = (await createBackdropRasterizer(changed, 512, 512, frames)).renderBand(0, 512)
-        const sameBytes = (left: Uint8ClampedArray, right: Uint8ClampedArray): boolean => left.length === right.length && left.every((value, index) => value === right[index])
-        const populated = (raster: Uint8ClampedArray): number[] => Array.from({ length: raster.length / 4 }, (_, index) => index)
-            .filter(index => raster[index * 4 + 3]! > 0)
-
-        expect(sameBytes((await createBackdropRasterizer(backdrop, 512, 512, frames)).renderBand(0, 512), low)).toBe(true)
-        const streamed = await createBackdropRasterizer(backdrop, 512, 512, frames, undefined, true)
-        for (let y = 0; y < 512; y += 128) {
-            expect(sameBytes(streamed.renderBand(y, 128), low.subarray(y * 512 * 4, (y + 128) * 512 * 4))).toBe(true)
+        const low = (await createBackdropRasterizer(backdrop, side, side, frames)).renderBand(0, side)
+        const high = (await createBackdropRasterizer(denser, side, side, frames)).renderBand(0, side)
+        const other = (await createBackdropRasterizer(changed, side, side, frames)).renderBand(0, side)
+        const sameBytes = (left: Uint8ClampedArray, right: Uint8ClampedArray): boolean => {
+            if (left.length !== right.length) return false
+            for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false
+            return true
         }
-        expect(populated(high).length).toBeGreaterThan(populated(low).length)
-        expect(populated(low).every(index => high[index * 4 + 3]! > 0)).toBe(true)
+        const starPixels = (raster: Uint8ClampedArray): number => {
+            let count = 0
+            for (let offset = 3; offset < raster.length; offset += 4) if (raster[offset]! > 0) count += 1
+            return count
+        }
+        const keepsStarPixels = (raster: Uint8ClampedArray, base: Uint8ClampedArray): boolean => {
+            for (let offset = 3; offset < base.length; offset += 4) if (base[offset]! > 0 && raster[offset] === 0) return false
+            return true
+        }
+        const fullyOpaque = (raster: Uint8ClampedArray): boolean => {
+            for (let offset = 3; offset < raster.length; offset += 4) if (raster[offset] !== 255) return false
+            return true
+        }
+
+        expect(sameBytes((await createBackdropRasterizer(backdrop, side, side, frames)).renderBand(0, side), low)).toBe(true)
+        const streamed = await createBackdropRasterizer(backdrop, side, side, frames, undefined, true)
+        for (let y = 0; y < side; y += band) {
+            expect(sameBytes(streamed.renderBand(y, band), low.subarray(y * side * 4, (y + band) * side * 4))).toBe(true)
+        }
+        expect(starPixels(low)).toBeGreaterThan(0)
+        expect(starPixels(high)).toBeGreaterThan(starPixels(low))
+        expect(keepsStarPixels(high, low)).toBe(true)
         expect(sameBytes(other, low)).toBe(false)
 
         const matte = { base: { kind: 'solid', color: '#102030' }, stars: null } as const
-        const bare = (await createBackdropRasterizer(matte, 512, 512, frames)).renderBand(0, 512)
-        const starry = (await createBackdropRasterizer({ ...matte, stars }, 512, 512, frames)).renderBand(0, 512)
-        expect(Array.from({ length: 512 * 512 }, (_, index) => starry[index * 4 + 3]).every(alpha => alpha === 255)).toBe(true)
-        expect(Array.from(bare.subarray(0, 4))).toEqual([16, 32, 48, 255])
+        const bare = (await createBackdropRasterizer(matte, side, side, frames)).renderBand(0, side)
+        const starry = (await createBackdropRasterizer({ ...matte, stars }, side, side, frames)).renderBand(0, side)
+        expect(fullyOpaque(starry)).toBe(true)
+        expect([bare[0], bare[1], bare[2], bare[3]]).toEqual([16, 32, 48, 255])
         expect(sameBytes(starry, bare)).toBe(false)
     })
 })

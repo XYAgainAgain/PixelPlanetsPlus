@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
-import { ISLANDS_ATMOSPHERE_COLORS, atmosphereColorsFor, canHaveAtmosphere } from '../tsl/atmosphereSpec'
+import {
+    ISLANDS_ATMOSPHERE_COLORS, RIM_FLOORS, atmosphereColorsFor, canHaveAtmosphere, rimContrast,
+} from '../tsl/atmosphereSpec'
 import { toLch } from '../tsl/oklch'
 import { createPlanet } from '../tsl/registry'
 import { DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, defaultLight } from '../tsl/settings'
@@ -86,13 +88,34 @@ describe('share tables', () => {
         expect(defaultColors('islands', 1).slice(-3).map(hex)).toEqual([...ISLANDS_ATMOSPHERE_COLORS])
         const lavaRim = toLch(defaultColors('lavaWorld', 1).at(-2) ? hex(defaultColors('lavaWorld', 1).at(-2)!) : '#000000')
         const iceRim = toLch(hex(defaultColors('iceWorld', 1).at(-3)!))
-        // Lava sits in the warm red-orange sector; Ice is pale and cool
-        expect(lavaRim[2] < 70 || lavaRim[2] > 340).toBe(true)
-        expect(iceRim[0]).toBeGreaterThan(0.88)
+        // Lava sits between orange and rose; Ice is pale and cool
+        expect(lavaRim[2] < 70 || lavaRim[2] > 320).toBe(true)
+        expect(iceRim[0]).toBeGreaterThan(0.84)
         expect(iceRim[2]).toBeGreaterThan(190)
-        expect(iceRim[2]).toBeLessThan(280)
+        expect(iceRim[2]).toBeLessThan(310)
         for (const swatch of atmosphereColorsFor('terranWet', ['#ffffff', '#888888', '#222222'])) {
             expect(toLch(swatch)[1]).toBeLessThan(0.01)
+        }
+    })
+
+    it('keeps a readable rim and moves a weak one until it stands out', () => {
+        expect(defaultColors('gasGiant1', 1).slice(-3).map(hex)).toEqual(['#bbd6fe', '#448bff', '#012081'])
+        expect(hex(defaultColors('evaporite', 1).at(-2)!)).not.toBe('#d1825e')
+        for (const type of SHARE_TYPES.filter(canHaveAtmosphere)) {
+            for (let seed = 1; seed <= 40; seed += 1) {
+                for (const [press, palette] of [defaultColors(type, seed), ...randomPalettes(type, seed, 1)].entries()) {
+                    const surface = palette.slice(0, -3).map(hex)
+                    const rim = atmosphereColorsFor(type, surface)
+                    expect(atmosphereColorsFor(type, [...surface])).toEqual(rim)
+                    const contrast = rimContrast(type, surface)
+                    // A near-grey palette keeps a near-grey rim, which may fall short
+                    const chromas = surface.map((color) => toLch(color)[1]).sort((a, b) => b - a)
+                    if (chromas[Math.floor(chromas.length / 4)]! < 0.05) continue
+                    rim.forEach((color, index) => {
+                        expect(contrast(index, color), `${type} ${seed} ${press} ${color}`).toBeGreaterThanOrEqual(RIM_FLOORS[index]!)
+                    })
+                }
+            }
         }
     })
 

@@ -38,7 +38,7 @@ import { exportScenePackage } from './scenePackage'
 import { exportPngSequence } from './sequence'
 import { exportSpritesheet } from './spritesheet'
 import { GIF_MAX_FRAMES_PER_SECOND, animationTiming, loopsSeamlessly, playableGifTiming, playedLoops, timingProblem } from './timing'
-import { acquireExportSaveTarget, saveExportFile } from './download'
+import { acquireExportSaveTarget, discardSaveTarget, saveExportFile, type ExportSaveTarget } from './download'
 import type { AnimatedExportRunOptions } from './animated'
 import { exportExtension, exportFilename, exportMediaType } from './filenames'
 import type { ExportFile, ExportRunner } from './contract'
@@ -1202,14 +1202,17 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             setHidden(progressWrap, false)
             clearError('export')
             statusOutput.textContent = 'Preparing export…'
+            let saveTarget: ExportSaveTarget = { handle: null }
             try {
                 const exportFormat = selectedExportFormat()
                 const request = requestFor(exportFormat, recipeFromControls())
                 const extension = exportExtension(exportFormat, request.includeMetadata)
                 // An SVG can be refused only after encoding, so no dialog until Save SVG
                 const prepareOnly = exportFormat === 'svg'
-                const saveTarget = prepareOnly ? null : await acquireExportSaveTarget(
-                    exportFilename(request.recipe, exportFormat, request.includeMetadata), exportMediaType(extension))
+                if (!prepareOnly) {
+                    saveTarget = await acquireExportSaveTarget(
+                        exportFilename(request.recipe, exportFormat, request.includeMetadata), exportMediaType(extension))
+                }
                 if (activeController.signal.aborted) throw activeController.signal.reason
                 const { celestialType, pixels, knobs } = request.recipe
                 // Preflight counts a live and an export beam bake, so a preview's third one must go too.
@@ -1236,9 +1239,10 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                     statusOutput.textContent = svgReady(file)
                     return
                 }
-                for (const file of output.files) await saveExportFile(file, { signal: activeController.signal }, saveTarget ?? undefined)
+                for (const file of output.files) await saveExportFile(file, { signal: activeController.signal }, saveTarget)
                 if (mine === visit) statusOutput.textContent = output.warnings.length ? output.warnings.join(' ') : `Saved ${output.files.map((file) => file.filename).join(', ')}.`
             } catch (error) {
+                await discardSaveTarget(saveTarget)
                 if (mine !== visit) return
                 if (error instanceof DOMException && error.name === 'AbortError') statusOutput.textContent = 'Export canceled.'
                 else {
@@ -1267,8 +1271,9 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             controller = activeController
             clearError('export')
             const { file } = prepared
+            let target: ExportSaveTarget = { handle: null }
             try {
-                const target = await acquireExportSaveTarget(file.filename, file.mediaType)
+                target = await acquireExportSaveTarget(file.filename, file.mediaType)
                 // The button stays enabled to keep focus, so the status says why a click does nothing
                 if (prepared.visit === visit) statusOutput.textContent = 'Saving SVG…'
                 await saveExportFile(file, { signal: activeController.signal }, target)
@@ -1276,6 +1281,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 if (preparedSvg === prepared) preparedSvg = null
                 statusOutput.textContent = `Saved ${file.filename}.`
             } catch (error) {
+                await discardSaveTarget(target)
                 if (prepared.visit !== visit) return
                 if (error instanceof DOMException && error.name === 'AbortError') {
                     if (preparedSvg === prepared) statusOutput.textContent = 'Save canceled. The SVG is still ready.'
