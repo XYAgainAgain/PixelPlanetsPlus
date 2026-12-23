@@ -83,6 +83,8 @@ export interface PlanetRuntime {
     /* Keeps the surface under a pointer moving between two quad uvs */
     dragPhase: (from: QuadPoint, to: QuadPoint) => number
     phasePerQuad: () => number
+    // A drag reads as an angle about the center
+    turnsAsDisc: boolean
     // Phase per second at Speed 0.1
     phaseRate: number
     /* Phase of one turn about the spin axis; absent on a body that turns in the picture plane */
@@ -434,6 +436,7 @@ const runtime = <U extends CommonUniforms>(
         },
         // A turning body's rim travels π quad widths per turn.
         phasePerQuad: () => created.turns ? 1 / Math.PI : created.phasePerQuad?.() ?? STILL_PHASE_PER_QUAD,
+        turnsAsDisc: created.turns === true || (created.dragPhase !== undefined && !created.spinsRigid),
         phaseRate: created.phaseRate ?? 1,
         ...(!created.turns && {
             phasePerTurn: created.phasePerTurn ?? (() => stillSpan(typeOf(metadata))),
@@ -488,7 +491,7 @@ const vectorTargets = (vectors: readonly Vector4[]): PaletteTarget[] => vectors.
 const uniformTargets = (uniforms: readonly { value: Vector4 }[]): PaletteTarget[] =>
     vectorTargets(uniforms.map((entry) => entry.value))
 
-const arrayTargets = (array: readonly unknown[]): PaletteTarget[] => vectorTargets(array as readonly Vector4[])
+const arrayTargets = (array: readonly unknown[] | null): PaletteTarget[] => vectorTargets(array as readonly Vector4[])
 
 // Menu order
 export const PLANET_FACTORIES = [

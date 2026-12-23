@@ -1,9 +1,12 @@
+import { Vector3 } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { STAGE_HEIGHT, bodyFrameCells, bodyFrameExtent, framingScale, liveFramingScale } from '../export/layout'
 import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
+import { discTurns, surfaceX } from '../tsl/common'
 import { HOST_RADIUS, defaultRing, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS, RING_LIMITS, type PlanetKnobs } from '../tsl/settings'
 import type { PlanetRuntime } from '../tsl/registry'
+import { poseToTurn } from '../tsl/rock/pose'
 import { PLANETS } from '../tsl/values'
 import { TOUCH_GRACE_MS, setupStageGestures, touchDragReady, type StageGestureHost } from './stageGestures'
 import {
@@ -35,6 +38,7 @@ import {
 
 const stage = (uvScale = 1, canDrag = () => true) => {
     let scale = uvScale
+    const body = { pose: { tilt: 0, tip: 0 }, held: false, disc: false, limits: [-60, 60] as [number, number] }
     const handlers = new Map<string, (event: PointerEvent) => void>()
     const captured = new Set<number>()
     const calls = {
@@ -42,6 +46,7 @@ const stage = (uvScale = 1, canDrag = () => true) => {
         phaseDelta: 0,
         lights: 0,
         commits: 0,
+        rests: 0,
         spins: 0,
         dragged: [] as (number | null)[],
         poses: [] as { tilt: number, tip: number }[],
@@ -59,14 +64,15 @@ const stage = (uvScale = 1, canDrag = () => true) => {
         planet: () => planet,
         uvAt: ({ clientX, clientY }) => ({ x: clientX / scale, y: clientY / scale }),
         canDrag,
-        pose: () => ({ tilt: 0, tip: 0 }),
-        poseHeld: () => false,
-        tipLimits: () => [-60, 60],
+        pose: () => body.pose,
+        poseHeld: () => body.held,
+        turnsAsDisc: () => body.disc,
+        tipLimits: () => body.limits,
         turnPhase: (delta) => { calls.turns += 1; calls.phaseDelta += delta },
         turnSolid: () => {},
-        setPose: (pose) => { calls.poses.push(pose) },
+        setPose: (pose) => { body.pose = pose; calls.poses.push(pose) },
         spun: () => { calls.spins += 1 },
-        rest: () => {},
+        rest: () => { calls.rests += 1 },
         pickLight: () => 7,
         moveLight: () => { calls.lights += 1 },
         showDragged: (id) => { calls.dragged.push(id) },
@@ -82,7 +88,7 @@ const stage = (uvScale = 1, canDrag = () => true) => {
         handlers.get(type)!({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y, timeStamp: ms, button: 0, buttons: type === 'pointerup' ? 0 : 1 } as PointerEvent)
     }
     const setScale = (next: number): void => { scale = next }
-    return { gestures, fire, touch, calls, captured, setScale }
+    return { gestures, fire, touch, calls, captured, setScale, body, planet }
 }
 
 describe('stage gestures', () => {
@@ -95,7 +101,7 @@ describe('stage gestures', () => {
         fire('pointermove', 0.9, 0.5, 32)
         fire('pointerup', 0.9, 0.5, 40)
         expect(calls.turns).toBe(1)
-        expect(calls.commits).toBe(0)
+        expect(calls.commits + calls.rests).toBe(0)
         expect(gestures.held()).toBeNull()
         expect(captured.size).toBe(0)
     })
@@ -105,16 +111,15 @@ describe('stage gestures', () => {
         fire('pointerdown', 0.5, 0.5, 0)
         fire('pointermove', 0.7, 0.5, 16)
         fire('pointerup', 0.7, 0.5, 20)
-        expect(gestures.momentum()).not.toBe(0)
+        expect(gestures.coasting()).toBe(true)
         const spins = calls.spins
         gestures.cancel()
-        expect(gestures.momentum()).toBe(0)
+        expect(gestures.coasting()).toBe(false)
         expect(calls.spins).toBe(spins + 1)
         gestures.cancel()
         expect(calls.spins).toBe(spins + 1)
-        const commits = calls.commits
         gestures.advance(0.016)
-        expect(calls.commits).toBe(commits)
+        expect([calls.commits, calls.rests]).toEqual([1, 0])
     })
 
     it('leaves the stage alone on a right-click', () => {
@@ -146,6 +151,150 @@ describe('stage gestures', () => {
         expect(calls.poses.at(-1)).toEqual({ tilt: 0, tip: 60 })
     })
 
+    it('coasts the way the hand threw a tilted, tipped planet, and settles once at rest', () => {
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7]] as const) {
+            const { gestures, fire, calls, body } = stage()
+            body.pose = { tilt: 40, tip: 25 }
+            const attitude = () => poseToTurn({ roll: body.pose.tilt, pitch: body.pose.tip, yaw: -180 * calls.phaseDelta })
+            // Where the surface point that faced the viewer went on screen, along and across the throw
+            const moved = (turn: () => void): [number, number] => {
+                const before = attitude().invert()
+                turn()
+                const { x, y } = new Vector3(0, 0, 1).applyQuaternion(before).applyQuaternion(attitude())
+                return [x * dx - y * dy, x * dy + y * dx]
+            }
+            fire('pointerdown', 0.5, 0.5, 0)
+            const drag = moved(() => { fire('pointermove', 0.5 + dx * 0.03, 0.5 + dy * 0.03, 16) })
+            fire('pointerup', 0.5 + dx * 0.03, 0.5 + dy * 0.03, 20)
+            expect([calls.commits, calls.rests]).toEqual([1, 0])
+            const coast = moved(() => { for (let frame = 0; frame < 4; frame += 1) gestures.advance(0.016) })
+            for (const [along, across] of [drag, coast]) {
+                expect(along).toBeGreaterThan(0.05)
+                expect(Math.abs(across / along)).toBeLessThan(0.15)
+            }
+            expect(calls.rests).toBe(0)
+            for (let frame = 0; frame < 400; frame += 1) gestures.advance(0.016)
+            expect(gestures.coasting()).toBe(false)
+            expect([calls.commits, calls.rests]).toEqual([1, 1])
+        }
+    })
+
+    it('coasts a disc released at its center on the angular speed the hand had', () => {
+        const { gestures, fire, calls, body, planet } = stage()
+        body.disc = true
+        planet.spinPhase = (from, to) => discTurns(from, to) * 2
+        fire('pointerdown', 0.2, 0.4, 0)
+        fire('pointermove', 0.3, 0.4, 16)
+        fire('pointermove', 0.4, 0.4, 32)
+        const thrown = calls.phaseDelta / 0.032
+        fire('pointermove', 0.55, 0.52, 48)
+        fire('pointermove', 0.5, 0.5, 64)
+        fire('pointerup', 0.5, 0.5, 68)
+        const { phaseDelta } = calls
+        gestures.advance(0.016)
+        const coast = (calls.phaseDelta - phaseDelta) / 0.016
+        expect(coast / thrown).toBeGreaterThan(0.5)
+        expect(coast / thrown).toBeLessThan(2)
+        for (let frame = 0; frame < 400; frame += 1) gestures.advance(0.016)
+        expect(gestures.coasting()).toBe(false)
+        expect([calls.commits, calls.rests]).toEqual([1, 1])
+    })
+
+    it('stops a coast at the tip limit without swinging the tilt', () => {
+        const { gestures, fire, calls, body } = stage()
+        body.pose = { tilt: 5, tip: 40 }
+        fire('pointerdown', 0.5, 0.5, 0)
+        fire('pointermove', 0.5, 0.53, 16)
+        fire('pointerup', 0.5, 0.53, 20)
+        for (let frame = 0; frame < 400; frame += 1) gestures.advance(0.016)
+        expect(Math.max(...calls.poses.map(({ tip }) => tip))).toBe(60)
+        expect(body.pose.tip).toBeGreaterThan(50)
+        expect(Math.abs(body.pose.tilt - 5)).toBeLessThan(45)
+        expect(gestures.coasting()).toBe(false)
+
+        const polar = stage()
+        polar.body.limits = [-90, 90]
+        polar.body.pose = { tilt: 0, tip: 60 }
+        polar.fire('pointerdown', 0.5, 0.4, 0)
+        polar.fire('pointermove', 0.505, 0.7, 16)
+        expect(polar.body.pose.tip).toBe(90)
+        const { tilt } = polar.body.pose
+        polar.fire('pointerup', 0.505, 0.7, 20)
+        polar.gestures.advance(0.016)
+        expect(polar.body.pose.tilt).toBe(tilt)
+
+        // Passing the pole ends the coast, and a throw away from it runs on.
+        for (const [tip, dy, stops] of [[80, 0.03, true], [88, -0.03, false]] as const) {
+            const near = stage()
+            near.body.limits = [-90, 90]
+            near.body.pose = { tilt: 12, tip }
+            near.fire('pointerdown', 0.5, 0.5, 0)
+            near.fire('pointermove', 0.505, 0.5 + dy, 16)
+            const released = near.body.pose.tilt
+            near.fire('pointerup', 0.505, 0.5 + dy, 20)
+            for (let frame = 0; frame < 5; frame += 1) near.gestures.advance(0.016)
+            expect(near.gestures.coasting()).toBe(!stops)
+            if (stops) expect(Math.abs(near.body.pose.tilt - released)).toBeLessThan(10)
+        }
+    })
+
+    it('coasts a locked body on the phase speed its surface had under the hand', () => {
+        const { gestures, fire, calls, body, planet } = stage()
+        body.held = true
+        body.pose = { tilt: 0, tip: 45 }
+        planet.spinPhase = (from, to, before, after) => surfaceX(from, 0, before.tip * Math.PI / 180) - surfaceX(to, 0, after.tip * Math.PI / 180)
+        fire('pointerdown', 0.75, 0.4, 0)
+        fire('pointermove', 0.753, 0.45, 16)
+        const thrown = calls.phaseDelta
+        fire('pointerup', 0.753, 0.45, 20)
+        gestures.advance(0.016)
+        expect((calls.phaseDelta - thrown) / thrown).toBeCloseTo(1, 1)
+
+        // At the rim the coast is slower than the surface was, and never turns back.
+        const rim = stage()
+        rim.body.held = true
+        rim.body.pose = { tilt: 0, tip: 45 }
+        rim.planet.spinPhase = planet.spinPhase
+        rim.fire('pointerdown', 0.94, 0.7, 0)
+        rim.fire('pointermove', 0.943, 0.74, 16)
+        const dragged = rim.calls.phaseDelta
+        rim.fire('pointerup', 0.943, 0.74, 20)
+        rim.gestures.advance(0.016)
+        const share = (rim.calls.phaseDelta - dragged) / dragged
+        expect(share).toBeGreaterThan(0)
+        expect(share).toBeLessThan(1)
+    })
+
+    it('coasts on spin alone once the pose locks, and never drags an old pose back', () => {
+        const throwIt = () => {
+            const thrown = stage()
+            thrown.body.limits = [-90, 90]
+            thrown.body.pose = { tilt: 0, tip: 80 }
+            thrown.fire('pointerdown', 0.5, 0.5, 0)
+            thrown.fire('pointermove', 0.503, 0.5, 16)
+            thrown.fire('pointerup', 0.503, 0.5, 20)
+            thrown.gestures.advance(0.016)
+            return thrown
+        }
+        const locked = throwIt()
+        locked.body.held = true
+        const { pose } = locked.body
+        const { phaseDelta } = locked.calls
+        locked.gestures.advance(0.016)
+        expect(locked.body.pose).toBe(pose)
+        const free = throwIt()
+        free.gestures.advance(0.016)
+        expect((locked.calls.phaseDelta - phaseDelta) / (free.calls.phaseDelta - phaseDelta)).toBeCloseTo(1, 1)
+        expect(locked.gestures.coasting()).toBe(true)
+
+        const moved = throwIt()
+        moved.body.pose = { tilt: 100, tip: -10 }
+        moved.gestures.advance(0.016)
+        expect(moved.body.pose).toEqual({ tilt: 100, tip: -10 })
+        expect(moved.gestures.coasting()).toBe(false)
+        expect(moved.calls.rests).toBe(1)
+    })
+
     it('zooms on a two-finger pinch without moving a light or turning the planet', () => {
         const { gestures, touch, calls, captured } = stage(200)
         // Finger 1 moves past slop inside the touch grace window before finger 2 arrives.
@@ -172,7 +321,13 @@ describe('stage gestures', () => {
         touch('pointerdown', 21, 180, 100, 350)
         touch('pointerup', 20, 115, 115, 370)
         touch('pointerup', 21, 180, 100, 380)
-        expect(calls.turns + calls.lights + calls.poses.length + calls.commits).toBe(0)
+        expect(calls.turns + calls.lights + calls.poses.length + calls.commits + calls.rests).toBe(0)
+        // A reroll cancels a pinch before its fingers lift.
+        touch('pointerdown', 30, 100, 100, 400)
+        touch('pointerdown', 31, 180, 100, 410)
+        const { pinchEnds } = calls
+        gestures.cancel()
+        expect(calls.pinchEnds).toBe(pinchEnds + 1)
     })
 
     it('keeps one-finger touch drags, quick swipes, and taps working on and off the disc', () => {
@@ -215,7 +370,7 @@ describe('stage gestures', () => {
         expect(calls.turns).toBe(0)
         expect(calls.phaseDelta).toBe(0)
         expect(calls.poses).toEqual([])
-        expect(gestures.momentum()).toBe(0)
+        expect(gestures.coasting()).toBe(false)
     })
 
     it('ignores new drags while the shown planet differs from the active one, while still allowing pinch', () => {

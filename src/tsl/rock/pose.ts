@@ -39,9 +39,9 @@ export const roundPose = ({ roll, pitch, yaw }: Pose): Pose =>
 // Quad units, turning point to surface on average
 const DRAG_RADIUS = 0.42
 
-/* Quad units, y down; `radius` is how far the grabbed surface sits from the turning point */
+/* Quad units, y down; `radius` is how far the grabbed surface sits from the turning point. One axis, because an across turn and a down turn in sequence add a roll. */
 export const dragTurn = (dx: number, dy: number, radius = DRAG_RADIUS): Quaternion =>
-    new Quaternion().setFromAxisAngle(Y, dx / radius).premultiply(new Quaternion().setFromAxisAngle(X, dy / radius))
+    new Quaternion().setFromAxisAngle(new Vector3(dy, dx, 0).normalize(), Math.hypot(dx, dy) / radius)
 
 /* Radians; turns the picture the same way as the flat types' sampled uv */
 export const tiltTurn = (tilt: number): Quaternion => new Quaternion().setFromAxisAngle(Z, tilt)
@@ -65,4 +65,25 @@ export const trackball = (
     const next = turnToPose(dragTurn(dx, dy, radius).multiply(poseToTurn(start)), start)
     const signed = next.pitch > 180 ? next.pitch - 360 : next.pitch
     return { tilt: next.roll, tip: Math.min(high, Math.max(low, signed)), spin: next.yaw > 180 ? next.yaw - 360 : next.yaw }
+}
+
+// Degrees; closer to the pole, a small move across swings Tilt and any ring
+export const POLE = 85
+
+/* Drops the part of a drag velocity (across, down) that pushes Tip past its limit, and at the pole all but a straight way out; trackball alone would swing Tilt around instead. */
+export const slideAtLimit = (
+    { tilt, tip }: { tilt: number, tip: number }, [vx, vy]: readonly [number, number], [low, high]: readonly [number, number],
+): readonly [number, number] => {
+    const [x, y] = [-Math.sin(tilt * DEGREE), Math.cos(tilt * DEGREE)]
+    const tipping = vx * x + vy * y
+    if (Math.abs(tip) > POLE) return tipping * tip < 0 ? [tipping * x, tipping * y] : [0, 0]
+    if (tip >= high ? tipping <= 0 : tip > low || tipping >= 0) return [vx, vy]
+    return [vx - tipping * x, vy - tipping * y]
+}
+
+/* Degrees about the axis of a body whose pose is locked, positive as in trackball. Keeps pace with the pointer up to Tip 60,
+   then eases to 0 at the pole, where no straight drag turns it. */
+export const axisSpin = ({ tilt, tip }: { tilt: number, tip: number }, dx: number, dy: number, radius: number): number => {
+    const facing = Math.cos(tip * DEGREE)
+    return (dx * Math.cos(tilt * DEGREE) + dy * Math.sin(tilt * DEGREE)) / radius * facing / Math.max(facing * facing, 0.25) / DEGREE
 }

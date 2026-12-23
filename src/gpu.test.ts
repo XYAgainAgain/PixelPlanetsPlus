@@ -47,7 +47,7 @@ describe('backend routing', () => {
 })
 
 describe('pipeline completion', () => {
-    // Mirrors three r186: WebGPU sets the pipeline before its error scope reports, and WebGL without parallel compile links inline.
+    // Mirrors three r188: WebGPU sets the pipeline before its error scope reports, and WebGL without parallel compile links inline.
     const fakeRenderer = (works: boolean, webgl = false) => {
         const data: { pipeline?: object, error?: boolean, programGPU?: object } = {}
         const handle = {}

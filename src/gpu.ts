@@ -85,7 +85,7 @@ const pipelineFailed = (backend: PipelineBackend, pipeline: object): boolean => 
     return gl !== undefined && data.programGPU !== undefined && gl.getProgramParameter(data.programGPU, gl.LINK_STATUS) === false
 }
 
-/* three r186 caches a pipeline before its async build ends: builds share the wait here, and a render finishes the pipeline. */
+/* three r188 caches a pipeline before its async build ends: builds share the wait here, and a render finishes the pipeline. */
 export const completePipelines = (renderer: WebGPURenderer): void => {
     const { _pipelines: pipelines, backend } = renderer as unknown as {
         _pipelines?: Partial<RenderPipelines>

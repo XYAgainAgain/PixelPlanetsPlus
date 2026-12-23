@@ -505,11 +505,17 @@ async function init(): Promise<LinkSource> {
         syncTilt()
         syncPose()
     }
-    // Links carry whole degrees, so a body at rest takes the pose its sliders show.
-    const restSolid = (): void => {
-        if (!planet.solid) return
+    // Links carry whole degrees, so a solid body at rest takes the pose its sliders show.
+    // A turn that crossed Tip 0 kept the tipped shaders, so settling picks the exact ones.
+    const restBody = (): void => {
         setKnobs({})
+        sharedPhase = linkPhase()
         commitAddress()
+    }
+    const endTurn = (): void => {
+        const turning = gestures.held() === 'spin' || gestures.coasting()
+        gestures.cancel()
+        if (turning) restBody()
     }
 
     const gestures = setupStageGestures({
@@ -523,18 +529,20 @@ async function init(): Promise<LinkSource> {
             const [low, high] = tipLimits(planetId(planet))
             return poseLock.locked() || low === high
         },
+        turnsAsDisc: () => planet.turnsAsDisc,
         tipLimits: () => tipLimits(planetId(planet)),
         turnPhase: (delta) => { phase = (phase + delta + PHASE_WRAP) % PHASE_WRAP },
         turnSolid,
         setPose: (next) => {
             const tiltChanged = next.tilt !== tilt
             const tipChanged = next.tip !== knobs.tip
+            if (!tiltChanged && !tipChanged) return
             if (tiltChanged) {
                 tilt = next.tilt
                 syncTilt()
             }
             if (tipChanged) setKnobs({ tip: next.tip }, false)
-            else if (tiltChanged) stageZoom.syncMetrics()
+            else stageZoom.syncMetrics()
             syncPose()
             ringCard.sync()
         },
@@ -542,15 +550,11 @@ async function init(): Promise<LinkSource> {
             sharedPhase = linkPhase()
             scheduleAddress()
         },
-        rest: restSolid,
+        rest: restBody,
         pickLight: nearestLight,
         moveLight: dragLight,
         showDragged: (id) => { lightCards.setDragged(id) },
-        commit: () => {
-            // A drag that crossed Tip 0 kept the tipped shaders, so settling picks the exact ones.
-            if (!planet.solid) setKnobs({})
-            commitAddress()
-        },
+        commit: () => { commitAddress() },
         pinchZoom: (factor) => { if (!isComposing()) stageZoom.pinch(factor) },
         pinchEnd: () => { if (!isComposing()) stageZoom.pinchEnd() },
     })
@@ -580,6 +584,7 @@ async function init(): Promise<LinkSource> {
         event.preventDefault()
         safariGestureActive = true
         lastGestureScale = gestureScaleOf(event) ?? 1
+        if (gestures.coasting()) endTurn()
     }, { passive: false })
     stage.addEventListener('gesturechange', (event) => {
         if (isComposing()) return
@@ -666,9 +671,9 @@ async function init(): Promise<LinkSource> {
         last = t
         const held = gestures.held()
         // Negated from Godot's baseline, so a right drag moves the surface right.
-        const rate = held === 'spin' ? 0 : gestures.momentum() - speed / 0.1 * planet.phaseRate
+        const rate = held === 'spin' ? 0 : -speed / 0.1 * planet.phaseRate
         // At rest it takes the link's value, so a paused planet and its link match.
-        phase = rate === 0 && held === null ? linkPhase() : (phase + dt * rate + PHASE_WRAP) % PHASE_WRAP
+        phase = rate === 0 && held === null && !gestures.coasting() ? linkPhase() : (phase + dt * rate + PHASE_WRAP) % PHASE_WRAP
         gestures.advance(dt)
         stageZoom.advance(dt)
         planet.updateTime(phase)
@@ -704,6 +709,7 @@ async function init(): Promise<LinkSource> {
             renderer.setAnimationLoop(null)
             return
         }
+        if (document.hidden) endTurn()
         renderer.setAnimationLoop(document.hidden ? null : animate)
         if (!document.hidden) {
             last = -1
@@ -733,6 +739,7 @@ async function init(): Promise<LinkSource> {
         onDeviceLoss(watched, (info): void => {
             // Disposing a lost renderer can report another loss.
             if (recovering || watched !== renderer) return
+            endTurn()
             renderer.setAnimationLoop(null)
             gpuState.markLost()
             loading.show(null)
@@ -932,7 +939,7 @@ async function init(): Promise<LinkSource> {
     }
     const warmWhenIdle = (now: number): void => {
         if (now < idleAfter || warming || drawing || recovering || document.hidden || liveView.failed()
-            || planet.ring?.shadowPending() || gestures.held() || gestures.pinching() || !stageZoom.resting()) return
+            || planet.ring?.shadowPending() || gestures.held() || gestures.coasting() || gestures.pinching() || !stageZoom.resting()) return
         deferWarmup()
         // WebGL compilation can block the main thread even with compileAsync.
         if (backendOf(renderer) !== 'webgpu' || tabs.current === 'export') return
@@ -1336,6 +1343,8 @@ async function init(): Promise<LinkSource> {
     }
     const reseed = (next: number): void => {
         picker.close()
+        // The old body's throw must not carry into the new one.
+        gestures.cancel()
         planet.reseed(next)
         moveSeed(next)
         layerList.showColors()
@@ -1437,13 +1446,12 @@ async function init(): Promise<LinkSource> {
         planet.rotation.value = tiltRadians(tilt)
     }
     const tiltFrom = (input: HTMLInputElement): void => {
-        gestures.stopSpin()
-        tilt = Number(input.value)
-        syncTilt()
-        // A solid body drops the turn a drag left it holding.
-        if (planet.solid) setKnobs({})
-        else stageZoom.syncMetrics()
-        syncPose()
+        // A stopped coast needs settling, and a solid body drops the turn a drag left it holding.
+        if (gestures.coasting() || planet.solid) {
+            gestures.stopSpin()
+            setKnobs({})
+        }
+        moveTilt(Number(input.value))
     }
     tiltInput.addEventListener('input', () => { tiltFrom(tiltInput) })
 
@@ -1517,6 +1525,7 @@ async function init(): Promise<LinkSource> {
         })
     }
     tipInput.addEventListener('input', () => {
+        gestures.stopSpin()
         setKnobs({ tip: Number(tipInput.value) }, false)
         syncPose()
         ringCard.sync()
@@ -1589,6 +1598,7 @@ async function init(): Promise<LinkSource> {
         },
         applySeeded: () => {
             picker.close()
+            gestures.cancel()
             const framed = framing()
             const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs('gasGiant1', planet.palette.defaults().map((color) => color.toHex()), 'seeded')
             if (rolledTilt !== null) moveTilt(rolledTilt)
@@ -1893,10 +1903,9 @@ async function init(): Promise<LinkSource> {
         loadComposer().then((loaded) => {
             if (tabs.current !== 'export' || isComposing()) return
             // The stage keeps its pointer capture behind the composer, so a held drag would keep moving the live planet.
-            gestures.cancel()
+            endTurn()
             clearSafariGesture()
             stageZoom.pause()
-            restSolid()
             loaded.open(exportFormat)
             syncZoomOverlay()
             exportOpening.hidden = true
@@ -1985,8 +1994,7 @@ async function init(): Promise<LinkSource> {
         const ticket = ++openTicket
         // The last address's unwritten edits and flicks must not land on this one.
         addressHeld = true
-        gestures.cancel()
-        restSolid()
+        endTurn()
         addressHeld = false
         window.clearTimeout(addressTimer)
         addressPayload = packed()

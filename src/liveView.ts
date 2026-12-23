@@ -230,10 +230,10 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
             const { depth } = renderer
             scene.updateMatrixWorld()
             renderer.setRenderTarget(target)
-            // compileAsync in three r186 reads the renderer's depth setting, so a mismatch builds each pipeline twice.
+            // compileAsync in three r188 reads the renderer's depth setting, so a mismatch builds each pipeline twice.
             renderer.depth = target.depthBuffer
             try {
-                // One call per layer; a single call builds them in sequence.
+                // One call per layer, so each layer gets a separate verdict.
                 for (const mesh of waiting) startBuild(state, mesh, bodyCamera, scene)
             } finally {
                 // Exports may render while shaders build.
