@@ -1,6 +1,8 @@
 import type { ExportFile } from './contract'
 
 const DEFAULT_MAX_BLOB_BYTES = 512 * 1024 * 1024
+// No event says when a clicked download has read its Blob.
+const URL_LIFETIME_MS = 60_000
 
 interface SaveFilePickerOptions {
     suggestedName?: string
@@ -83,6 +85,6 @@ export const saveExportFile = async (
         anchor.rel = 'noopener'
         anchor.click()
     } finally {
-        setTimeout(() => { URL.revokeObjectURL(url) }, 0)
+        setTimeout(() => { URL.revokeObjectURL(url) }, URL_LIFETIME_MS)
     }
 }

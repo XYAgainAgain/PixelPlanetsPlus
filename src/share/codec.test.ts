@@ -176,13 +176,12 @@ describe('share payloads', () => {
     })
 
     it('keeps every ring slider position exactly, the smallest nonzero ones included', () => {
-        for (const key of CURVED_KEYS) {
-            for (let position = key === 'speed' ? -1000 : 0; position <= 1000; position += 1) {
-                const ring = { ...standingRing(), [key]: CURVES[key].read(position) }
-                const source = draft('legacyRingedGasGiant', 1, { knobs: { ...DEFAULT_KNOBS, rings: [ring] } })
-                expect(decodeShare(encodeShare(source)).recipe.knobs?.rings?.[0]?.[key]).toBe(ring[key])
-                expect(validateSceneRecipe(source.recipe).knobs?.rings?.[0]?.[key]).toBe(ring[key])
-            }
+        // One link per position carries every slider, which keeps this under Vitest's time limit on a busy machine.
+        for (let position = -1000; position <= 1000; position += 1) {
+            const set = Object.fromEntries(CURVED_KEYS.map((key) => [key, CURVES[key].read(key === 'speed' ? position : Math.abs(position))]))
+            const source = draft('legacyRingedGasGiant', 1, { knobs: { ...DEFAULT_KNOBS, rings: [{ ...standingRing(), ...set }] } })
+            expect(decodeShare(encodeShare(source)).recipe.knobs?.rings?.[0]).toMatchObject(set)
+            expect(validateSceneRecipe(source.recipe).knobs?.rings?.[0]).toMatchObject(set)
         }
     })
 

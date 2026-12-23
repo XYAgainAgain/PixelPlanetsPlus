@@ -2,7 +2,6 @@
 @import "./ui/themes.css";
 @import "./ui/ui.css";
 
-/* theme.css only names the family */
 @font-face {
   font-family: 'Departure Mono';
   src: url('../fonts/DepartureMono-Regular.woff2') format('woff2');
@@ -22,18 +21,6 @@
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
-}
-
-/* Over css/theme.css: 100vh overflows phones, and the font has no bold */
-html,
-body {
-  min-block-size: 0;
-}
-
-h1,
-h2,
-h3 {
-  font-weight: 400;
 }
 
 body {

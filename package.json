@@ -9,8 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "preview": "vite preview",
-    "pg": "tailwindcss -i src/app.css -o css/pg-tailwind.css --watch"
+    "preview": "vite preview"
   },
   "dependencies": {
     "fflate": "^0.8.3",
@@ -18,7 +17,6 @@
     "three": "^0.186.1"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "^4.3.3",
     "@tailwindcss/vite": "^4.3.3",
     "@types/three": "^0.186.0",
     "tailwindcss": "^4.3.3",

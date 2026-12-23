@@ -1,5 +1,3 @@
-/* Unlayered: css/theme.css is unlayered and resets margins and fonts on every form control */
-
 /* Pixel Frames: parts set --edge, --inset, and --drop; one 2px edge per side leaves stepped corners */
 :where(.ui-frame, .ui-btn, .ui-segments, .ui-input, .ui-select, .ui-readout, .ui-pill, .ui-switch, .ui-tip, .ui-tooltip, .ui-listbox, .ui-swatch, .ui-strip, .ui-progress, .ui-chips, .ui-picker-field) {
   --edge: var(--color-line);
@@ -15,7 +13,7 @@
     var(--drop);
 }
 
-/* Doubled to outrank the dotted Firefox ring in css/theme.css */
+/* Doubled to outrank the fallback ring below */
 :where(.ui-btn, .ui-segments > button, .ui-tab, .ui-input, .ui-select, .ui-switch, .ui-tip, .ui-swatch, .ui-section > summary, .ui-card-toggle, .ui-picker-field):focus-visible:focus-visible {
   outline: 2px solid var(--color-accent-bright);
   outline-offset: 3px;
