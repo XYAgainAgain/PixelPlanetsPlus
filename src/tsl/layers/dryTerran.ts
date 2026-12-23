@@ -41,12 +41,11 @@ export const createDryTerranLayer = (v: LayerValues, u: DryTerranUniforms): Mesh
         const uv = pixelize(raw, u.pixels).toVar()
         const alpha = circleCutout(uv).toVar()
 
-        // Unturned again after the tip, since the light reads the projected uv before the tilt
-        if (v.tip) uv.assign(rotateUv(tipSphere(uv, u.rotation, v.tip), u.rotation.negate()))
-        else uv.assign(spherify(uv))
-        // Unlike PlanetUnder, light distance reads the spherified, pre-rotation uv
+        const tipped = v.tip ? tipSphere(uv, u.rotation, v.tip).toVar() : null
+        uv.assign(spherify(uv))
+        // Unlike PlanetUnder, light distance reads the spherified uv, before the tilt and the tip
         const light = createLighting(uv, raw, u.pixels, u.rig, 'soft')
-        uv.assign(rotateUv(uv, u.rotation))
+        uv.assign(tipped ?? rotateUv(uv, u.rotation))
 
         const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
         const f = fbm(v.tip ? scrolled.add(tipGuard(size)) : scrolled, u.seed, size).toVar()

@@ -41,12 +41,11 @@ export const createLandRiversLayer = (v: LayerValues, u: LandRiversUniforms): Me
         const uv = pixelize(raw, u.pixels).toVar()
         const alpha = circleCutout(uv).toVar()
 
-        // Unturned again after the tip, since the light reads the projected uv before the tilt
-        if (v.tip) uv.assign(rotateUv(tipSphere(uv, u.rotation, v.tip), u.rotation.negate()))
-        else uv.assign(spherify(uv))
-        // Unlike PlanetLandmass, d_light samples the spherified uv, before the tilt
+        const tipped = v.tip ? tipSphere(uv, u.rotation, v.tip, rotationOffset).toVar() : null
+        uv.assign(spherify(uv))
+        // Unlike PlanetLandmass, d_light samples the spherified uv, before the tilt and the tip
         const light = createLighting(uv, raw, u.pixels, u.rig, 'plain')
-        uv.assign(rotateUv(uv, u.rotation.add(rotationOffset)))
+        uv.assign(tipped ?? rotateUv(uv, u.rotation.add(rotationOffset)))
 
         const origin = u.rig.relief.xy
         const scrolled = uv.mul(size).add(vec2(v.tip ? wrapScroll(u.time.mul(timeSpeed), size) : u.time.mul(timeSpeed), 0.0))
