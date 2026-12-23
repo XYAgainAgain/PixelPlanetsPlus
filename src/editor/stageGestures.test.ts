@@ -122,6 +122,21 @@ describe('stage gestures', () => {
         expect([calls.commits, calls.rests]).toEqual([1, 0])
     })
 
+    it('keeps the pose a slow or braking hand leaves, and coasts from a fast one', () => {
+        // Quad widths moved in each 16 ms frame
+        const release = (frames: number[]): boolean => {
+            const { gestures, fire } = stage()
+            let x = 0.2
+            fire('pointerdown', x, 0.5, 0)
+            frames.forEach((dx, i) => { fire('pointermove', x += dx, 0.5, (i + 1) * 16) })
+            fire('pointerup', x, 0.5, frames.length * 16 + 4)
+            return gestures.coasting()
+        }
+        expect(release(Array(20).fill(0.015))).toBe(false)
+        expect(release([0.1, 0.1, 0.08, 0.04, 0.02, 0.01, 0.005, 0.005])).toBe(false)
+        expect(release([0.01, 0.01, 0.01, 0.06, 0.08, 0.1, 0.1])).toBe(true)
+    })
+
     it('leaves the stage alone on a right-click', () => {
         const { gestures, fire, calls, captured } = stage()
         fire('pointerdown', 0.5, 0.5, 0, 2)
@@ -164,8 +179,8 @@ describe('stage gestures', () => {
                 return [x * dx - y * dy, x * dy + y * dx]
             }
             fire('pointerdown', 0.5, 0.5, 0)
-            const drag = moved(() => { fire('pointermove', 0.5 + dx * 0.03, 0.5 + dy * 0.03, 16) })
-            fire('pointerup', 0.5 + dx * 0.03, 0.5 + dy * 0.03, 20)
+            const drag = moved(() => { fire('pointermove', 0.5 + dx * 0.08, 0.5 + dy * 0.08, 16) })
+            fire('pointerup', 0.5 + dx * 0.08, 0.5 + dy * 0.08, 20)
             expect([calls.commits, calls.rests]).toEqual([1, 0])
             const coast = moved(() => { for (let frame = 0; frame < 4; frame += 1) gestures.advance(0.016) })
             for (const [along, across] of [drag, coast]) {
@@ -183,6 +198,7 @@ describe('stage gestures', () => {
         const { gestures, fire, calls, body, planet } = stage()
         body.disc = true
         planet.spinPhase = (from, to) => discTurns(from, to) * 2
+        Object.assign(planet, { phasePerQuad: () => 2 / Math.PI })
         fire('pointerdown', 0.2, 0.4, 0)
         fire('pointermove', 0.3, 0.4, 16)
         fire('pointermove', 0.4, 0.4, 32)
@@ -193,8 +209,8 @@ describe('stage gestures', () => {
         const { phaseDelta } = calls
         gestures.advance(0.016)
         const coast = (calls.phaseDelta - phaseDelta) / 0.016
-        expect(coast / thrown).toBeGreaterThan(0.5)
-        expect(coast / thrown).toBeLessThan(2)
+        expect(coast / thrown).toBeGreaterThan(0.2)
+        expect(coast / thrown).toBeLessThan(1)
         for (let frame = 0; frame < 400; frame += 1) gestures.advance(0.016)
         expect(gestures.coasting()).toBe(false)
         expect([calls.commits, calls.rests]).toEqual([1, 1])
@@ -204,8 +220,8 @@ describe('stage gestures', () => {
         const { gestures, fire, calls, body } = stage()
         body.pose = { tilt: 5, tip: 40 }
         fire('pointerdown', 0.5, 0.5, 0)
-        fire('pointermove', 0.5, 0.53, 16)
-        fire('pointerup', 0.5, 0.53, 20)
+        fire('pointermove', 0.5, 0.58, 16)
+        fire('pointerup', 0.5, 0.58, 20)
         for (let frame = 0; frame < 400; frame += 1) gestures.advance(0.016)
         expect(Math.max(...calls.poses.map(({ tip }) => tip))).toBe(60)
         expect(body.pose.tip).toBeGreaterThan(50)
@@ -224,7 +240,7 @@ describe('stage gestures', () => {
         expect(polar.body.pose.tilt).toBe(tilt)
 
         // Passing the pole ends the coast, and a throw away from it runs on.
-        for (const [tip, dy, stops] of [[80, 0.03, true], [88, -0.03, false]] as const) {
+        for (const [tip, dy, stops] of [[80, 0.05, true], [88, -0.05, false]] as const) {
             const near = stage()
             near.body.limits = [-90, 90]
             near.body.pose = { tilt: 12, tip }
@@ -243,26 +259,28 @@ describe('stage gestures', () => {
         body.held = true
         body.pose = { tilt: 0, tip: 45 }
         planet.spinPhase = (from, to, before, after) => surfaceX(from, 0, before.tip * Math.PI / 180) - surfaceX(to, 0, after.tip * Math.PI / 180)
-        fire('pointerdown', 0.75, 0.4, 0)
-        fire('pointermove', 0.753, 0.45, 16)
+        fire('pointerdown', 0.5, 0.45, 0)
+        fire('pointermove', 0.6, 0.5, 16)
         const thrown = calls.phaseDelta
-        fire('pointerup', 0.753, 0.45, 20)
+        fire('pointerup', 0.6, 0.5, 20)
         gestures.advance(0.016)
-        expect((calls.phaseDelta - thrown) / thrown).toBeCloseTo(1, 1)
+        const inner = (calls.phaseDelta - thrown) / thrown
+        expect(inner).toBeGreaterThan(0.4)
+        expect(inner).toBeLessThan(1)
 
         // At the rim the coast is slower than the surface was, and never turns back.
         const rim = stage()
         rim.body.held = true
         rim.body.pose = { tilt: 0, tip: 45 }
         rim.planet.spinPhase = planet.spinPhase
-        rim.fire('pointerdown', 0.94, 0.7, 0)
-        rim.fire('pointermove', 0.943, 0.74, 16)
+        rim.fire('pointerdown', 0.87, 0.65, 0)
+        rim.fire('pointermove', 0.97, 0.7, 16)
         const dragged = rim.calls.phaseDelta
-        rim.fire('pointerup', 0.943, 0.74, 20)
+        rim.fire('pointerup', 0.97, 0.7, 20)
         rim.gestures.advance(0.016)
         const share = (rim.calls.phaseDelta - dragged) / dragged
         expect(share).toBeGreaterThan(0)
-        expect(share).toBeLessThan(1)
+        expect(share).toBeLessThan(inner)
     })
 
     it('coasts on spin alone once the pose locks, and never drags an old pose back', () => {
@@ -271,8 +289,8 @@ describe('stage gestures', () => {
             thrown.body.limits = [-90, 90]
             thrown.body.pose = { tilt: 0, tip: 80 }
             thrown.fire('pointerdown', 0.5, 0.5, 0)
-            thrown.fire('pointermove', 0.503, 0.5, 16)
-            thrown.fire('pointerup', 0.503, 0.5, 20)
+            thrown.fire('pointermove', 0.53, 0.5, 16)
+            thrown.fire('pointerup', 0.53, 0.5, 20)
             thrown.gestures.advance(0.016)
             return thrown
         }
@@ -284,7 +302,9 @@ describe('stage gestures', () => {
         expect(locked.body.pose).toBe(pose)
         const free = throwIt()
         free.gestures.advance(0.016)
-        expect((locked.calls.phaseDelta - phaseDelta) / (free.calls.phaseDelta - phaseDelta)).toBeCloseTo(1, 1)
+        const kept = (locked.calls.phaseDelta - phaseDelta) / (free.calls.phaseDelta - phaseDelta)
+        expect(kept).toBeGreaterThan(0.8)
+        expect(kept).toBeLessThan(1.25)
         expect(locked.gestures.coasting()).toBe(true)
 
         const moved = throwIt()
@@ -340,14 +360,23 @@ describe('stage gestures', () => {
         expect(calls.turns).toBe(0)
         touch('pointermove', 1, 140, 100, TOUCH_GRACE_MS + 10)
         expect(gestures.held()).toBe('spin')
-        expect(calls.turns).toBe(1)
+        expect(calls.turns).toBe(2)
         touch('pointerup', 1, 140, 100, TOUCH_GRACE_MS + 20)
         expect(gestures.held()).toBeNull()
         // A quick single-finger swipe finishing inside grace still turns on lift.
         touch('pointerdown', 4, 100, 100, 200)
         touch('pointermove', 4, 130, 100, 220)
         touch('pointerup', 4, 130, 100, 230)
-        expect(calls.turns).toBe(2)
+        expect(calls.turns).toBe(3)
+        // A swipe that doubles back inside grace coasts the way it ended.
+        touch('pointerdown', 5, 60, 100, 240)
+        touch('pointermove', 5, 150, 100, 275)
+        touch('pointermove', 5, 90, 100, 305)
+        touch('pointerup', 5, 90, 100, 310)
+        const { phaseDelta } = calls
+        gestures.advance(0.016)
+        expect(calls.phaseDelta - phaseDelta).toBeGreaterThan(0.01)
+        gestures.stopSpin()
         touch('pointerdown', 2, 260, 100, 300)
         expect(calls.lights).toBe(0)
         touch('pointerup', 2, 260, 100, 340)

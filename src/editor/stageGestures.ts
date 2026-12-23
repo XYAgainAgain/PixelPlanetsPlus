@@ -1,5 +1,6 @@
 import type { PlanetRuntime } from '../tsl/registry'
 import { POLE, axisSpin, slideAtLimit, trackball } from '../tsl/rock/pose'
+import { COAST, createFlick } from './flick'
 import { isOnPlanetDisc, pinchScale } from './stageZoom'
 
 type Uv = { x: number, y: number }
@@ -14,7 +15,8 @@ interface PendingTouch {
     readonly kind: 'spin' | 'light'
     readonly lightId: number | null
     moved: boolean
-    lastTimeStamp: number
+    /* Moves held back so far, which a spin replays once the touch proves to be a drag */
+    readonly path: { readonly x: number, readonly y: number, readonly timeStamp: number }[]
 }
 
 export interface StageGestureHost {
@@ -57,16 +59,15 @@ export interface StageGestures {
     readonly cancel: () => void
 }
 
-const MOMENTUM_TAU = 0.5
-// Quad widths/s; faster samples are glitches, not intent
-const MAX_FLICK_QUADS = 20
+// Quad widths
+const BODY_RADIUS = 0.5
 // Quad widths/s; below it a flicked body rests
 const SPIN_REST = 0.02
 // Turns/s about the axis; below it a flicked body rests
 const PHASE_REST = 0.003
 // Quad widths; a longer turn in one step could pass the pole and flip the pose
 const MAX_COAST_STEP = 0.04
-// Quad widths from the center; a coast samples within it, since a point past the rim reads as the rim
+// Quad widths from the center; a coast or throw samples within it, since a point past the rim reads as the rim
 const COAST_REACH = 0.3
 // Quad widths from the center; inside it a straight pass reads as up to half a turn
 const DISC_HUB = 0.05
@@ -77,12 +78,6 @@ const MIN_PINCH_SPAN = 10
 
 export const touchDragReady = (elapsedMs: number, movedPx: number): boolean =>
     elapsedMs >= TOUCH_GRACE_MS && movedPx >= TOUCH_SLOP
-
-// Blended so one stuttering frame can't set the flick.
-const blendFlick = (previous: number, sample: number, limit: number): number => {
-    const capped = Math.max(-limit, Math.min(limit, sample))
-    return previous === 0 ? capped : previous * 0.5 + capped * 0.5
-}
 
 /* A move across the surface around a point, which is pulled in from the rim */
 const surfaceMove = ({ x, y }: Uv, dx: number, dy: number): [Uv, Uv] => {
@@ -101,14 +96,13 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     let draggedLight: number | null = null
     // Stored in screen px so each move maps both endpoints through the same zoom transform.
     let lastScreen: ScreenPoint = { x: 0, y: 0 }
-    let lastDragT = 0
-    // Hand and flick speeds of a body that only spins, phase units/s
-    let dragVelocity = 0
+    // A body that only spins: its hand, and its coast in phase units/s
+    const phaseFlick = createFlick()
     let momentum = 0
-    // Phase units/s of the last turn, which a lock that lands mid-coast carries on
+    // Phase units/s of the coast's last step, which a lock that lands mid-coast carries on
     let turnRate = 0
-    // Hand and flick speeds of a body that also tips, quad widths/s: across, down
-    let dragSpin: readonly [number, number] = [0, 0]
+    // A body that also tips: its hand, and its coast in quad widths/s
+    const poseFlick = createFlick()
     let spin: readonly [number, number] = [0, 0]
     // Unrounded so slow moves add up
     let poseDrag: { tilt: number, tip: number } | null = null
@@ -141,8 +135,6 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
 
     const spinsOnly = (): boolean => host.turnsAsDisc() || host.poseHeld()
 
-    const phaseLimit = (planet: PlanetRuntime): number => MAX_FLICK_QUADS * Math.abs(planet.phasePerQuad())
-
     /* Drops any speed too small or blocked to turn the body, so a coast ends when nothing moves */
     const trimSpeeds = (): void => {
         const planet = host.planet()
@@ -155,9 +147,11 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         if (Math.hypot(...spin) < SPIN_REST) spin = [0, 0]
     }
 
-    const throwBody = (thrown: boolean): void => {
-        momentum = thrown && spinsOnly() ? dragVelocity : 0
-        spin = thrown && !spinsOnly() ? dragSpin : [0, 0]
+    const throwBody = (now: number): void => {
+        const [x, y] = poseFlick.release(now)
+        momentum = spinsOnly() ? phaseFlick.release(now)[0] * BODY_RADIUS * host.planet().phasePerQuad() : 0
+        spin = spinsOnly() ? [0, 0] : [x * BODY_RADIUS, y * BODY_RADIUS]
+        turnRate = 0
         trimSpeeds()
     }
 
@@ -169,8 +163,6 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     const clearDrag = (): void => {
         mode = null
         pointerId = -1
-        dragVelocity = 0
-        dragSpin = [0, 0]
         poseDrag = null
         if (draggedLight === null) return
         draggedLight = null
@@ -260,7 +252,6 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         const to = host.uvAt({ clientX: toPoint.x, clientY: toPoint.y })
         if (!from || !to || (from.x === to.x && from.y === to.y)) return
         const planet = host.planet()
-        const dt = now - lastDragT
         const [dx, dy] = [to.x - from.x, to.y - from.y]
         const posed = planet.solid ? null : turnPosed(planet, from, to)
         if (planet.solid) host.turnSolid(dx, dy)
@@ -269,20 +260,31 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             host.turnPhase(dPhase)
             const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
             const disc = host.turnsAsDisc()
-            if (dt > 0 && (disc ? Math.hypot(mid.x - 0.5, mid.y - 0.5) >= DISC_HUB : host.poseHeld())) {
+            let thrown = 0
+            if (disc ? Math.hypot(mid.x - 0.5, mid.y - 0.5) >= DISC_HUB : host.poseHeld()) {
                 // The surface races under a hand at the rim, so a throw there takes the speed of the same move farther in.
                 const inner = disc ? dPhase : turnPosed(planet, ...surfaceMove(mid, dx, dy)) ?? dPhase
-                dragVelocity = blendFlick(dragVelocity, Math.sign(dPhase) * Math.min(Math.abs(dPhase), Math.abs(inner)) / dt, phaseLimit(planet))
+                thrown = Math.sign(dPhase) * Math.min(Math.abs(dPhase), Math.abs(inner)) / planet.phasePerQuad() / BODY_RADIUS
             }
-            if (dt > 0) turnRate = blendFlick(0, dPhase / dt, phaseLimit(planet))
+            phaseFlick.move(thrown, 0, now)
         }
-        if (dt > 0 && (planet.solid || posed !== null)) {
-            dragSpin = [blendFlick(dragSpin[0], dx / dt, MAX_FLICK_QUADS), blendFlick(dragSpin[1], dy / dt, MAX_FLICK_QUADS)]
-        }
+        if (planet.solid || posed !== null) poseFlick.move(dx / BODY_RADIUS, dy / BODY_RADIUS, now)
         lastUv = to
         host.spun()
         lastScreen = toPoint
-        lastDragT = now
+    }
+
+    const startSpin = (at: ScreenPoint, timeStamp: number): void => {
+        lastScreen = at
+        phaseFlick.begin(timeStamp / 1000)
+        poseFlick.begin(timeStamp / 1000)
+        stopCoast()
+        poseDrag = null
+    }
+
+    const replaySpin = (pending: PendingTouch): void => {
+        startSpin(pending, pending.timeStamp)
+        for (const point of pending.path) applySpinStep(lastScreen, point, point.timeStamp / 1000)
     }
 
     stack.addEventListener('pointerdown', (e) => {
@@ -304,7 +306,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (planet.solid ? planet.solid.covers(uv.x, uv.y) : isOnPlanetDisc(uv)) {
                 pendingTouch = {
                     pointerId: e.pointerId, x: e.clientX, y: e.clientY, timeStamp: e.timeStamp,
-                    kind: 'spin', lightId: null, moved: false, lastTimeStamp: e.timeStamp,
+                    kind: 'spin', lightId: null, moved: false, path: [],
                 }
                 return
             }
@@ -312,7 +314,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (lightId !== null) {
                 pendingTouch = {
                     pointerId: e.pointerId, x: e.clientX, y: e.clientY, timeStamp: e.timeStamp,
-                    kind: 'light', lightId, moved: false, lastTimeStamp: e.timeStamp,
+                    kind: 'light', lightId, moved: false, path: [],
                 }
             }
             return
@@ -325,12 +327,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         const planet = host.planet()
         if (planet.solid ? planet.solid.covers(uv.x, uv.y) : isOnPlanetDisc(uv)) {
             mode = 'spin'
-            lastScreen = { x: e.clientX, y: e.clientY }
-            lastDragT = e.timeStamp / 1000
-            dragVelocity = 0
-            stopCoast()
-            dragSpin = [0, 0]
-            poseDrag = null
+            startSpin({ x: e.clientX, y: e.clientY }, e.timeStamp)
             return
         }
         draggedLight = planet.lights ? host.pickLight(uv) : null
@@ -367,8 +364,10 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (pendingTouch && e.pointerId === pendingTouch.pointerId) {
                 const movedPx = Math.hypot(e.clientX - pendingTouch.x, e.clientY - pendingTouch.y)
                 if (movedPx >= TOUCH_SLOP) pendingTouch.moved = true
-                pendingTouch.lastTimeStamp = e.timeStamp
-                if (!touchDragReady(e.timeStamp - pendingTouch.timeStamp, movedPx)) return
+                if (!touchDragReady(e.timeStamp - pendingTouch.timeStamp, movedPx)) {
+                    pendingTouch.path.push({ x: e.clientX, y: e.clientY, timeStamp: e.timeStamp })
+                    return
+                }
                 if (!canDrag()) {
                     pendingTouch = null
                     return
@@ -378,12 +377,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
                 pointerId = pending.pointerId
                 if (pending.kind === 'spin') {
                     mode = 'spin'
-                    lastScreen = { x: pending.x, y: pending.y }
-                    lastDragT = pending.timeStamp / 1000
-                    dragVelocity = 0
-                    stopCoast()
-                    dragSpin = [0, 0]
-                    poseDrag = null
+                    replaySpin(pending)
                 } else {
                     mode = 'light'
                     draggedLight = pending.lightId
@@ -408,8 +402,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     const endDrag = (e: PointerEvent, keepMomentum: boolean): void => {
         if (e.pointerId !== pointerId) return
         const wasSpin = mode === 'spin'
-        // A pointer parked for a beat before release is a placement, not a throw
-        if (wasSpin) throwBody(keepMomentum && (e.timeStamp / 1000 - lastDragT) < 0.12)
+        if (wasSpin && keepMomentum) throwBody(e.timeStamp / 1000)
         release()
         if (wasSpin) endSpin()
         else host.commit()
@@ -451,14 +444,9 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             } else if (pending.kind === 'spin') {
                 if (pending.moved) {
                     // A quick single-finger flick completed inside the pinch grace period.
-                    stopCoast()
-                    lastScreen = { x: pending.x, y: pending.y }
-                    lastDragT = pending.timeStamp / 1000
-                    dragVelocity = 0
-                    dragSpin = [0, 0]
-                    poseDrag = null
+                    replaySpin(pending)
                     applySpinStep(lastScreen, { x: e.clientX, y: e.clientY }, e.timeStamp / 1000)
-                    throwBody((e.timeStamp - pending.lastTimeStamp) < 120)
+                    throwBody(e.timeStamp / 1000)
                     clearDrag()
                     endSpin()
                 } else {
@@ -493,7 +481,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (momentum !== 0) host.turnPhase(momentum * dt)
             else if (planet.solid) host.turnSolid(spin[0] * dt, spin[1] * dt)
             else coastPosed(planet, dt)
-            const decay = Math.exp(-dt / MOMENTUM_TAU)
+            const decay = Math.exp(-dt / COAST)
             momentum *= decay
             spin = [spin[0] * decay, spin[1] * decay]
             trimSpeeds()
