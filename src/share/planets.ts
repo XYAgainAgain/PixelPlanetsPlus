@@ -5,7 +5,8 @@ import { atmosphereColorsFor, canHaveAtmosphere } from '../tsl/atmosphereSpec'
 import { SEEDED_COVERS } from '../tsl/covers'
 import { evaporitePalette } from '../tsl/planets/evaporitePalette'
 import { seededColors, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
-import { seededGasColors, seededGiant, seededGiantRing, type GasKnobs } from '../tsl/planets/gasGiantSpec'
+import { seededGasColors, seededGiant, type GasKnobs } from '../tsl/planets/gasGiantSpec'
+import { seededRings } from '../tsl/ring/seeded'
 import type { RingSpec } from '../tsl/ring/spec'
 import { seededBody } from '../tsl/seededBody'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
@@ -105,10 +106,7 @@ const ringHost = (type: PlanetTypeId): boolean => valuesOf(type).ringHost === tr
 const hex = (colors: readonly number[]): string[] => colors.map((color) => `#${color.toString(16).padStart(6, '0')}`)
 // Every type starts with its seed's pose, Scale, Detail, and Rotation.
 const seededTilt = (type: PlanetTypeId, seed: number): number => seededBody(type, seed).tilt
-const standingRings = (type: PlanetTypeId, seed: number): readonly RingSpec[] => {
-    const ring = type === 'gasGiant1' ? seededGiantRing(seed, hex(defaultColors(type, seed))) : null
-    return ring ? [ring] : []
-}
+const standingRings = (type: PlanetTypeId, seed: number): readonly RingSpec[] => seededRings(type, seed, hex(defaultColors(type, seed)))
 
 export interface StartingKnobs {
     readonly scale: number
@@ -122,7 +120,7 @@ export interface StartingKnobs {
     readonly pulsar: PulsarKnobs | null
 }
 const seededKnobs = (type: PlanetTypeId, seed: number): StartingKnobs => {
-    const { scale, detail, tip, pivot, speed, atmosphere } = seededBody(type, seed)
+    const { scale, detail, tip, pivot, speed, atmosphere } = seededBody(type, seed, standingRings(type, seed).some((ring) => ring.equatorial))
     return {
         scale, detail, tip, pivot, speed, atmosphere,
         gas: type === 'gasGiant1' ? seededGiant(seed).gas : null,

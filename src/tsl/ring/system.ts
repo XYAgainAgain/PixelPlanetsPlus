@@ -10,14 +10,12 @@ import { effectiveLights, writeLightRig, type DitherMode, type LightRig, type Li
 import { createScene, gridPoint, writeLightPlaces, type PeerShadow } from './common'
 import { createRubble } from './rubble'
 import { createShaderRing } from './shaderRing'
-import { HOST_RADIUS, farthest, halfHeight, isRocky, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
+import { HOST_RADIUS, LONG_LOOP, farthest, halfHeight, isRocky, outerEdge, tiltOf, type Host, type RingSpec, type StyleId } from './spec'
 
-// Fewest export loops the live view plays as one long loop, so a slow ring visibly creeps
-const LONG_LOOP = 16
 // The live clock's wrap
 const LIVE_WRAP = 1000
 
-/* The fewest export loops of `span` live units, from LONG_LOOP up, whose total divides the live wrap. */
+/* Planet loops the live view plays as one, so a slow ring creeps: the first divisor of the wrap's loop count from LONG_LOOP up */
 export const liveStretch = (span: number): number => {
     const loops = Math.max(1, Math.round(LIVE_WRAP / span))
     for (let stretch = LONG_LOOP; stretch <= loops; stretch += 1) if (loops % stretch === 0) return stretch
@@ -26,7 +24,7 @@ export const liveStretch = (span: number): number => {
 
 export interface RingSystemOptions {
     readonly rig: LightRig
-    // Live units in one export loop of the planet
+    // Live units in one planet loop
     readonly span: number
     readonly pixels: () => number
     // Radians, as the planet's layers turn
@@ -44,8 +42,8 @@ export interface RingSystem {
     setLighting: (lights: readonly LightSource[], look: PlanetLook, dither: DitherMode) => void
     /* Live units, as the planet's live clock runs */
     setLiveTime: (time: number) => void
-    /* 0–1 is one export loop */
-    setLoopPhase: (phase: number) => void
+    /* One planet loop per unit of phase; the rings' motion spans `loops` of them. */
+    setLoopPhase: (phase: number, loops?: number) => void
     // An isolated planet layer hides the ring and keeps its shadow.
     setRingHidden: (hidden: boolean, only?: number) => void
     present: () => boolean
@@ -113,7 +111,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
     let ringHidden = false
     let only: number | undefined
     let working: readonly LightSource[] = []
-    let clock: { live: true, time: number } | { live: false, phase: number } = { live: true, time: 0 }
+    let clock: { live: true, time: number } | { live: false, phase: number, loops: number } = { live: true, time: 0 }
     let revision = 0
     let peerFnSerial = 0
     const pending = new Map<object, WebGPURenderer>()
@@ -276,7 +274,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             for (const { ring, rubble } of slots) {
                 if (ring?.on && isRocky(ring.style)) {
                     // The live view discovers visible meshes before its first frame.
-                    rubble.write(ring, currentHost(), clock.live ? liveStretch(span) : 1)
+                    rubble.write(ring, currentHost(), clock.live ? liveStretch(span) : clock.loops)
                 } else rubble.release()
                 if (!ring?.on || !ring.shadow || !isRocky(ring.style)) rubble.shadow.shrink(0)
             }
@@ -292,7 +290,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             }
         },
         setLiveTime: (time) => { clock = { live: true, time } },
-        setLoopPhase: (phase) => { clock = { live: false, phase } },
+        setLoopPhase: (phase, loops = 1) => { clock = { live: false, phase, loops } },
         setRingHidden: (hidden, selected) => {
             if (hidden === ringHidden && selected === only) return
             ringHidden = hidden
@@ -344,7 +342,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
                 return outerEdge(spec, host) + height
             })) + 1
             globe.scale.setScalar(cells / art + 1)
-            const stretch = clock.live ? liveStretch(span) : 1
+            const stretch = clock.live ? liveStretch(span) : clock.loops
             for (const caster of slots) {
                 for (const enabled of caster.castsTo) enabled.value = 0
             }
@@ -352,7 +350,7 @@ export const createRingSystem = ({ rig, span, pixels, rotation, frameCells, afte
             for (const { spec, slot } of active) {
                 const { scene: local, shader, rubble } = slot
                 // A slot's offset is reproducible in a still that only saves the planet clock.
-                const phase = clock.live ? clock.time / (stretch * span) + slot.index / MAX_RINGS : clock.phase
+                const phase = clock.live ? clock.time / (stretch * span) + slot.index / MAX_RINGS : clock.phase / clock.loops
                 writeLightPlaces(local, working, tiltOf(spec, host).pole, HOST_RADIUS)
                 const rocks = isRocky(spec.style) ? rubble : undefined
                 if (rocks) {

@@ -1,4 +1,8 @@
-import type { ExportFormat, PlaybackDirection } from './types'
+import { loopsToMove } from '../tsl/ring/spec'
+import { PLANETS } from '../tsl/values'
+import { ringsOf } from './layout'
+import { SCENE_LIMITS } from './recipe'
+import type { ExportFormat, PlaybackDirection, SceneRecipeV3 } from './types'
 
 const FULL_CYCLE = 1
 const FULL_CYCLE_TOLERANCE = 1e-9
@@ -85,6 +89,21 @@ function assertPositiveInteger(name: string, value: number): void {
         throw new RangeError(`${name} must be a positive integer`)
     }
 }
+
+type LoopRecipe = Pick<SceneRecipeV3, 'celestialType' | 'knobs' | 'export' | 'pixels'>
+
+// A one-way run of a whole loop has to end where it began. Ping-Pong and partial runs don't.
+const closesOneWay = ({ startPhase, endPhase, direction, frameCount }: SceneRecipeV3['export']): boolean =>
+    direction !== 'ping-pong' && frameCount > 1 && loopsSeamlessly(startPhase, endPhase, direction)
+
+/* Planet loops that the rings' motion spans, 1 unless a ring turns too slowly to move within one. */
+export const ringLoops = (recipe: LoopRecipe): number => {
+    const needed = Math.max(1, ...ringsOf(PLANETS[recipe.celestialType], recipe.knobs).filter((ring) => ring.on).map((ring) => loopsToMove(ring, recipe.pixels)))
+    return closesOneWay(recipe.export) ? Math.max(1, Math.min(needed, Math.floor(SCENE_LIMITS.frameCount / recipe.export.frameCount))) : needed
+}
+
+/* Planet loops the file plays, so a slow ring's motion closes too */
+export const playedLoops = (recipe: LoopRecipe): number => closesOneWay(recipe.export) ? ringLoops(recipe) : 1
 
 /* Ping-Pong plays its middle frames twice, so a sheet holds fewer cells than frames. */
 export const animatedFrameCounts = (frameCount: number, direction: PlaybackDirection): { frames: number, cells: number } =>

@@ -10,9 +10,10 @@ import { atmosphereActive, canHaveAtmosphere, defaultAtmosphere, seededAtmospher
 import { seededAsh } from '../tsl/ashSpec'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
-import { CURVED_KEYS, CURVES, PALETTES, SEEDED_FIT, ringsFit, seededRing, standingRing } from '../tsl/ring/spec'
+import { SEEDED_FIT, seededRing, seededRings } from '../tsl/ring/seeded'
+import { CURVED_KEYS, CURVES, HOST_RADIUS, PALETTES, STYLE_IDS as RING_STYLES, outerEdge, ringsFit, standingRing } from '../tsl/ring/spec'
 import { createRng } from '../rng'
-import { DEFAULT_GAS, GAS_PRESETS, keepLocked, seededGiant, seededGiantRing } from '../tsl/planets/gasGiantSpec'
+import { DEFAULT_GAS, GAS_PRESETS, keepLocked, seededGiant } from '../tsl/planets/gasGiantSpec'
 import { ShareLinkError, decodeShare, defaultWorld, encodeShare, typeField, type SharedWorld } from './codec'
 import { codeLink, readShareLink, worldLink } from './links'
 import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
@@ -145,11 +146,11 @@ describe('share payloads', () => {
             const giant = seededGiant(seed)
             expect(opened.recipe.knobs).toMatchObject({ gas: giant.gas, scale: giant.scale, detail: giant.detail, tip: giant.tip, cover: null })
             expect(atmosphereActive('gasGiant1', opened.recipe.knobs)).toBe(seededAtmosphere('gasGiant1', seed))
-            expect([opened.recipe.body.rotation, opened.recipe.knobs?.rings?.[0] ?? null]).toEqual([giant.tilt, seededGiantRing(seed, hexes(seed))])
+            expect([opened.recipe.body.rotation, opened.recipe.knobs?.rings ?? []]).toEqual([giant.tilt, seededRings('gasGiant1', seed, hexes(seed))])
             roundTrip(defaultWorld('pulsar', seed))
             expect(defaultWorld('pulsar', seed).recipe.knobs?.pulsar).toEqual(seededPulsar(seed))
             // A seeded ring on any host stays inside its sliders, and its frame inside the texture ceiling.
-            const ring = seededRing(seed, hexes(seed), { equatorial: seed % 2 === 0, pitch: 12, on: true, shadow: true })
+            const ring = seededRing(seed, 0, hexes(seed), 'islands', { equatorial: seed % 2 === 0, pitch: 12, on: true, shadow: true })
             roundTrip(world('islands', seed, { knobs: { ...DEFAULT_KNOBS, rings: [ring] } }))
             expect(ringsFit([ring], SEEDED_FIT.pixels, SEEDED_FIT.cells)).toBe(true)
         }
@@ -183,6 +184,28 @@ describe('share payloads', () => {
             expect(decodeShare(encodeShare(source)).recipe.knobs?.rings?.[0]).toMatchObject(set)
             expect(validateSceneRecipe(source.recipe).knobs?.rings?.[0]).toMatchObject(set)
         }
+    })
+
+    it('rolls ring sets by host: every style, giants often and in nested sets, other worlds about 1 in 8, and legacy types never', () => {
+        const sets = (type: PlanetTypeId) => Array.from({ length: 1200 }, (_, seed) => seededRings(type, seed, defaultColors(type, seed).map(hex)))
+        const share = (rolled: readonly (readonly unknown[])[], count: number) => rolled.filter(({ length }) => length === count).length / rolled.length
+        const giants = sets('gasGiant1')
+        expect(share(giants, 0)).toBeCloseTo(0.45, 1)
+        expect(share(giants, 2) / (1 - share(giants, 0))).toBeCloseTo(0.25, 1)
+        expect(share(giants, 3)).toBeGreaterThan(0.02)
+        expect(new Set(giants.flat().map(({ style }) => style)).size).toBe(RING_STYLES.length)
+        const host = { radius: HOST_RADIUS, pixels: SEEDED_FIT.pixels }
+        for (const rings of giants) {
+            expect(ringsFit(rings, SEEDED_FIT.pixels, SEEDED_FIT.cells)).toBe(true)
+            rings.slice(1).forEach((ring, index) => { expect(HOST_RADIUS + ring.distance).toBeGreaterThan(outerEdge(rings[index]!, host)) })
+        }
+        for (const type of ['iceWorld', 'lavaWorld', 'islands'] as const) {
+            const rolled = sets(type)
+            expect(share(rolled, 1)).toBeCloseTo(1 / 8, 1)
+            expect(share(rolled, 0) + share(rolled, 1)).toBe(1)
+            rolled.forEach((rings, seed) => { if (rings.length) roundTrip(defaultWorld(type, seed)) })
+        }
+        for (const type of ['legacyGasGiant', 'legacyRingedGasGiant', 'asteroid', 'pulsar'] as const) expect(share(sets(type), 0)).toBe(1)
     })
 
     it('rejects an old link version', () => {

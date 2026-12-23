@@ -7,7 +7,7 @@ import { SCENE_PACKAGE_BASE_PASSES } from './contract'
 import { canonicalFrameSize, fitCanvasToArt, ringsOf, type ArtBox } from './layout'
 import { BAND_ROWS } from './raster'
 import { SVG_MAX_BYTES, SVG_RECT_STORE_BYTES } from './svgPaths'
-import { animatedFrameCounts } from './timing'
+import { animatedFrameCounts, playedLoops } from './timing'
 import { exportTileSide } from './tiles'
 import type { RenderRequest } from './types'
 
@@ -81,7 +81,7 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
     const frameWidth = canonical * scale
     const frameHeight = frameWidth
     const { format } = request
-    const { frames, cells } = animatedFrameCounts(request.recipe.export.frameCount, request.recipe.export.direction)
+    const { frames, cells } = animatedFrameCounts(request.recipe.export.frameCount * playedLoops(request.recipe), request.recipe.export.direction)
     const sequence = format === 'spritesheet' && request.includeSequence === true
     let outputWidth = frameWidth
     let outputHeight = frameHeight
@@ -119,7 +119,7 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
     const canvasBackdropBytes = blankBackdrop ? 0 : outputBytes
     // SVG's 8 bytes per band pixel are a band copy each side; a scene package's layer pass holds a second straightened frame.
     const encoderBytes = format === 'svg' ? renderTargetBytes + canvasBackdropBytes + outputWidth * BAND_ROWS * 8 + SVG_RECT_STORE_BYTES : format === 'gif'
-        ? frameWorkBytes + gifKeptFrameBytes(canonical, request.recipe.export.frameCount) + frameBytes + frameWidth * frameHeight + 4096 * 4 + 256 * 4 + 32_768 * 4
+        ? frameWorkBytes + gifKeptFrameBytes(canonical, frames) + frameBytes + frameWidth * frameHeight + 4096 * 4 + 256 * 4 + 32_768 * 4
         : format === 'spritesheet'
             ? frameWorkBytes + outputBytes + (sequence ? frameBytes : 0)
             : format === 'png-sequence'

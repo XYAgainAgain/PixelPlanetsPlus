@@ -68,8 +68,8 @@ export interface PlanetRuntime {
     metadata: PlanetValues
     reseed: (seed: number) => void
     updateTime: (time: number) => void
-    /* 0–1 is one loop of every layer */
-    setExportPhase: (phase: number) => void
+    /* One unit of phase is one loop of every layer; the rings' motion spans `loops` of them. */
+    setExportPhase: (phase: number, loops?: number) => void
     /* Live-view phase units */
     setStillPhase: (phase: number) => void
     setDither: (mode: DitherMode) => void
@@ -390,10 +390,10 @@ const runtime = <U extends CommonUniforms>(
             ash?.update(knobsSet.tip)
             ring?.setLiveTime(time)
         },
-        setExportPhase: (phase) => {
-            setExportPhase(created.uniforms, ash?.mesh.visible ? phase - Math.floor(phase) : phase, pivot())
+        setExportPhase: (phase, loops = 1) => {
+            setExportPhase(created.uniforms, loops > 1 || ash?.mesh.visible ? phase - Math.floor(phase) : phase, pivot())
             ash?.update(knobsSet.tip)
-            ring?.setLoopPhase(phase)
+            ring?.setLoopPhase(phase, loops)
         },
         setStillPhase: (phase) => {
             (created.stillOnCustomTime ? setExportPhase : updateTime)(created.uniforms, phase, pivot())

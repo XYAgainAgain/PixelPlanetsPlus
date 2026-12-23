@@ -1,5 +1,5 @@
 import { createRng, deriveSeed, type Rng } from '../../rng'
-import { FULL_SPEED, innerEdge, largestRock, matchesPlanet, type Host, type RingSpec } from './spec'
+import { innerEdge, largestRock, turnsPerLoop, type Host, type RingSpec } from './spec'
 
 /* Only integer math, the four basic operations, and Math.sqrt, which browsers round alike, so a seed keeps its rocks. */
 
@@ -112,7 +112,7 @@ const movingAhead = (places: number, speed: number): number => {
 }
 
 /* Lanes hold similarly sized rocks so a handoff does not visibly resize them.
-   `stretch` counts export loops in one run of the live clock. */
+   `stretch` counts the planet loops that one run of the motion spans. */
 const layOutBelt = (ring: RingSpec, host: Host, stretch: number): Rock[] => {
     const inner = innerEdge(ring, host)
     const outer = inner + ring.width
@@ -121,7 +121,7 @@ const layOutBelt = (ring: RingSpec, host: Host, stretch: number): Rock[] => {
     const gap = 1 - (smallest / largest) * (smallest / largest)
     const sizeOf = (rank: number): number => smallest / Math.sqrt(1 - rank * gap)
     const half = ring.thickness * ring.width / 2
-    const turns = (matchesPlanet(ring.speed) ? -1 : ring.speed * FULL_SPEED) * stretch
+    const turns = turnsPerLoop(ring.speed) * stretch
     const tumbles = 2 * Math.round(stretch)
     // Square planet widths of rock still to place
     let wanted = Math.PI * (outer * outer - inner * inner) * ring.density * ring.density * (0.75 + 0.25 * ring.density) * 1.9
@@ -222,7 +222,7 @@ const layOutDebris = (ring: RingSpec, host: Host, stretch: number): Rock[] => {
     const inner = innerEdge(ring, host)
     const largest = largestRock(ring)
     const half = ring.thickness * ring.width / 2
-    const turns = (matchesPlanet(ring.speed) ? -1 : ring.speed * FULL_SPEED) * stretch
+    const turns = turnsPerLoop(ring.speed) * stretch
     const tumbles = 2 * Math.round(stretch)
     const way = ring.speed < 0 ? -1 : 1
     const parts = createParts(ring.seed, ring.detail)

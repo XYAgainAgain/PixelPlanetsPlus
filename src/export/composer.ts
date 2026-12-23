@@ -37,7 +37,7 @@ import { ditherModeOf, lightsOf, sameLights, withDither, withLights } from './sc
 import { exportScenePackage } from './scenePackage'
 import { exportPngSequence } from './sequence'
 import { exportSpritesheet } from './spritesheet'
-import { GIF_MAX_FRAMES_PER_SECOND, animationTiming, loopsSeamlessly, playableGifTiming, timingProblem } from './timing'
+import { GIF_MAX_FRAMES_PER_SECOND, animationTiming, loopsSeamlessly, playableGifTiming, playedLoops, timingProblem } from './timing'
 import { acquireExportSaveTarget, saveExportFile } from './download'
 import type { AnimatedExportRunOptions } from './animated'
 import { exportExtension, exportFilename, exportMediaType } from './filenames'
@@ -346,6 +346,17 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         for (const id of ['export-start-phase', 'export-end-phase']) setDescribed($(id), 'export-loop-warning', !seamless)
     }
 
+    const showRingNote = (recipe: SceneRecipeV3): void => {
+        const note = $('export-ring-note')
+        const loops = format === 'png' ? 1 : playedLoops(recipe)
+        const { frameCount, framesPerSecond } = recipe.export
+        const longer = format === 'gif'
+            ? `plays for ${trimmed(loops * frameCount / framesPerSecond)} seconds` : `has ${loops * frameCount} frames, ${(loops - 1) * frameCount} more than you set`
+        const text = loops === 1 ? '' : `A ring turns too slowly to move in one planet turn, so this export runs for ${loops} turns and ${longer}. Speed the ring up in the Orbit tab to shorten it.`
+        if (note.textContent !== text) note.textContent = text
+        setHidden(note, loops === 1)
+    }
+
     const showValues = (): void => {
         for (const slider of sliders) {
             const text = slider.valueAsNumber.toFixed(2)
@@ -592,6 +603,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             }
         }
         updateSizeReadout(recipe, sheet)
+        showRingNote(recipe)
         selectedReasons = selectedReasons.filter(Boolean)
         admissionOutput.textContent = selectedReasons[0] ?? ''
         setHidden(admissionOutput, selectedReasons.length === 0)
@@ -904,7 +916,8 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 }
                 previewSession = session
             }
-            previewSession.recipe.body = recipe.body
+            // The export settings decide how far a slow ring has turned.
+            Object.assign(previewSession.recipe, { body: recipe.body, export: recipe.export })
             const frame = await previewSession.renderFrame(shownPhase(recipe), {
                 requestId: 'preview', signal: previewAbort.signal, timing: previewTiming(recipe),
             })
@@ -982,7 +995,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             return
         }
         try {
-            session.recipe.body = recipe.body
+            Object.assign(session.recipe, { body: recipe.body, export: recipe.export })
             const frame = await session.renderFrame(shownPhase(recipe), { requestId: 'preview-light', signal, timing: previewTiming(recipe) })
             if (signal.aborted || session !== previewSession || workspace.hidden) return
             acceptFrame(frame, recipe)
@@ -1138,7 +1151,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
             pixelsInput.value = String(options.setPixels(Number(pixelsInput.value)))
             schedulePreview()
         }
-        // The frame count is whole, so the duration shows what the file plays
+        // Frame counts are whole, so the duration snaps to match
         if (format === 'gif' && (target.id === 'export-fps' || target.id === 'export-duration')) {
             try {
                 const { frameCount, framesPerSecond } = recipeFromControls().export

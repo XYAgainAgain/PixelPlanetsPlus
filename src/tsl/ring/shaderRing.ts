@@ -10,7 +10,7 @@ import {
     coverThreshold, createPalette, createShadowMaterial, gridPoint, lightPoint, paletteAt, paletteIndex, writePalette, type SceneUniforms,
 } from './common'
 import { createFieldUniforms } from './noise'
-import { FULL_SPEED, isRocky, STRANDS, braidStrands, halfHeight, innerEdge, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type SheetStyle } from './spec'
+import { isRocky, STRANDS, braidStrands, halfHeight, innerEdge, outerEdge, tiltOf, turnsPerLoop, type Host, type RingSpec, type SheetStyle } from './spec'
 import { SHADER_STYLES, braidFit, type Matter, type Style } from './styles'
 
 // Steps through both sides of a ring at most, against the style's count for one
@@ -140,9 +140,9 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
             const lift = height.add(slope.mul(walked)).toVar()
             const rise = lift.div(u.half).toVar()
             if (style.sheeted) If(sheeted.not().and(u.round.greaterThan(0.0)), () => { sheet.assign(floor(rise.mul(0.5).add(0.5).mul(style.steps))) })
-            // Any thick ring uses the full ellipse so its rims taper instead of ending in a wall; flat rings keep the box.
+            // A box when flat, easing to an ellipse, so a thick ring's rims taper instead of ending in a wall.
             const brim = padded ? where.mul(2.0).sub(1.0).div(1 + 2 * style.pad!) : where.mul(2.0).sub(1.0)
-            const inBody = rise.mul(rise).add(brim.mul(brim).mul(select(u.round.greaterThan(0.0), 1.0, 0.0))).lessThan(1.0)
+            const inBody = rise.mul(rise).add(brim.mul(brim).mul(u.round)).lessThan(1.0)
                 .and(abs(brim).lessThan(1.0)).and(walked.greaterThanEqual(start))
             If(inBody, () => {
                 // A thick ring seen face-on can put a step on the axis, where radius is 0.
@@ -309,7 +309,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number, afterBuilds
             u.seed.value = deriveSeed(ring.seed, 11)
             u.inner.value = innerEdge(ring, host)
             u.width.value = ring.width
-            u.turns.value = (matchesPlanet(ring.speed) ? -1 : ring.speed * FULL_SPEED) * stretch
+            u.turns.value = turnsPerLoop(ring.speed) * stretch
             u.density.value = ring.density
             u.scale.value = ring.scale
             u.detail.value = ring.detail
@@ -358,10 +358,9 @@ export const createShaderRing = (scene: SceneUniforms, slot: number, afterBuilds
                     }
                     lastBraid = braidKey
                 }
-                const thickRing = ring.thickness > 0
-                const fitKey = `${ring.scale}/${ring.width}/${half}/${thickRing}/${fragments}`
+                const fitKey = `${ring.scale}/${ring.width}/${half}/${u.round.value}/${fragments}`
                 if (fitKey !== lastFit) {
-                    u.fit.value = braidFit(ring.scale, ring.width, half, thickRing, u.texel.value)
+                    u.fit.value = braidFit(ring.scale, ring.width, half, u.round.value, u.texel.value)
                     lastFit = fitKey
                 }
             }

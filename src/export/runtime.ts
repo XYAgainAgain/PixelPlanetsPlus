@@ -14,6 +14,7 @@ import { PLANETS } from '../tsl/values'
 import { bodyFrameExtent, canonicalFrameSize, tiltRadians } from './layout'
 import { ditherModeOf, lightsOf } from './sceneLook'
 import { abortable, submitWhilePending } from './serialQueue'
+import { ringLoops } from './timing'
 import type { RenderProgress, SceneRecipeV3 } from './types'
 
 export { bodyLocalToLightUv, lightUvToBodyLocal } from './layout'
@@ -50,7 +51,7 @@ export interface ExportSession {
     readonly generation: number
     readonly width: number
     readonly height: number
-    /* A still's phase is in live units; an animation frame's is 0–1 of its loop. */
+    /* A still's phase is in live units; an animation frame's counts planet loops. */
     renderFrame: (phase: number, options: RenderFrameOptions) => Promise<ExportFrame>
     setIsolatedLayer: (layerId: string | null) => void
     visibleLayerIds: () => readonly string[]
@@ -257,7 +258,7 @@ export const createExportSession = async (
                     const activeRuntime = runtime!
                     const timing = frameOptions.timing === undefined ? options.timing : frameOptions.timing ?? undefined
                     activeRuntime.rotation.value = 0
-                    if (timing) activeRuntime.setExportPhase(phase)
+                    if (timing) activeRuntime.setExportPhase(phase, ringLoops(recipe))
                     else activeRuntime.setStillPhase(phase)
                     activeRuntime.rotation.value += tiltRadians(recipe.body.rotation)
                     // Reapplied per frame: the preview session mutates recipe.body between renders.

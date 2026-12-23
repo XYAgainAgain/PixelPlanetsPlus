@@ -86,6 +86,39 @@ export const FULL_SPEED = 1.5
 export const MATCH_PLANET_SPEED = Math.round(-RING_UNITS / FULL_SPEED) / RING_UNITS
 /* Spans the Rotation slider's two stops beside the match, since none lands exactly on it. */
 export const matchesPlanet = (speed: number): boolean => Math.abs(speed - MATCH_PLANET_SPEED) < 1.5e-3
+/* Turns of the inner edge per planet loop; negative turns the way a rising phase turns the planet */
+export const turnsPerLoop = (speed: number): number => matchesPlanet(speed) ? -1 : speed * FULL_SPEED
+
+// Radial size and aspect of the largest turning cell, in units of Scale. Mirrors styles.ts.
+const COARSEST_CELL = { classic: [2.8, 1], bands: [1.4, 9], dust: [3, 2.6] } as const
+// Steps in one turn: the calmest strand's waves, a lane's rocks, and the fewest clumps. Mirrors shaderRing.ts and rocks.ts.
+const STEPS_PER_TURN = { braid: 2, rubble: 18, broken: 2.6 } as const
+// The largest wake across, in units of its spacing. Mirrors WAKE_ACROSS_WIDE in styles.ts.
+const WIDEST_WAKE = 3.24
+/* The most planet loops an export spans for a slow ring, and the live view's floor */
+export const LONG_LOOP = 16
+
+const stepsPerTurn = ({ style, distance, width, scale }: RingSpec): number => {
+    if (style === 'ice') {
+        // The widest wakes, counted at the ring's middle as in styles.ts
+        const middle = HOST_RADIUS + distance + width / 2
+        const across = Math.min(scale * 0.95, width * 0.11) * WIDEST_WAKE
+        return (HOST_RADIUS + distance) / middle * Math.max(6, Math.round(2 * Math.PI * middle / across))
+    }
+    if (!(style in COARSEST_CELL)) return STEPS_PER_TURN[style as keyof typeof STEPS_PER_TURN]
+    const [cell, aspect] = COARSEST_CELL[style as keyof typeof COARSEST_CELL]
+    const inner = HOST_RADIUS + distance
+    const radius = inner + cell * scale / 2
+    return inner / radius * Math.max(3, Math.round(2 * Math.PI * radius / (cell * scale * aspect)))
+}
+
+/* The planet loops a ring needs before its coarsest pattern moves a whole step. Motion rounds to whole steps, so half a step is enough. */
+export const loopsToMove = (ring: RingSpec, pixels: number): number => {
+    // Streaks this thin fade out, and nothing else in Bands turns.
+    if (ring.style === 'bands' && ring.scale * COARSEST_CELL.bands[0] * pixels <= 0.6) return 1
+    const steps = Math.abs(turnsPerLoop(ring.speed)) * stepsPerTurn(ring)
+    return steps === 0 || steps > 0.5 ? 1 : Math.min(LONG_LOOP, Math.floor(0.5 / steps) + 1)
+}
 
 export interface Host {
     readonly radius: number
@@ -199,43 +232,6 @@ export const seededRingColors = (seed: number, palette: readonly string[]): Swat
         const turned = hue + (((DEEP_HUE - hue) % 360 + 540) % 360 - 180) * STEP_COOLING[i]!
         return toHex([top - (top - bottom) * (i / 5) ** 0.9, chroma * share, ((turned % 360) + 360) % 360])
     }) as unknown as Swatches
-}
-
-// The standing ring, the default, and the Gas Giant presets' rings
-const RING_TEMPLATES: readonly Omit<RingSpec, 'on' | 'shadow' | 'equatorial' | 'seed' | 'colors' | 'shape'>[] = [
-    { style: 'classic', distance: 0.238, width: 0.843, thickness: 0, density: 0.5, scale: 0.0714, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 320, pitch: 10 },
-    { style: 'bands', distance: 0.22, width: 0.85, thickness: 0, density: 0.6, scale: 0.07, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 0, pitch: 17 },
-    { style: 'bands', distance: 0.2, width: 0.95, thickness: 0, density: 0.62, scale: 0.075, detail: 0.55, speed: MATCH_PLANET_SPEED, roll: 20, pitch: 27 },
-    { style: 'bands', distance: 0.45, width: 0.28, thickness: 0, density: 0.45, scale: 0.05, detail: 0.5, speed: MATCH_PLANET_SPEED, roll: 340, pitch: 8 },
-    { style: 'dust', distance: 0.16, width: 0.7, thickness: 0, density: 0.5, scale: 0.12, detail: 0.6, speed: MATCH_PLANET_SPEED, roll: 15, pitch: 14 },
-]
-export const SEEDED_FIT = { pixels: 2048, cells: 8192 } as const
-// Slider positions a seeded value may stray from its template's
-const RING_SPREAD: Record<CurvedKey, number> = { distance: 70, width: 80, thickness: 0, density: 90, scale: 70, detail: 140, speed: 80 }
-
-/* `kept` is the ring being rerolled: a ring locked to the equator keeps its pitch, which the lock may leave to the planet. */
-export const seededRing = (seed: number, palette: readonly string[], kept?: Pick<RingSpec, 'equatorial' | 'pitch' | 'on' | 'shadow'>): RingSpec => {
-    const rng = createRng(deriveSeed(seed, 81)).next
-    const template = RING_TEMPLATES[Math.floor(rng() * RING_TEMPLATES.length)]!
-    const curved = Object.fromEntries(CURVED_KEYS.map((key) => {
-        const position = CURVES[key].place(template[key]) + Math.round((rng() * 2 - 1) * RING_SPREAD[key])
-        const [low, high] = [CURVES[key].place(RING_LIMITS[key][0]), CURVES[key].place(RING_LIMITS[key][1])]
-        return [key, CURVES[key].read(Math.min(high, Math.max(low, position)))]
-    })) as Record<CurvedKey, number>
-    const thickness = rng() < 0.2 ? CURVES.thickness.read(Math.round(150 + 200 * rng())) : 0
-    const roll = Math.round(((rng() < 0.5 ? -1 : 1) * (8 + 40 * rng()) + 360) % 360)
-    const pitch = Math.round(6 + 24 * rng())
-    const equatorial = kept?.equatorial ?? true
-    const ring: RingSpec = {
-        ...curved, shape: 0, style: template.style, thickness, on: kept?.on ?? true, shadow: kept?.shadow ?? true, equatorial,
-        speed: equatorial ? MATCH_PLANET_SPEED : curved.speed,
-        roll: equatorial ? 0 : roll, pitch: equatorial ? kept?.pitch ?? template.pitch : pitch,
-        seed: Math.floor(rng() * (RING_LIMITS.seed[1] + 1)), colors: seededRingColors(seed, palette),
-    }
-    // Narrowed until the frame fits the texture ceiling at the most Pixels
-    let width = CURVES.width.place(ring.width)
-    while (width > 10 && ringFrameCells({ ...ring, width: CURVES.width.read(width) }, SEEDED_FIT.pixels) > SEEDED_FIT.cells) width -= 10
-    return { ...ring, width: CURVES.width.read(width) }
 }
 
 export interface StyleInfo {

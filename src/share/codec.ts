@@ -8,7 +8,8 @@ import {
     DEFAULT_DITHER, DEFAULT_FALLOFF, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES,
     TILT_LIMITS, tipLimits, type DitherMode, type PlanetKnobs, type PlanetLook,
 } from '../tsl/settings'
-import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, seededRing, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
+import { seededRing } from '../tsl/ring/seeded'
+import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
 import type { PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, type GasKnobs } from '../tsl/planets/gasGiantSpec'
@@ -342,7 +343,7 @@ const RING_STYLE_SLOTS = 15
 const passRings = (io: Stream, flat: Flat, standing: Flat): void => {
     if (!FACTS.ringHost(flat.type)) throw new RangeError('rings on a type without them')
     const count = io.range(flat.rings.length, 0, MAX_RINGS)
-    const fallback = flatRing(seededRing(flat.seed, FACTS.defaultColors(flat.type, flat.seed).map(hexColor)))
+    const fallback = flatRing(seededRing(flat.seed, 0, FACTS.defaultColors(flat.type, flat.seed).map(hexColor), flat.type))
     flat.rings = Array.from({ length: count }, (_, index) =>
         passRing(io, flat.rings[index], standing.rings[index] ?? fallback))
 }

@@ -14,6 +14,9 @@ import { HISTOGRAM_SIZE, buildGifPalette, countGifColors, createGifColorCounts, 
 import { createSpritesheetGrid } from './layout'
 import { bodyLocalToLightUv, lightUvToBodyLocal } from './runtime'
 import { exportFilename, sequenceFrameFilename } from './filenames'
+import { MATCH_PLANET_SPEED, STYLE_IDS, loopsToMove, standingRing, type StyleId } from '../tsl/ring/spec'
+import { DEFAULT_KNOBS } from '../tsl/settings'
+import { playedLoops, ringLoops } from './timing'
 import type { ExportFormat, RenderRequest, SceneRecipeV3, SequenceMetadataV2, SpritesheetMetadataV2 } from './types'
 
 const recipe = (overrides: Partial<SceneRecipeV3['export']> = {}): SceneRecipeV3 => ({
@@ -70,6 +73,24 @@ describe('export packaging', () => {
         expect(bodyLocalToLightUv([0, 0])).toEqual([0.5, 0.5])
         expect(bodyLocalToLightUv([-0.11, -0.11])).toEqual([0.39, 0.39])
         expect(lightUvToBodyLocal([0.39, 0.39])).toEqual([-0.10999999999999999, -0.10999999999999999])
+    })
+
+    it('repeats the planet loop until a slow ring moves a whole step, only when the export closes one way', () => {
+        const slow = (edits: Partial<SceneRecipeV3['export']>, speed = 0.01, style: StyleId = 'braid') => {
+            const source = request({ frameCount: 6, direction: 'forward', ...edits })
+            const rings = [{ ...standingRing(), style, speed }]
+            return { ...source, recipe: { ...source.recipe, celestialType: 'gasGiant1' as const, knobs: { ...DEFAULT_KNOBS, rings } } }
+        }
+        const phases = playbackPhases(slow({}))
+        expect(phases).toHaveLength(6 * 16)
+        phases.forEach((phase, index) => { expect(phase).toBeCloseTo(index / 6, 9) })
+        playbackPhases(slow({ direction: 'reverse' })).forEach((phase, index) => { expect(phase).toBeCloseTo(1 - index / 6, 9) })
+        expect(ringLoops(slow({ direction: 'ping-pong' }).recipe)).toBe(16)
+        for (const edits of [{ direction: 'ping-pong' }, { endPhase: 0.5 }] as const) expect(playbackPhases(slow(edits))).toHaveLength(6)
+        for (const speed of [0, 0.4, MATCH_PLANET_SPEED]) for (const style of STYLE_IDS) expect(playedLoops(slow({}, speed, style).recipe)).toBe(1)
+        expect(playedLoops(slow({ frameCount: 1000 }).recipe)).toBe(4)
+        const ice = { ...standingRing(), style: 'ice' as const, distance: 0, width: 3, scale: 1, speed: 0.06 }
+        expect(loopsToMove(ice, 128)).toBeGreaterThan(1)
     })
 
     it('samples forward, reverse, and ping-pong playback with the requested frame count', () => {

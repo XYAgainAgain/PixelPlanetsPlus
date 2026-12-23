@@ -5,7 +5,6 @@ import { createLiveView, type LiveView } from './liveView'
 import { createPlanetCache } from './planetCache'
 import { createLoading, type LoadingKey } from './ui/loading'
 import { Color } from './palette'
-import { deriveSeed } from './rng'
 import { BROWSER_STILL_LIMIT } from './export/preflight'
 import { createThrottle } from './throttle'
 import { $, moveSlider, showReadout, signed, type OnEdit } from './editor/controls'
@@ -49,10 +48,11 @@ import {
 } from './tsl/settings'
 import { DEFAULT_PULSAR, seededPulsar } from './tsl/pulsar/spec'
 import {
-    GAS_PALETTES, keepLocked, presetLights, seededGiant, seededGiantRing, type GasPreset,
+    GAS_PALETTES, keepLocked, presetLights, seededGiant, type GasPreset,
 } from './tsl/planets/gasGiantSpec'
 import { seededBody } from './tsl/seededBody'
-import { sameRing, seededRing, seededRingColors, type RingSpec, type StyleId } from './tsl/ring/spec'
+import { seededRing, seededRings } from './tsl/ring/seeded'
+import { sameRing, seededRingColors, type RingSpec, type StyleId } from './tsl/ring/spec'
 import { defaultColors } from './share/planets'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
 import { setupColorPicker } from './ui/colorPicker'
@@ -72,9 +72,12 @@ const stillMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 // Types whose seed picks colors that no card of theirs holds
 const PALETTE_LOCKS: readonly PlanetTypeId[] = ['evaporite', 'star']
 
-const START_WORLD: SharedWorld = stillMotion.matches
-    ? { ...defaultWorld('islands', 1), speed: 0 }
-    : defaultWorld('islands', 1)
+/* The seed a type opens with until one is rolled or typed */
+const openingSeed = (type: PlanetTypeId): number => type === 'gasGiant1' ? 69420 : 1
+const START_WORLD: SharedWorld = {
+    ...defaultWorld('islands', openingSeed('islands')),
+    ...(stillMotion.matches && { speed: 0 }),
+}
 
 /* A recipe keeps only the knobs its type uses. */
 const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ash, ...knobs }: PlanetKnobs): PlanetKnobs => ({
@@ -873,11 +876,14 @@ async function init(): Promise<LinkSource> {
         ditherOff: () => ditherInput.value === 'off',
     })
 
-    const ringSeed = (index: number): number => index === 0 ? seed : deriveSeed(seed, 81 + index)
+    // A rerolled ring can match the seed's exactly, so comparing them can't tell whose it is.
+    const handPlaced = new WeakSet<RingSpec>()
+    const newRing = (index: number): RingSpec => seededRing(seed, index, paletteHex(), planetId(planet))
     const ringCard = createRingCards({
         picker, onEdit,
         rings: () => knobs.rings ?? [],
         setRings: (rings, settled) => {
+            for (const ring of rings) handPlaced.add(ring)
             const changed = rings.find((ring, i) => ring.on && (!knobs.rings?.[i]?.on || ring.style !== knobs.rings[i]?.style))?.style
             if (changed) pendingStyle = changed
             // Tilting a ring until it crosses another can start a build too.
@@ -901,7 +907,7 @@ async function init(): Promise<LinkSource> {
         },
         planetSpeed: () => speed,
         isSeeded: (ring) => seededRingMatches.has(ring) || ring.colors.join() === seededRingColors(ringBasis.seed, ringBasis.palette).join(),
-        newRing: (index) => ({ ...seededRing(ringSeed(index), paletteHex()), colors: seededRingColors(seed, paletteHex()) }),
+        newRing,
         seededColors: () => seededRingColors(seed, paletteHex()),
         // A Seeded ring catches up on the palette it missed while locked.
         onLock: (locked) => { if (!locked && followRing()) commitAddress() },
@@ -936,10 +942,11 @@ async function init(): Promise<LinkSource> {
             const type = (Object.keys(PLANETS) as PlanetTypeId[]).find((id) => PLANETS[id].name === name)
             if (!type || name === planet.metadata.name) return
             const body: PlanetValues = PLANETS[type]
-            const { change } = rollDestination(type)
-            const lockedAtmo = lockedAtmosphereFor(type)
+            const toSeed = seedFor(type)
+            const { change } = rollDestination(type, toSeed)
+            const lockedAtmo = lockedAtmosphereFor(type, toSeed)
             const cover = terrainLock.locked() ? knobs.cover ?? planet.cover() : null
-            const candidate = cache.preview(body, seed, { ...knobs, cover, ...change, ...lockedAtmo })
+            const candidate = cache.preview(body, toSeed, { ...knobs, cover, ...change, ...lockedAtmo })
             if (!candidate) return
             const depth = !!(body.depthBuffer || (body.ringHost && change.rings?.length))
             candidate.group.traverseVisible((mesh) => {
@@ -952,7 +959,7 @@ async function init(): Promise<LinkSource> {
             planet.ring.warmPeers().some(({ mesh, material }) => warmOne(mesh, true, material))
             return
         }
-        const styles: StyleId[] = knobs.rings?.length ? ['braid', 'ice', 'bands', 'dust', 'classic'] : [seededRing(seed, paletteHex()).style]
+        const styles: StyleId[] = knobs.rings?.length ? ['braid', 'ice', 'bands', 'dust', 'classic'] : [newRing(0).style]
         for (const style of styles) {
             const mesh = planet.ring.warmMesh(style)
             if (mesh && warmOne(mesh, true)) break
@@ -1023,7 +1030,9 @@ async function init(): Promise<LinkSource> {
                 return ring
             }
             if (key === colors.join() || (key !== previous && !seededRingMatches.has(ring))) return ring
-            return { ...ring, colors }
+            const followed = { ...ring, colors }
+            if (handPlaced.has(ring)) handPlaced.add(followed)
+            return followed
         })
         ringBasis = { seed, palette }
         if (rings.every((ring, index) => ring === worn[index])) return false
@@ -1209,27 +1218,34 @@ async function init(): Promise<LinkSource> {
         return Math.min(high, Math.max(low, signed))
     }
 
-    /* The seed's values for every unlocked card of `type`, given the palette it will wear. Lights never change. */
-    const rollKnobs = (type: PlanetTypeId, palette: readonly string[], move: 'stay' | 'enter' | 'leave' | 'seeded', previousSeed = seed, previousPalette = paletteHex()): { change: Partial<PlanetKnobs>, tilt: number | null, speed: number | null, removeFirst: boolean } => {
-        const change: { -readonly [K in keyof PlanetKnobs]?: PlanetKnobs[K] } = {}
-        if (type === 'gasGiant1') change.gas = keepLocked(seededGiant(seed).gas, knobs.gas, gasControls.locked)
-        if (type === 'pulsar' && (!pulsarControls.locked() || !knobs.pulsar)) change.pulsar = seededPulsar(seed)
+    /* True with no rings at all, too */
+    const wearsSeededRings = (from = seed, palette = paletteHex()): boolean => {
         const worn = knobs.rings ?? []
-        const standing = seededGiantRing(previousSeed, previousPalette)
-        const firstIsStanding = standing !== null && sameRing(worn[0] ?? null, standing, { tip: knobs.tip })
-        const reroll = (ring: RingSpec, index: number): RingSpec => ringCard.locked(index) ? ring : {
-            ...seededRing(ringSeed(index), palette, ring), colors: seededRingColors(seed, palette),
+        const standing = worn.length ? seededRings(planetId(planet), from, palette) : []
+        return worn.length === standing.length
+            && worn.every((ring, index) => !handPlaced.has(ring) && sameRing(ring, standing[index]!, { tip: knobs.tip }))
+    }
+
+    /* The values at `toSeed` for every unlocked card of `type`, given the palette it will wear. Lights never change. */
+    const rollKnobs = (type: PlanetTypeId, palette: readonly string[], rings: 'keep' | 'seeded' = 'keep', previousSeed = seed, previousPalette = paletteHex(), toSeed = seed): { change: Partial<PlanetKnobs>, tilt: number | null, speed: number | null } => {
+        const change: { -readonly [K in keyof PlanetKnobs]?: PlanetKnobs[K] } = {}
+        if (type === 'gasGiant1') change.gas = keepLocked(seededGiant(toSeed).gas, knobs.gas, gasControls.locked)
+        if (type === 'pulsar' && (!pulsarControls.locked() || !knobs.pulsar)) change.pulsar = seededPulsar(toSeed)
+        const worn = knobs.rings ?? []
+        const reroll = (ring: RingSpec, index: number): RingSpec => {
+            if (ringCard.locked(index)) return ring
+            const rolled = {
+                ...seededRing(toSeed, index, palette, type, ring),
+                // Rerolled places could overlap the set's other rings.
+                ...(worn.length > 1 && { distance: ring.distance, width: ring.width }),
+            }
+            handPlaced.add(rolled)
+            return rolled
         }
-        const reseedFirst = !ringCard.locked(0)
-            && (move === 'seeded' || (move === 'stay' && type === 'gasGiant1' && firstIsStanding) || (move === 'leave' && firstIsStanding))
-        const first = type === 'gasGiant1' ? seededGiantRing(seed, palette) : null
-        const rest = move === 'seeded' ? worn.slice(1) : worn.slice(1).map((ring, index) => reroll(ring, index + 1))
-        const next = reseedFirst ? [...(first ? [first] : []), ...rest]
-            : worn[0] ? [move === 'seeded' ? worn[0] : reroll(worn[0], 0), ...rest]
-                : type === 'gasGiant1' && first ? [first] : []
-        const removeFirst = reseedFirst && first === null && worn.length > 0
+        const next = !worn.some((_, index) => ringCard.locked(index)) && (rings === 'seeded' || wearsSeededRings(previousSeed, previousPalette)) ? seededRings(type, toSeed, palette)
+            : rings === 'seeded' ? worn : worn.map(reroll)
         change.rings = next.length ? next : undefined
-        const rolled = seededBody(type, seed, next.some((ring) => ring.equatorial))
+        const rolled = seededBody(type, toSeed, next.some((ring) => ring.equatorial))
         let rolledTilt: number | null = null
         if (poseLock.locked()) change.tip = tipFor(type, knobs.tip)
         else {
@@ -1243,21 +1259,22 @@ async function init(): Promise<LinkSource> {
             if (!atmosphereHeld) change.atmosphere = atmosphereKnob(type, rolled.atmosphere)
         }
         change.ash = type === 'lavaWorld' ? ashOverrides(lockedAsh ?? heldAsh, rolled.ash) : undefined
-        return { change, tilt: rolledTilt, speed: motionLock.locked() || stillMotion.matches ? null : rolled.speed, removeFirst }
+        return { change, tilt: rolledTilt, speed: motionLock.locked() || stillMotion.matches ? null : rolled.speed }
     }
 
-    const lockedAtmosphereFor = (type: PlanetTypeId): Partial<PlanetKnobs> => {
+    const lockedAtmosphereFor = (type: PlanetTypeId, toSeed: number): Partial<PlanetKnobs> => {
         if (!terrainLock.locked()) return {}
         if (!canHaveAtmosphere(type)) return { atmosphere: undefined }
-        const lockedOn = lockedAtmosphere ?? seededBody(type, seed).atmosphere
+        const lockedOn = lockedAtmosphere ?? seededBody(type, toSeed).atmosphere
         return { atmosphere: atmosphereKnob(type, lockedOn) }
     }
 
-    const rollDestination = (type: PlanetTypeId) => {
-        const move = type === 'gasGiant1' ? 'enter' : planetId(planet) === 'gasGiant1' ? 'leave' : 'stay'
+    /* The outgoing type's opening seed becomes the new type's; any other seed stays. */
+    const seedFor = (type: PlanetTypeId): number => seed === openingSeed(planetId(planet)) ? openingSeed(type) : seed
+    const rollDestination = (type: PlanetTypeId, toSeed: number) => {
         const held = colorsLocked(type) ? heldColors[type] : undefined
-        const palette = held?.map((color) => color.toHex()) ?? defaultColors(type, seed).map((color) => `#${color.toString(16).padStart(6, '0')}`)
-        return { ...rollKnobs(type, palette, move), held }
+        const palette = held?.map((color) => color.toHex()) ?? defaultColors(type, toSeed).map((color) => `#${color.toString(16).padStart(6, '0')}`)
+        return { ...rollKnobs(type, palette, 'keep', seed, paletteHex(), toSeed), held }
     }
 
     typeSelect.addEventListener('change', () => {
@@ -1267,16 +1284,17 @@ async function init(): Promise<LinkSource> {
         if (colorsLocked(leaving)) heldColors[leaving] = outgoing.palette.colors()
         atmosphereHeld = false
         heldAsh = {}
-        if (terrainLock.locked() && type === 'lavaWorld') lockedAsh ??= seededAsh(type, seed)
+        const toSeed = seedFor(type)
+        if (terrainLock.locked() && type === 'lavaWorld') lockedAsh ??= seededAsh(type, toSeed)
         // A pinned cover belongs to the type it was set on, like the palette, unless the Terrain card is locked.
         knobs = { ...knobs, cover: terrainLock.locked() ? knobs.cover ?? outgoing.cover() : null }
         paletteLock.set(paletteLocked.has(type))
-        const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst, held } = rollDestination(type)
-        const lockedAtmo = lockedAtmosphereFor(type)
+        const { change, tilt: rolledTilt, speed: rolledSpeed, held } = rollDestination(type, toSeed)
+        const lockedAtmo = lockedAtmosphereFor(type, toSeed)
         if (terrainLock.locked() && canHaveAtmosphere(type)) {
-            lockedAtmosphere ??= seededBody(type, seed).atmosphere
+            lockedAtmosphere ??= seededBody(type, toSeed).atmosphere
         }
-        if (removeFirst) ringCard.removeAt(0)
+        if (toSeed !== seed) moveSeed(toSeed)
         knobs = { ...knobs, ...change, ...lockedAtmo }
         if (rolledTilt !== null) tilt = rolledTilt
         gestures.cancel()
@@ -1308,14 +1326,18 @@ async function init(): Promise<LinkSource> {
         loadedScene = { ...loadedScene, canvas: autoCanvas(planetId(planet), planet.pixels.value, knobs), body: { ...loadedScene.body, center: [0.5, 0.5] }, export: settings }
     }
 
-    const reseed = (next: number): void => {
-        picker.close()
+    /* The seed and its stars, without touching the planet */
+    const moveSeed = (next: number): void => {
         seed = next
         backgroundSeed = seed
-        planet.reseed(seed)
         background.reseed(backgroundSeed)
         followLiveBackdrop(false)
         showSeed()
+    }
+    const reseed = (next: number): void => {
+        picker.close()
+        planet.reseed(next)
+        moveSeed(next)
         layerList.showColors()
         syncKnobs()
     }
@@ -1352,9 +1374,8 @@ async function init(): Promise<LinkSource> {
             planet.palette.setColors(keepAtmo ? [...defaults.slice(0, surfaceCount(type)), ...keepAtmo] : defaults)
         }
         if (!colorsLocked(type)) syncAtmoBasis()
-        const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst } = rollKnobs(type, paletteHex(), 'stay', previousSeed, previousPalette)
+        const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs(type, paletteHex(), 'keep', previousSeed, previousPalette)
         if (rolledTilt !== null) moveTilt(rolledTilt)
-        if (removeFirst) ringCard.removeAt(0)
         setKnobs(change)
         if (rolledSpeed !== null) moveSpeed(rolledSpeed)
         if (atmosphereActive(type, knobs) !== wasAtmo || planet.ashLayer()?.visible !== ashVisibility) layerList.rebuild()
@@ -1569,10 +1590,9 @@ async function init(): Promise<LinkSource> {
         applySeeded: () => {
             picker.close()
             const framed = framing()
-            const { change, tilt: rolledTilt, speed: rolledSpeed, removeFirst } = rollKnobs('gasGiant1', planet.palette.defaults().map((color) => color.toHex()), 'seeded')
+            const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs('gasGiant1', planet.palette.defaults().map((color) => color.toHex()), 'seeded')
             if (rolledTilt !== null) moveTilt(rolledTilt)
-            if (removeFirst) ringCard.removeAt(0)
-            else if (!ringCard.locked(0)) ringCard.clearCustomAt(0)
+            if (change.rings !== knobs.rings) ringCard.clearCustom()
             setKnobs({ ...change, ...(!terrainLock.locked() && { cover: null }) })
             if (rolledSpeed !== null) moveSpeed(rolledSpeed)
             planet.palette.setColors(planet.palette.defaults())
@@ -1600,7 +1620,10 @@ async function init(): Promise<LinkSource> {
         const { gas, scale, detail, cover, ring, tilt: presetTilt, tip } = preset
         const worn = knobs.rings ?? []
         const ringLocked = ringCard.locked(0)
-        const rings = ringLocked ? worn : [...(ring ? [ring] : []), ...worn.slice(1)]
+        // The seed's outer rings were placed around its first one.
+        const outer = worn.slice(1)
+        const others = wearsSeededRings() && !outer.some((_, index) => ringCard.locked(index + 1)) ? [] : outer
+        const rings = ringLocked ? worn : [...(ring ? [ring] : []), ...others]
         reseed(preset.seed)
         if (!poseLock.locked()) moveTilt(presetTilt)
         if (!ringLocked && !ring && worn.length) ringCard.removeAt(0)

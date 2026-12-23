@@ -1,6 +1,6 @@
 /* Free of three.js, so the link codec can share it. */
 import { createRng, deriveSeed } from '../../rng'
-import { MATCH_PLANET_SPEED, PALETTES as RING_PALETTES, defaultRing, seededRing, standingRing, type RingSpec } from '../ring/spec'
+import { MATCH_PLANET_SPEED, PALETTES as RING_PALETTES, defaultRing, standingRing, type RingSpec } from '../ring/spec'
 import { KNOB_LIMITS, defaultLight, type LightSource } from '../settings'
 
 /* Shares run 0–1. Scale, Detail, and Cover are the shared knobs. */
@@ -230,6 +230,3 @@ export const GAS_SECTIONS: Readonly<Record<GasKey, GasSection>> = {
 /* `next`, except for the knobs a locked section keeps from `kept` */
 export const keepLocked = (next: GasKnobs, kept: GasKnobs | undefined, locked: (section: GasSection) => boolean): GasKnobs =>
     kept ? Object.fromEntries(GAS_KEYS.map((key) => [key, locked(GAS_SECTIONS[key]) ? kept[key] : next[key]])) as unknown as GasKnobs : next
-
-export const seededGiantRing = (seed: number, palette: readonly string[]): RingSpec | null =>
-    seededGiant(seed).ringed ? seededRing(seed, palette) : null

@@ -87,14 +87,17 @@ export const umbraDepth = (point: NV3, toLight: NV3, reach: NF, radius: NF, slop
 // Light distance per palette step, and the share of a step that dithers
 export const PALETTE_STEPS = 6
 const DITHERED = 0.5
-// Art pixels the shadow's edge dithers across
-export const SHADOW_SEAM = 4
+// The shadow's edge dithers across this many art pixels, or a PENUMBRA share of the planet's width if that is wider.
+const SHADOW_SEAM = 4
+const PENUMBRA = 0.04
+/* The depth in umbraDepth's units where a pixel of this dither rank falls into the planet's shadow. */
+export const shadowCut = (rank: NF, pixels: NF, penumbra = PENUMBRA): NF => rank.sub(0.5).mul(max(pixels.mul(penumbra), SHADOW_SEAM))
 // The shadow sits a step past the lit ring and never under the floor; a flat push would clamp it to the darkest swatch.
 const UMBRA_STEP = 0.12
 const UMBRA_FLOOR = 0.75
 
-/* `umbra` replaces UMBRA_FLOOR for a style whose palette ramp differs. */
-export interface RingLook { dithered?: number, umbra?: number }
+/* `umbra` replaces UMBRA_FLOOR for a style whose palette ramp differs, and `penumbra` replaces PENUMBRA. */
+export interface RingLook { dithered?: number, umbra?: number, penumbra?: number }
 
 export const peerCoverage = (scene: SceneUniforms, cell: NV2, point: NV3, toLight: NV3, reach: NF, light: number): NF => {
     const covered = float(0).toVar()
@@ -106,7 +109,7 @@ export const peerCoverage = (scene: SceneUniforms, cell: NV2, point: NV3, toLigh
 export const lightPoint = (
     cell: NV2, point: NV3, scene: SceneUniforms, slope: NV2, turned: (toLight: NV3, toHandle: NV3) => NF, look: RingLook,
 ): Lighting => {
-    const { dithered = DITHERED, umbra = UMBRA_FLOOR } = look
+    const { dithered = DITHERED, umbra = UMBRA_FLOOR, penumbra } = look
     const raw = cell.add(0.5).div(scene.pixels).toVar()
     const texel = float(1.0).div(scene.pixels).toVar()
     const rank = ditherRank(raw, scene.pixels, scene.rig.ditherMode).toVar()
@@ -117,7 +120,7 @@ export const lightPoint = (
         const toLight = toward.div(reach).toVar()
         const handle = scene.handles[slot]!.sub(point).toVar()
         const lit = max(turned(toLight, handle.div(max(length(handle), 1e-4))), 0.0).toVar()
-        const shaded = umbraDepth(point, toLight, reach, scene.radius, slope, texel).greaterThanEqual(rank.sub(0.5).mul(SHADOW_SEAM))
+        const shaded = umbraDepth(point, toLight, reach, scene.radius, slope, texel).greaterThanEqual(shadowCut(rank, scene.pixels, penumbra))
         const covered = peerCoverage(scene, cell, point, toLight, reach, slot)
         return select(shaded.or(covered.greaterThan(0)), max(lit.add(UMBRA_STEP), umbra), lit)
     }

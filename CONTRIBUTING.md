@@ -2,7 +2,7 @@
 
 Howdy, welcome to the planet foundry! Whether you're here to report a bug, donate an idea, or sling some shader math, you are most welcome among these tiny dithered worlds. This is a one-person passion project standing (and wobbling a bit) on the shoulders of two other people's excellent work, so every decent contribution genuinely matters and is genuinely appreciated!
 
-**Heads Up!** The whole engine is mid-rewrite (WebGL/GLSL → WebGPU/TSL, see the [Flight Plan](README.md#flight-plan)). Until that settles, please open an [Issue](../../issues) before starting anything big, so your weekend doesn't collide with mine.
+**Heads Up!** The engine is freshly rebuilt on WebGPU/TSL and there's still plenty on the [Flight Plan](README.md#flight-plan). Please open an [Issue](../../issues) before starting anything big, so your weekend doesn't collide with mine.
 
 ## The Easy Ways to Help
 
@@ -16,7 +16,7 @@ Howdy, welcome to the planet foundry! Whether you're here to report a bug, donat
 A few things to know before you dive into the deep black void of space with me:
 
 1. **Getting Up & Running:** Your usual `npm install`, then `npm run dev`, and Vite serves the site with hot reload. `npm run typecheck` & `npm run build` must both pass before a PR; the build won't bundle if the types don't check. Gotta be checkin.
-2. **Strict TypeScript with No Escape Hatches:** If you're fighting the compiler, the types are usually trying to tell you something about r139-era code meeting a modern API. I'm handling it, promise!
+2. **Strict TypeScript with No Escape Hatches:** If you're fighting the compiler, the types are usually trying to tell you something.
 3. **Sacred Pixels:** Quantized UVs, chunky dither at every band boundary, flat palette ramps. A contribution that smooths, blurs, or anti-aliases the beloved aesthetic will be lovingly turned away.
 4. **Determinism Is Law.** Every random decision must flow from the seeded RNG so identical seeds render identical worlds on every machine. `Math.random()` in rendering code is an automatic rethink.
 5. **Please Match the Code Style!** Sparse comments that explain *why* not *what*. When in doubt, imitate the nearest existing file or imbibe a bunch of legal cannabis products and try to imitate me.

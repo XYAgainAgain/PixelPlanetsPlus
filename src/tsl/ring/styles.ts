@@ -3,7 +3,7 @@ import {
     If, abs, atan, clamp, cos, cross, dot, float, floor, fract, length, max, min, mix, normalize, pow, select, sin, smoothstep, sqrt, step, vec2, vec3,
 } from 'three/tsl'
 import type { NF, NV2, NV3, UF, UV3 } from '../common'
-import { SHADOW_SEAM, paletteIndex, peerCoverage, umbraDepth, type RingLook, type SceneUniforms } from './common'
+import { paletteIndex, peerCoverage, shadowCut, umbraDepth, type RingLook, type SceneUniforms } from './common'
 import { bounce, createField, type Field, type FieldUniforms } from './noise'
 import { RIM_PADS, STRANDS, type SheetStyle } from './spec'
 
@@ -76,6 +76,7 @@ const visible = (cell: NF, blur: NF): NF => clamp(cell.div(blur).sub(0.6).mul(1.
 const wideEnough = (width: NF, blur: NF): NF => clamp(width.div(blur).sub(1.0).mul(2.0), 0.0, 1.0)
 const centered = (value: NF): NF => value.sub(0.5)
 
+// COARSEST_CELL in spec.ts mirrors the largest turning cells of Classic, Bands, and Dust.
 // Through a thick ring the finest layer only averages out, so it drops away.
 const layered = (u: StyleUniforms, field: Field, place: Place, cell: NF, aspect: number, salt: number, octaves: number, rough: NF, coarseOnly = false): NV2 => {
     const sum = vec2(0.0).toVar()
@@ -113,13 +114,13 @@ const classic = (u: StyleUniforms): Style => ({
         const radial = length(vec2(frayed.mul(2.0).sub(1.0), place.height))
         const flatProfile = smoothstep(0.0, 0.45, frayed).mul(float(1.0).sub(smoothstep(0.55, 1.0, frayed)))
         // Thick rings fold height into the profile so the cut tapers into a rounded cross-section.
-        const profile = select(u.round.greaterThan(0.0), float(1.0).sub(smoothstep(0.1, 1.0, radial)), flatProfile).toVar()
+        const profile = mix(flatProfile, float(1.0).sub(smoothstep(0.1, 1.0, radial)), u.round).toVar()
         const ring = profile.mul(noise.mul(0.94)).add(centered(u.density).mul(0.75).mul(profile)).toVar()
         const rim = smoothstep(0.62, 0.8, frayed)
         return {
             solid: mix(step(0.28, ring), smoothstep(0.2, 0.4, ring), rim),
             dark: () => ring,
-            packed: select(u.round.greaterThan(0.0), float(1.6), float(1.0)),
+            packed: mix(1.0, 1.6, u.round),
         }
     },
     pick: (ring, light) => {
@@ -179,6 +180,7 @@ const dust = (u: StyleUniforms): Style => ({
     pad: RIM_PADS.dust,
     dithered: 1,
     umbra: 0.85,
+    penumbra: 0.16,
     steps: 3,
     matter: (place) => {
         const field = createField(u, place.turn)
@@ -193,12 +195,12 @@ const dust = (u: StyleUniforms): Style => ({
         const flatFade = smoothstep(0.0, 0.5, place.across.sub(innerShift))
             .mul(float(1.0).sub(smoothstep(0.5, 1.0, place.across.add(outerShift))))
         // Thick rings measure distance from the wandered midline in both axes, so inward lobes taper instead of ending in a wall.
-        const fade = select(u.round.greaterThan(0.0), float(1.0).sub(smoothstep(0.0, 1.0, radial)), flatFade).toVar()
+        const fade = mix(flatFade, float(1.0).sub(smoothstep(0.0, 1.0, radial)), u.round).toVar()
         const solid = fade.mul(clamp(wisps.add(u.density.mul(1.5).sub(0.1)), 0.0, 1.2)).mul(mix(0.6, 1.0, u.density))
         return {
             solid,
             dark: () => float(0.5).sub(wisps.mul(0.3)).sub(fade.mul(0.22)).add(centered(noise.y).mul(0.4)),
-            packed: select(u.round.greaterThan(0.0), float(1.6), float(1.0)),
+            packed: mix(1.0, 1.6, u.round),
         }
     },
 })
@@ -216,7 +218,7 @@ const SWELL = 0.3
 const MIN_STRAND_PIXELS = 0.6
 
 /* Shrink the winding until even its widest waist stays within the ring. */
-export const braidFit = (scale: number, width: number, half: number, thickRing: boolean, texel: number): number => {
+export const braidFit = (scale: number, width: number, half: number, round: number, texel: number): number => {
     const thick = Math.min(scale * 0.5 / width, 0.2)
     const climb = half / width
     const minWide = texel * MIN_STRAND_PIXELS / width
@@ -226,7 +228,7 @@ export const braidFit = (scale: number, width: number, half: number, thickRing: 
             const angle = i / 32 * Math.PI / 2
             const brim = 2 * (fit * (SWAY * (1 + BREATH) * Math.sin(angle) + WANDER + KINK) + wide)
             const level = fit * Math.cos(angle) * Math.max(climb - wide, 0) / climb
-            if (brim > 1 || (thickRing && brim * brim + level * level > 1)) return false
+            if (brim > 1 || (round > 0 && brim * brim * round + level * level > 1)) return false
         }
         return true
     })
@@ -296,6 +298,7 @@ const braid = (u: StyleUniforms): Style => ({
 const WAKE_SLANT_BASE = 0.375
 const WAKE_SLANT_WIDE = 0.49
 const WAKE_ACROSS_BASE = 2.56
+// WIDEST_WAKE in spec.ts mirrors this.
 const WAKE_ACROSS_WIDE = 3.24
 const WAKE_ALONG_BASE = 2.15
 const WAKE_ALONG_WIDE = 3.4
@@ -444,7 +447,7 @@ const ice = (u: StyleUniforms): Style => ({
                 const facetN = normalize(viewPole.mul(sqrt(max(float(1.0).sub(leanAmt.mul(leanAmt)), 0.0))).add(tangent.mul(leanAmt))).toVar()
                 const out = at.div(max(length(at), 1e-6)).toVar()
                 const texel = float(1.0).div(scene.pixels).toVar()
-                const shadowCut = rank.sub(0.5).mul(SHADOW_SEAM).toVar()
+                const cut = shadowCut(rank, scene.pixels).toVar()
                 const baseCone = mix(0.02, 0.42, pow(u.detail, 1.15))
                     .mul(clamp(float(1.15).sub(dark.mul(0.7)), 0.45, 1.15))
                     .mul(wideEnough(roomSize, u.texel)).toVar()
@@ -456,7 +459,7 @@ const ice = (u: StyleUniforms): Style => ({
                         const reach = max(length(toward), 1e-4).toVar()
                         const toLight = toward.div(reach).toVar()
                         const clear = peerCoverage(scene, cell, at, toLight, reach, i).lessThan(0.5)
-                        If(clear.and(umbraDepth(at, toLight, reach, scene.radius, lean, texel).lessThan(shadowCut)), () => {
+                        If(clear.and(umbraDepth(at, toLight, reach, scene.radius, lean, texel).lessThan(cut)), () => {
                             const handle = scene.handles[i]!.sub(at).toVar()
                             const toHandle = handle.div(max(length(handle), 1e-4)).toVar()
                             const above = dot(toHandle, viewPole).toVar()

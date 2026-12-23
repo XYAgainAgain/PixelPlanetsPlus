@@ -16,9 +16,9 @@ Here's da plan: You land on a fully procedural solar system, planets tumbling & 
 
 - **Kind of a Toy:** No accounts, no config wall, no fancy tutorial, just cool planets and good vibes. You arrive, a solar system is already spinning, and you just start poking it. The goal is to be the kind of thing you lose a happy half hour to and send to your pals on Discord.
 - **Also a Tool:** Those weekly itch.io commenters want pixel planets *for their projects*, and they're getting the works! PNGs, SVGs, GIFs, spritesheets, frame sequences, and a ZIP with every layer cut out plus a JSON recipe of every parameter are all in there today. WebM, animated WebP, maybe QR codes, and a CLI bakery for pipeline nerds are on the way. MIT license & no BS (just TS).
-- **The Same Beloved Look:** Deep-Fold's shaders are being ported faithfully but updated for a modern engine. The fake-sphere trick, the chunky terminator checkerboard, the palette ramps will all be preserved, just rebuilt! Also probably gonna make a lot more. Like... oodles. Just you wait.
+- **The Same Beloved Look:** Deep-Fold's shaders have been ported faithfully but updated for a modern engine. The fake-sphere trick, the chunky terminator checkerboard, the palette ramps are all preserved, just rebuilt! Also probably gonna make a lot more. Like... oodles. Just you wait.
 - **Space Gets Prettier:** The port has always contained Deep-Fold's [PixelSpace](https://github.com/Deep-Fold/PixelSpace) starfield & nebula background generator, dormant in the void. I'm zesting that sucker up something fierce, and keeping and expanding upon Timur310's excellent atmospheric shell!
-- **Some Showstoppers:** At first, just a lovely [pulsar](https://en.wikipedia.org/wiki/Pulsar). Sweeping magnetic lighthouse beams, strobing pixel heart, weird electrical donut vibes. The ancestors never had one. Fear not, for I shall provide.
+- **Some Showstoppers:** First up, a lovely [pulsar](https://en.wikipedia.org/wiki/Pulsar). Sweeping magnetic lighthouse beams, strobing pixel heart, weird electrical donut vibes. The ancestors never had one. Fear not, for I have provided.
 
 ## Before & After
 
@@ -36,12 +36,12 @@ The rewrite is alive and you can go play with it RIGHT MEOW! Every one of Deep-F
 
 No dates or deadlines, only destinations!
 
-- All planet types ported to [TSL](https://github.com/mrdoob/three.js/wiki/Three.js-Shading-Language) on WebGPU with auto WebGL2 fallback, faithful to the OGs
+- All planet types ported to [TSL](https://github.com/mrdoob/three.js/wiki/Three.js-Shading-Language) on WebGPU with auto WebGL2 fallback, faithful to the OGs (done!)
 - Seeded, deterministic *everything* coz shareable links are the whole point! Might do QR codes too!
 - The solar system view with planets on Keplerian-ish orbits around a nice star or two :')
-- The PixelSpace BG, galaxy, and black hole switched on, plus the pulsar!
-- The full export suite, including a modernized headless render path for big nerds
-- A custom interface that's actually fun to fiddle with (thank you for your service, `dat.gui`)
+- The PixelSpace BG, galaxy, and black hole switched on, plus the pulsar! (galaxy, black hole, and pulsar done!)
+- The full export suite, including a modernized headless render path for big nerds (exports done, headless to come!)
+- A custom interface that's actually fun to fiddle with (thank you for your service, `dat.gui`) (done!)
 
 ## Under the Crust
 
