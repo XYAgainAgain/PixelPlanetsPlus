@@ -4,19 +4,21 @@ import {
     PerspectiveCamera,
     RenderTarget,
     Scene,
+    type Material,
+    type Object3D,
     type WebGPURenderer,
 } from 'three/webgpu'
 import { GpuLostError, buildFailed, watchGpuErrors, type GpuBackend, type GpuHost } from '../gpu'
 import { Color } from '../palette'
 import { PLANET_FACTORIES, createPlanet, loadPlanet, type FrameTiming, type PlanetRuntime } from '../tsl/registry'
-import { DEFAULT_LOOK } from '../tsl/settings'
+import { DEFAULT_LOOK, MAX_RINGS } from '../tsl/settings'
 import { PLANETS, type LayerValues } from '../tsl/values'
 import { DISK_FAR, extraPasses } from './contract'
 import { bodyFrameExtent, canonicalFrameSize, tiltRadians } from './layout'
 import { ditherModeOf, lightsOf } from './sceneLook'
 import { abortable, submitWhilePending } from './serialQueue'
 import { ringLoops } from './timing'
-import { isDisk } from '../tsl/ring/spec'
+import { isBodysDisk } from '../tsl/star/family'
 import type { RenderProgress, SceneRecipeV3 } from './types'
 
 export { bodyLocalToLightUv, lightUvToBodyLocal } from './layout'
@@ -208,6 +210,20 @@ export const createExportSession = async (
             return found
         }
 
+        // In drawing order, so stacking the passes as listed rebuilds the body
+        const passIds = (): string[] => {
+            const { metadata, ring, group, knobs } = runtime!
+            return [
+                ...metadata.layers.flatMap((layer, index) => {
+                    const child = group.children[index]
+                    return child && layerShown(layer) ? [{ id: layer.node, order: child.renderOrder }] : []
+                }),
+                // The far half goes under the other passes, bar a Dead Star's Glow
+                ...extras.map(({ name, renderOrder }) => ({ id: name, order: name === DISK_FAR ? -1 : renderOrder })),
+                ...(ring ? (knobs().rings ?? []).flatMap((spec, index) => spec.on && !isBodysDisk(recipe.celestialType, spec) ? [{ id: ringLayerId(index), order: ring.object.renderOrder }] : []) : []),
+            ].sort((a, b) => a.order - b.order).map(({ id }) => id)
+        }
+
         return {
             recipe,
             backend: context.backend,
@@ -216,33 +232,28 @@ export const createExportSession = async (
             height,
             setIsolatedLayer: (layerId) => {
                 if (disposeRequested) throw disposedError()
-                const { metadata, ring } = runtime!
-                const selected = ring ? (runtime!.knobs().rings ?? []).findIndex((spec, index) => spec.on && ringLayerId(index) === layerId) : -1
-                const ringAlone = selected >= 0
-                const extraAlone = extras.some(({ name }) => name === layerId)
-                const index = layerId === null || ringAlone || extraAlone
-                    ? -1
-                    : metadata.layers.findIndex((layer) => layer.node === layerId)
-                if (layerId !== null && !ringAlone && !extraAlone && index < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
-                metadata.layers.forEach((layer, childIndex) => {
-                    const child = runtime!.group.children[childIndex]
-                    if (child) child.visible = layerShown(layer) && !ringAlone && !extraAlone && (layerId === null || childIndex === index)
-                })
-                for (const extra of extras) extra.visible = layerId === null || extra.name === layerId
-                ring?.setRingHidden(layerId !== null && !ringAlone, ringAlone ? selected : undefined)
+                const { metadata, group, ring } = runtime!
+                const passes = passIds()
+                const place = layerId === null ? -1 : passes.indexOf(layerId)
+                if (layerId !== null && place < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
+                // Drawn for their depth alone
+                const below = metadata.cutPasses ? passes.slice(0, Math.max(0, place)) : []
+                const show = (object: Object3D, id: string): void => {
+                    object.visible = passes.includes(id) && (layerId === null || id === layerId)
+                    if (metadata.cutPasses) object.traverse((mesh) => {
+                        if (!(mesh instanceof Mesh)) return
+                        const material = mesh.material as Material
+                        material.colorWrite = !below.includes(id)
+                        if (material.depthWrite && !material.colorWrite) object.visible = true
+                    })
+                }
+                metadata.layers.forEach(({ node }, index) => { show(group.children[index]!, node) })
+                for (const extra of extras) show(extra, extra.name)
+                const selected = Array.from({ length: MAX_RINGS }, (_, index) => ringLayerId(index)).indexOf(layerId ?? '')
+                const cuts = below.some((id) => id.startsWith('Ring '))
+                ring?.setRingHidden(layerId !== null && selected < 0 && !cuts, selected >= 0 ? selected : cuts ? MAX_RINGS : undefined, metadata.cutPasses && layerId !== null)
             },
-            // In drawing order, so stacking the passes as listed rebuilds the body
-            visibleLayerIds: () => [
-                ...[
-                    ...runtime!.metadata.layers.flatMap((layer, index) => {
-                        const child = runtime!.group.children[index]
-                        return child && layerShown(layer) ? [{ id: layer.node, order: child.renderOrder }] : []
-                    }),
-                    // Drawn last, under everything
-                    ...extras.map(({ name, renderOrder }) => ({ id: name, order: name === DISK_FAR ? -1 : renderOrder })),
-                ].sort((a, b) => a.order - b.order).map(({ id }) => id),
-                ...(runtime!.ring ? (runtime!.knobs().rings ?? []).flatMap((ring, index) => ring.on && !(isDisk(ring) && recipe.celestialType === 'star') ? [ringLayerId(index)] : []) : []),
-            ],
+            visibleLayerIds: passIds,
             renderFrame: async (phase, frameOptions) => {
                 if (disposeRequested) throw disposedError()
                 throwIfAborted(frameOptions.signal)

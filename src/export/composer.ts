@@ -20,13 +20,13 @@ import {
     withChromaticAberration,
 } from './effects'
 import { stillPhaseAt, stillSpan, stillTurn, type FrameTiming } from '../tsl/registry'
-import { LIGHT_REACH, SCENE_RANGES, type DitherMode, type PlanetKnobs } from '../tsl/settings'
+import { LIGHT_REACH, SCENE_RANGES, isStarType, type DitherMode, type PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { CALM_STAR_LOOP, openingZoom } from './openingZoom'
 import { exportCompositePng } from './png'
 import { exportCompositeSvg } from './svg'
 import {
-    BROWSER_STILL_LIMIT, BROWSER_STILL_LIMIT_REASON, isCompositeStill, isReachRefusal,
+    BROWSER_STILL_LIMIT, BROWSER_STILL_LIMIT_REASON, buddyRefusal, isCompositeStill, isReachRefusal,
     compositePreviewSide, preflightRenderRequest, previewRefusal, proposeFit, type PreflightLimits,
 } from './preflight'
 import { MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS, validateSceneRecipe } from './recipe'
@@ -219,6 +219,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     let lightHandleSize = 40
     const chromaticInput = $<HTMLInputElement>('export-chromatic-aberration')
     const ditherInput = $<HTMLSelectElement>('export-dither')
+    const buddyInput = $<HTMLInputElement>('export-buddy')
     const chromaticNote = $('export-chromatic-aberration-note')
     const smallImageNote = chromaticNote.textContent ?? ''
 
@@ -347,7 +348,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const longer = format === 'gif'
             ? `plays for ${trimmed(loops * frameCount / framesPerSecond)} seconds` : `has ${loops * frameCount} frames, ${(loops - 1) * frameCount} more than you set`
         const ring = loops === 1 ? '' : `A ring turns too slowly to move in one loop, so this export runs for ${loops} loops and ${longer}. Speed the ring up in the Orbit tab to shorten it.`
-        const star = recipe.celestialType === 'star' && format !== 'png' && animationTiming(recipe.export, format === 'gif').loopSeconds < CALM_STAR_LOOP ? `Under ${CALM_STAR_LOOP} seconds, a star's eruptions start to race.` : ''
+        const star = isStarType(recipe.celestialType) && format !== 'png' && animationTiming(recipe.export, format === 'gif').loopSeconds < CALM_STAR_LOOP ? `Under ${CALM_STAR_LOOP} seconds, a star's eruptions start to race.` : ''
         const text = [ring, star].filter(Boolean).join(' ')
         if (note.textContent !== text) note.textContent = text
         setHidden(note, !text)
@@ -471,6 +472,9 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         updateBackdropVisibility()
         updateLoopWarning()
         syncLookControls(state)
+        const { buddy } = state.knobs ?? {}
+        setHidden($('export-buddy-row'), !buddy?.on)
+        buddyInput.checked = buddy?.exported === true
     }
 
     const requestFor = (candidateFormat: ExportFormat, recipe: SceneRecipeV3, scale?: ExportScale): RenderRequest => {
@@ -887,10 +891,10 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
                 previewBody = null
                 previewStructure = structure
             }
-            const refusal = still
+            const refusal = buddyRefusal(recipe, currentLimits) || (still
                 ? cells > BROWSER_STILL_LIMIT ? BROWSER_STILL_LIMIT_REASON
                     : side === 0 ? 'This preview needs more memory. Try fewer pixels.' : ''
-                : previewRefusal(recipe.celestialType, recipe.pixels, currentLimits, recipe.knobs, recipe.seed)
+                : previewRefusal(recipe.celestialType, recipe.pixels, currentLimits, recipe.knobs, recipe.seed))
             if (refusal) {
                 previewArt = null
                 if (!still || cells <= BROWSER_STILL_LIMIT) showError(refusal, 'preview')
@@ -1103,8 +1107,10 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         const target = event.target as HTMLElement
         // Picking the zoom the rule would choose returns control to the rule.
         if (target === scaleSelect && format === 'png') zoomPicked = Number(scaleSelect.value) !== openingZoom(state.celestialType, pixelsFromControls(), canvasFromControls(), state.knobs, state.seed)
-        if (target === pixelsInput && sizePreset.value === 'viewport') setCanvasFields(presetSize('viewport'))
-        if ([pixelsInput.id, 'export-width', 'export-height'].includes(target.id)) followZoom()
+        if (target === buddyInput && state.knobs?.buddy) state = { ...state, knobs: { ...state.knobs, buddy: { ...state.knobs.buddy, exported: buddyInput.checked } } }
+        const resized = target === pixelsInput || target === buddyInput
+        if (resized && sizePreset.value === 'viewport') setCanvasFields(presetSize('viewport'))
+        if (resized || ['export-width', 'export-height'].includes(target.id)) followZoom()
         if (target.id === 'export-fps') showFpsNote(false)
         showValues()
         updateLoopWarning()
@@ -1113,8 +1119,9 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
         if (['export-width', 'export-height'].includes(target.id)) syncSizePreset()
         if (PLANET_MOVE_FIELDS.includes(target.id)) suns ??= sunsFromLights(state)
         else if (SUN_RELEASE_FIELDS.includes(target.id)) suns = null
-        const timing = state.celestialType === 'pulsar' && TIMING_FIELDS.includes(target.id)
-        if (['export-phase', 'export-preview-phase', 'export-pixels', 'export-dither'].includes(target.id) || timing || !previewBody) {
+        // A Dead Star's quakes and strikes keep real time
+        const timing = ['pulsar', 'deadStar'].includes(state.celestialType) && TIMING_FIELDS.includes(target.id)
+        if (['export-phase', 'export-preview-phase', 'export-pixels', 'export-dither', 'export-buddy'].includes(target.id) || timing || !previewBody) {
             schedulePreview()
             return
         }

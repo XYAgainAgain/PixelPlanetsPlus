@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import { bodyFrameCells, stageShare } from './layout'
 import { openingCanvas, openingZoom } from './openingZoom'
+import { loadModel } from '../tsl/star/family'
+
+beforeAll(async () => { await loadModel('deadStar') })
 
 const CANVASES = [[1920, 1080], [1920, 1187], [1920, 1920], [886, 1920], [1920, 400]] as const
 

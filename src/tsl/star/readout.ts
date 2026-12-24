@@ -1,13 +1,14 @@
 import { REAL_STARS, ROTATION_DAYS } from './classes'
-import type { Preset } from './presets'
+import { BUDDIES, SUN_KM } from './buddy'
+import { trueRadius, type Preset } from './presets'
 import { STAR_FACTS } from './realStars'
-import { classCode, luminosityClassAt, measuredKind, radiusOf, type KindId, type Star } from './spec'
+import { classCode, luminosityClassAt, measuredKind, type KindId, type Star } from './spec'
 
 const number = (value: number): string => (value >= 100 ? Math.round(value).toLocaleString('en-US') : String(Number(value.toPrecision(2))))
 // Suns; anything smaller is measured in Jupiters
 const SMALL = 0.16
-// Solar radii, from NASA's fact sheet
-const JUPITER = 0.1005
+// Solar radii
+const JUPITER = BUDDIES.jupiter.wide / 2 / SUN_KM
 const widthOf = (suns: number, about: boolean): string => {
     const [value, unit] = suns < SMALL ? [suns / JUPITER, 'Jupiter'] : [suns, 'Sun']
     const text = number(value)
@@ -31,12 +32,11 @@ const SPELLED: Readonly<Record<string, string>> = { LBV: 'Luminous blue variable
 export const readoutOf = (star: Star, preset: Preset | null): { line: string, about: string } => {
     const real = preset?.real ? { ...REAL_STARS[preset.real], ...STAR_FACTS[preset.real] } : null
     const code = real?.spectralType ?? classCode(star)
-    const size = real ? real.radius : radiusOf(star)
     // Wind and disks hide Wolf-Rayet and baby stars, and giants vary widely within a class
     const guessed = star.kind === 'wolfRayet' || star.kind === 'baby' || (!real && !(star.kind === 'normal' && luminosityClassAt(star.luminosity) === 'V'))
     const far = real?.constellation ? `${real.lightYears.toLocaleString('en-US')} light-years away in ${real.constellation}. ` : ''
     return {
-        line: `${SPELLED[code] ?? code}, ${star.kelvin.toLocaleString('en-US')} K, ${widthOf(size, guessed)}`,
+        line: `${SPELLED[code] ?? code}, ${star.kelvin.toLocaleString('en-US')} K, ${widthOf(trueRadius(star, preset), guessed)}`,
         about: real ? `${far}${real.fact}` : preset?.note ?? `${nameOf(star)}${star.impossible ? ', in a color no real star wears' : ''}.${turnOf(daysOf(star))}`,
     }
 }

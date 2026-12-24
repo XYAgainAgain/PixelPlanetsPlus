@@ -1,17 +1,17 @@
 import { canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
 import { ASH_LIMITS, ashOverrides, seededAsh } from '../tsl/ashSpec'
 import {
-    DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook,
+    DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook, isStarType,
     wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
 } from '../tsl/settings'
 import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, type GasKnobs } from '../tsl/planets/gasGiantSpec'
-import { HELD_IDS, PRESET_IDS, isSeededStar, kelvinRange, type StarChoice } from '../tsl/star/choice'
-import { LOOK_IDS } from '../tsl/star/looks/spec'
-import { COLOR_MODES, CORONAS, KIND_IDS, KNOBS, LUMINOSITY_RANGE, MIX_RANGE } from '../tsl/star/spec'
+import { BUDDY_IDS, NO_BUDDY, sameBuddy, type BuddyKnobs } from '../tsl/star/buddy'
+import { CHOICE_KEYS, choiceKnob, modelOf, type AnyChoice } from '../tsl/star/family'
 import { DISK_KNOBS, DISK_LOOK_IDS } from '../tsl/disk/spec'
+import type { ChoiceFields, Range } from '../share/fields'
 import { withDither, withLights } from './sceneLook'
 import { EXPORT_SCALES } from './types'
 import type { BackdropBaseV2, BackdropStarsV2, BackdropV2, ExportEffectV1, ExportScale, PlaybackDirection, SceneRecipeV3, Vec2 } from './types'
@@ -181,31 +181,37 @@ const validateGas = (value: unknown): GasKnobs | undefined => {
     return sameGas(gas, DEFAULT_GAS) ? undefined : gas
 }
 
-type Range = readonly [number, number, number]
 const stepped = (value: unknown, path: string, [low, high, step]: Range): number => {
     const units = Math.round(1 / step)
     return Math.round(inRange(finite(value, path), [low, high], path) * units) / units + 0
 }
-const heldKnobs = <K extends string>(value: unknown, path: string, ids: readonly K[], knobs: Readonly<Record<K, { readonly range: Range }>>): Partial<Record<K, number>> => {
-    const source = object(value, path)
-    return Object.fromEntries(ids.filter((id) => source[id] !== undefined)
-        .map((id) => [id, stepped(source[id], `${path}.${id}`, knobs[id].range)])) as Partial<Record<K, number>>
-}
-const validateStar = (value: unknown, seed: number): StarChoice | undefined => {
-    if (value === undefined) return undefined
-    const at = 'knobs.star'
-    const source = object(value, at)
-    const pick = <T extends string>(id: unknown, ids: readonly T[], key: string): T | null => id === null ? null : oneOf(id, ids, `${at}.${key}`)
-    const number = (key: 'kelvin' | 'luminosity', range: Range): number | null => source[key] === null ? null : stepped(source[key], `${at}.${key}`, range)
-    const preset = pick(source.preset, PRESET_IDS, 'preset')
-    const kind = oneOf(source.kind, ['seeded', ...KIND_IDS] as const, `${at}.kind`)
-    const star: StarChoice = {
-        preset, kind, kelvin: number('kelvin', kelvinRange(seed, { preset, kind })), luminosity: number('luminosity', LUMINOSITY_RANGE),
-        color: oneOf(source.color, COLOR_MODES, `${at}.color`), trueColor: boolean(source.trueColor, `${at}.trueColor`),
-        look: pick(source.look, LOOK_IDS, 'look'), second: pick(source.second, LOOK_IDS, 'second'), mix: stepped(source.mix, `${at}.mix`, MIX_RANGE),
-        corona: pick(source.corona, CORONAS, 'corona'), held: heldKnobs(source.held, `${at}.held`, HELD_IDS, KNOBS),
+const recipeFields = (at: string): ChoiceFields => {
+    const some = (key: string, value: unknown, ids: readonly string[], read: (id: string, value: unknown, path: string) => unknown): never => {
+        const source = object(value, `${at}.${key}`)
+        return Object.fromEntries(ids.filter((id) => source[id] !== undefined).map((id) => [id, read(id, source[id], `${at}.${key}.${id}`)])) as never
     }
-    return isSeededStar(star) ? undefined : star
+    return {
+        flag: (key, value) => boolean(value, `${at}.${key}`),
+        one: (key, value, ids) => oneOf(value, ids, `${at}.${key}`),
+        pick: (key, value, ids, _, none) => value === none ? none : oneOf(value, ids, `${at}.${key}`),
+        number: (key, value, range, none) => value === none ? none : stepped(value, `${at}.${key}`, range),
+        held: (key, values, ids, knobs) => some(key, values, ids, (id, value, path) => stepped(value, path, knobs[id as typeof ids[number]].range)),
+        picks: (key, values, ids) => some(key, values, Object.keys(ids), (id, value, path) => oneOf(value, ids[id]!, path)),
+    }
+}
+const validateStar = (knobs: Record<string, unknown>, type: PlanetTypeId, seed: number): Partial<PlanetKnobs> | null => {
+    if (!isStarType(type) || knobs[CHOICE_KEYS[type]] === undefined) return null
+    const at = `knobs.${CHOICE_KEYS[type]}`
+    return choiceKnob(type, modelOf(type).fields(recipeFields(at), seed, object(knobs[CHOICE_KEYS[type]], at) as unknown as AnyChoice))
+}
+
+const validateBuddy = (value: unknown): BuddyKnobs | undefined => {
+    const source = object(value, 'knobs.buddy')
+    const buddy = {
+        on: boolean(source.on, 'knobs.buddy.on'), pick: source.pick === null ? null : oneOf(source.pick, BUDDY_IDS, 'knobs.buddy.pick'),
+        exported: boolean(source.exported, 'knobs.buddy.exported'),
+    }
+    return sameBuddy(buddy, NO_BUDDY) ? undefined : buddy
 }
 
 const validateRing = (value: unknown, path: string): RingSpec => {
@@ -243,7 +249,8 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
         ? list(source.rings, 'knobs.rings', MAX_RINGS).map((ring, index) => validateRing(ring, `knobs.rings[${index}]`)) : []
     if (rings.filter(isDisk).length > 1) throw new SceneRecipeError('expected at most 1 Disk', 'knobs.rings')
     const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
-    const star = type === 'star' ? validateStar(source.star, seed) : undefined
+    const star = validateStar(source, type, seed)
+    const buddy = isStarType(type) && source.buddy !== undefined ? validateBuddy(source.buddy) : undefined
     const ash = type === 'lavaWorld' && source.ash !== undefined ? (() => {
         const { on, amount, count, height, hidden } = object(source.ash, 'knobs.ash')
         const decimalKnob = (value: unknown, key: 'amount' | 'height'): number =>
@@ -273,7 +280,8 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
         ...(pulsar && { pulsar }),
         ...(rings.length && { rings }),
         ...(gas && { gas }),
-        ...(star && { star }),
+        ...star,
+        ...(buddy && { buddy }),
     }
     return isDefaultKnobs(knobs) ? undefined : knobs
 }
@@ -330,7 +338,7 @@ export const validateSceneRecipe = (value: unknown): SceneRecipeV3 => {
         phase: decimal(body.phase, 'body.phase'),
         rotation: inRange(wholeDegrees(finite(body.rotation, 'body.rotation')), TILT_LIMITS, 'body.rotation'),
         light: body.light === null ? null : tuple(body.light, 'body.light', SCENE_RANGES.lightPosition),
-        ...(celestialType === 'star' && body.ringClock !== undefined && { ringClock: tuple(body.ringClock, 'body.ringClock', [0, 20]) }),
+        ...(isStarType(celestialType) && body.ringClock !== undefined && { ringClock: tuple(body.ringClock, 'body.ringClock', [0, 20]) }),
     }
     const dither = boolean(source.dither, 'dither')
     const ditherMode = source.ditherMode === undefined ? undefined : oneOf(source.ditherMode, DITHER_MODES, 'ditherMode')

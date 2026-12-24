@@ -42,8 +42,6 @@ interface RingCardOptions {
 interface RingCard {
     sync: () => void
     locked: () => boolean
-    // At the last sync
-    wasDisk: () => boolean
     unlock: () => void
     clearCustom: (adoptNext?: boolean) => void
 }
@@ -315,7 +313,6 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
     return {
         sync,
         locked: () => lock.locked(),
-        wasDisk: () => style.value === 'disk',
         unlock: () => { lock.set(false) },
         clearCustom: (adoptNext = false) => {
             customColors = null
@@ -359,7 +356,7 @@ export const createRingCards = ({ rings, setRings, newRing, pixels, size, frame,
         if (!options.host() || worn.length >= MAX_RINGS) return null
         let next = newRing(worn.length)
         const last = worn.at(-1)
-        if (last) {
+        if (last && !isDisk(next)) {
             const host = { ...size(), pixels: pixels() }
             const distance = Math.ceil((outerEdge(last, host) - host.radius + 0.1) * RING_UNITS) / RING_UNITS
             if (distance > RING_LIMITS.distance[1]) return null
@@ -372,6 +369,7 @@ export const createRingCards = ({ rings, setRings, newRing, pixels, size, frame,
         }
         return fits([...worn, next]) ? next : null
     }
+    /* Keeps each lock on its ring; `sync` drops from the end */
     const removeAt = (index: number): void => {
         options.picker.close()
         cards.splice(index, 1)[0]?.card.remove()
@@ -425,11 +423,7 @@ export const createRingCards = ({ rings, setRings, newRing, pixels, size, frame,
 
     const sync = (): void => {
         while (cards.length < rings().length) mount()
-        while (cards.length > rings().length) {
-            // A Disk that left with its star takes its card along, so the others keep their locks.
-            const gone = rings().some(isDisk) ? -1 : cards.findIndex(({ controls }) => controls.wasDisk())
-            removeAt(gone < 0 ? cards.length - 1 : gone)
-        }
+        while (cards.length > rings().length) removeAt(cards.length - 1)
         for (const { controls } of cards) controls.sync()
         add.disabled = addition() === null
         const tip = !options.host() ? 'addRingUnavailable' : rings().length >= MAX_RINGS ? 'addRingLimit'

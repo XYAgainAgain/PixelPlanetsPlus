@@ -52,7 +52,7 @@ const TABLES = { vivid: VIVID, wolfRayet: WOLF_RAYET, carbon: CARBON, baby: BABY
 export type PaletteId = keyof typeof TABLES
 
 // Chroma under this has no hue worth keeping
-const COLORLESS = 0.012
+export const COLORLESS = 0.012
 // Two colors both paler than this blend through white, because the way around the wheel tints them green
 const PALE = 0.05
 // Degrees; tan and slate are farther apart, and blend through near-grey because the wheel runs through pink
@@ -70,8 +70,10 @@ const blendLch = (a: Lch, b: Lch, t: number): Lch => {
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, (from + turn * t + 360) % 360]
 }
 
-const parsed = new Map<readonly Anchor[], readonly { log: number, lch: readonly Lch[] }[]>()
-const parse = (table: readonly Anchor[]) => {
+/* Coolest first */
+export type ColorTable = readonly { readonly kelvin: number, readonly colors: readonly string[] }[]
+const parsed = new Map<ColorTable, readonly { log: number, lch: readonly Lch[] }[]>()
+const parse = (table: ColorTable) => {
     const known = parsed.get(table)
     if (known) return known
     const made = table.map(({ kelvin, colors }) => ({ log: Math.log(kelvin), lch: colors.map(toLch) }))
@@ -79,7 +81,7 @@ const parse = (table: readonly Anchor[]) => {
     return made
 }
 
-const lchAt = (table: readonly Anchor[], kelvin: number): readonly Lch[] => {
+const lchAt = (table: ColorTable, kelvin: number): readonly Lch[] => {
     const rows = parse(table)
     const log = Math.log(kelvin)
     const next = rows.findIndex((row) => row.log >= log)
@@ -89,6 +91,8 @@ const lchAt = (table: readonly Anchor[], kelvin: number): readonly Lch[] => {
     const t = (log - low.log) / (high.log - low.log)
     return low.lch.map((color, i) => blendLch(color, high.lch[i]!, t))
 }
+
+export const colorsAt = (table: ColorTable, kelvin: number): readonly string[] => lchAt(table, kelvin).map(toHex)
 
 const toColors = (list: readonly Lch[]): StarColors => list.map(toHex) as unknown as StarColors
 

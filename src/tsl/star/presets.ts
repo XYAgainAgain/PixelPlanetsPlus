@@ -1,6 +1,6 @@
 /* Real stars take their temperature, class, and shape from classes.ts; the knobs are art */
 import { SCHEMES, impossibleColors, vividColors, type PaletteId, type StarColors } from './palettes'
-import { LUMINOSITY_CLASSES, settingsFor, type KindId, type LookChoice, type PresetLayer, type StarSettings } from './spec'
+import { LUMINOSITY_CLASSES, radiusOf, settingsFor, type KindId, type LookChoice, type PresetLayer, type Star, type StarSettings } from './spec'
 import { REAL_STARS, type RealStar, type RealStarId } from './classes'
 
 export interface Preset {
@@ -14,6 +14,9 @@ export interface Preset {
 }
 type Part = PresetLayer & { readonly kind?: KindId }
 const look = (part: Partial<LookChoice> | undefined) => (part ? { look: { first: null, second: null, mix: 0, ...part } } : {})
+
+/* Solar radii */
+export const trueRadius = (star: Star, preset: Preset | null): number => preset?.real ? REAL_STARS[preset.real].radius : radiusOf(star)
 
 const factsOf = (id: RealStarId): RealStar => REAL_STARS[id]
 const squashOf = (id: RealStarId): number => {

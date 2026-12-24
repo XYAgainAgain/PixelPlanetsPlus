@@ -1,7 +1,9 @@
 import type { GpuBackend, GpuHost } from '../gpu'
 import { seededAsh } from '../tsl/ashSpec'
 import { atmosphereActive } from '../tsl/atmosphereSpec'
-import { isDisk } from '../tsl/ring/spec'
+import { SCALE_BUDDY } from '../tsl/star/buddy'
+import { isBodysDisk } from '../tsl/star/family'
+import { isStarType } from '../tsl/settings'
 import type { RenderProgress, RenderRequest, SceneRecipeV3 } from './types'
 
 export type ExportBackend = GpuBackend
@@ -39,5 +41,6 @@ export const DISK_FAR = 'Disk Far'
 export const extraPasses = ({ celestialType, seed, knobs }: SceneRecipeV3): readonly string[] => [
     ...(celestialType === 'lavaWorld' && { ...seededAsh(celestialType, seed), ...knobs?.ash }.on ? ['Ash & Smoke'] : []),
     ...(atmosphereActive(celestialType, knobs) ? ['Atmosphere'] : []),
-    ...(celestialType === 'star' && knobs?.rings?.some((ring) => ring.on && isDisk(ring)) ? [DISK_FAR, 'Disk Near'] : []),
+    ...(knobs?.rings?.some((ring) => ring.on && isBodysDisk(celestialType, ring)) ? [DISK_FAR, 'Disk Near'] : []),
+    ...(isStarType(celestialType) && knobs?.buddy?.on && knobs.buddy.exported ? [SCALE_BUDDY] : []),
 ]

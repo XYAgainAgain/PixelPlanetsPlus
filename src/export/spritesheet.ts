@@ -15,6 +15,7 @@ import {
 import { storeZip, type ArchiveEntry } from './archive'
 import { effectiveChromaticAberration } from './effects'
 import { exportFilename, exportStem, sequenceFrameFilename } from './filenames'
+import { createPngWorker } from './raster'
 
 export const exportSpritesheet: ExportRunner = async (request, options): Promise<ExportRunOutput> => {
     if (request.format !== 'spritesheet') throw new Error(`Spritesheet export received ${request.format}.`)
@@ -26,6 +27,7 @@ export const exportSpritesheet: ExportRunner = async (request, options): Promise
     const metadata = spritesheetMetadata(request, plan)
     const withSequence = request.includeSequence === true && request.includeMetadata
     const { session, backdrop } = await createAnimatedSession(request, options)
+    let worker = null as Worker | null
     try {
         const sheet = new Uint8ClampedArray(grid.width * grid.height * 4)
         const cellPngs: Uint8Array[] = []
@@ -34,7 +36,11 @@ export const exportSpritesheet: ExportRunner = async (request, options): Promise
             const frame = await session.renderFrame(plan.phases[cell]!, { requestId: request.id, signal: options.signal })
             const pixels = upscaleFrame(frame, scale, backdrop, chromaticOffset)
             placeOnSheet(sheet, grid.width, pixels, grid.frames[cell]!)
-            if (withSequence) cellPngs.push(await encodePngBytes(pixels, size, size, options.signal))
+            if (withSequence) {
+                // Made in the same turn as the encoder's listeners, as in sequence.ts
+                worker ??= createPngWorker()
+                cellPngs.push(await encodePngBytes(pixels, size, size, options.signal, worker))
+            }
             options.onProgress?.({ requestId: request.id, stage: 'encode', completed: cell + 1, total: grid.frames.length })
         }
         throwIfAborted(options.signal)
@@ -57,6 +63,7 @@ export const exportSpritesheet: ExportRunner = async (request, options): Promise
             warnings: [],
         }
     } finally {
+        worker?.terminate()
         session.dispose()
     }
 }

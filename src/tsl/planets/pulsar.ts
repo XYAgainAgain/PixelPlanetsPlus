@@ -43,8 +43,10 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     body.scale.setScalar(BODY_SCALE)
     u.bodyScale.value = BODY_SCALE
     const beams = [createBeamLayer(u, 1, targets[0]!.texture), createBeamLayer(u, -1, targets[1]!.texture)]
-    const lines = createStrokes(u, MOST_LINES, false)
-    const arcs = createStrokes(u, MOST_ARCS, true)
+    const [core, , , , , , , field, fieldMiddle, fieldDeep, spark] = u.colors
+    const strokeHost = { ...u, strokeColors: [core!, field!, fieldMiddle!, fieldDeep!, spark!] }
+    const lines = createStrokes(strokeHost, MOST_LINES, false)
+    const arcs = createStrokes(strokeHost, MOST_ARCS, true)
     lines.meshes.forEach((mesh) => { mesh.renderOrder = 1 })
     arcs.meshes.forEach((mesh) => { mesh.renderOrder = 2 })
     const layer = new Group().add(body, ...beams.map(({ live }) => live), ...lines.meshes, ...arcs.meshes, ...beams.map(({ bake }) => bake))

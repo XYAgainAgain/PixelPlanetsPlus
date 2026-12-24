@@ -98,7 +98,7 @@ const starStage = (uvScale = 1) => {
     const made = stage(uvScale)
     made.body.limits = [-90, 90]
     Object.assign(made.planet, {
-        lights: undefined, star: {}, phasePerTurn: () => 360, phasePerQuad: () => -360 / (2 * Math.PI * 0.42),
+        lights: undefined, star: { size: () => 1 }, phasePerTurn: () => 360, phasePerQuad: () => -360 / (2 * Math.PI * 0.42),
         spinPhase: (...[, , , , spin]: number[]) => -spin!,
     })
     const attitude = () => poseToTurn({ roll: made.body.pose.tilt, pitch: made.body.pose.tip, yaw: -made.calls.phaseDelta })

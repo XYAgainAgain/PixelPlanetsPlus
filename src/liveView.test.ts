@@ -1,5 +1,5 @@
 import { PerspectiveCamera, type Mesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { STAGE_HEIGHT, bodyFrameCells, bodyFrameExtent, canonicalFrameSize } from './export/layout'
 import { createLiveView } from './liveView'
@@ -10,6 +10,9 @@ import { defaultRing } from './tsl/ring/spec'
 import { defaultLight, DEFAULT_DITHER, DEFAULT_LOOK } from './tsl/lightRig'
 import { DEFAULT_KNOBS } from './tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
+import { loadModel } from './tsl/star/family'
+
+beforeAll(async () => { await loadModel('deadStar') })
 
 describe('live body target', () => {
     it('uses the export frame exactly for every type, so live and exported pixels line up', () => {

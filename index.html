@@ -57,6 +57,7 @@
                 <svg class="loading-world" width="96" height="72" aria-hidden="true"><use href="#loading-world"></use></svg>
                 <span id="loading-start-text">a tiny world will spin here soon</span>
             </p>
+            <p id="buddy-label" class="buddy-label" hidden></p>
             <p id="fps" class="stage-chip ui-frame">FPS: 0</p>
             <div id="stage-zoom" class="stage-zoom ui-frame" role="group" aria-label="Stage zoom">
                 <button id="zoom-out" type="button" class="ui-btn ui-btn--sm ui-btn--icon" data-tip="zoomOut" aria-label="Zoom out">−</button>
@@ -210,6 +211,28 @@
                         </div>
                     </details>
 
+                    <details id="sec-dead" class="ui-section ui-frame" data-for="deadStar" open hidden>
+                        <summary><h2>Dead Star</h2>
+                            <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Dead Star" aria-pressed="false">
+                                <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
+                                <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
+                            </button>
+                        </summary>
+                        <div class="ui-body">
+                            <p id="sec-dead-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
+                            <div>
+                                <p id="dead-line" class="ui-readout ui-readout--wide"></p>
+                                <p id="dead-about" class="ui-hint ui-hint--plain"></p>
+                            </div>
+                            <div id="dead-class" class="space-y-3"></div>
+                            <div class="ui-option">
+                                <label class="ui-label" for="dead-true-color">True Color</label>
+                                <button type="button" class="ui-tip" data-tip="star-true-color" aria-label="About True Color">?</button>
+                                <input id="dead-true-color" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
+                            </div>
+                        </div>
+                    </details>
+
                     <details id="sec-motion" class="ui-section ui-frame" open>
                         <summary><h2>Pixels &amp; Motion</h2>
                             <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Pixels and Motion" aria-pressed="false">
@@ -250,6 +273,7 @@
                                 </div>
                             </div>
                             <div id="star-motion" class="space-y-3" data-for="star" hidden></div>
+                            <div id="dead-motion" class="space-y-3" data-for="deadStar" hidden></div>
                         </div>
                     </details>
 
@@ -592,6 +616,7 @@
                                 <p id="cover-hint" class="ui-hint" hidden>This type has no cover</p>
                             </div>
                             <div id="star-surface" class="space-y-3" data-for="star" hidden></div>
+                            <div id="dead-surface" class="space-y-3" data-for="deadStar" hidden></div>
                         </div>
                     </details>
 
@@ -607,6 +632,21 @@
                             <div id="star-corona-fields" class="space-y-3"></div>
                             <div class="ui-buttons"><button id="star-erupt" type="button" class="ui-btn ui-btn--primary">Erupt</button></div>
                             <p class="ui-hint ui-hint--plain">Or double-click the star where it should burst. Up to five burst at once.</p>
+                        </div>
+                    </details>
+
+                    <details id="sec-glow" class="ui-section ui-frame" data-for="deadStar" open hidden>
+                        <summary><h2>Glow &amp; Activity</h2>
+                            <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--lock" data-part="lock" data-tip="lockCard" aria-label="Lock Glow and Activity" aria-pressed="false">
+                                <svg class="ui-icon when-on" aria-hidden="true"><use href="#icon-locked"></use></svg>
+                                <svg class="ui-icon when-off" aria-hidden="true"><use href="#icon-unlocked"></use></svg>
+                            </button>
+                        </summary>
+                        <div class="ui-body">
+                            <p id="sec-glow-locked" class="ui-hint" data-part="locked" hidden>Locked: rerolls and edits paused</p>
+                            <div id="dead-glow-fields" class="space-y-3"></div>
+                            <div class="ui-buttons"><button id="dead-erupt" type="button" class="ui-btn ui-btn--primary">Erupt</button></div>
+                            <p id="dead-erupt-hint" class="ui-hint ui-hint--plain"></p>
                         </div>
                     </details>
 
@@ -1451,6 +1491,10 @@
                                     <input id="export-chromatic-aberration" class="ui-switch" type="checkbox" role="switch" checked autocomplete="off">
                                 </div>
                                 <p id="export-chromatic-aberration-note" class="ui-hint" hidden>Off: the image is under 500 px wide, too small for a whole-pixel color split.</p>
+                                <div id="export-buddy-row" class="ui-option" hidden>
+                                    <label class="ui-label" for="export-buddy">Scale Buddy</label>
+                                    <input id="export-buddy" class="ui-switch" type="checkbox" role="switch" autocomplete="off">
+                                </div>
                                 <div id="export-png-controls" class="panel-stack">
                                     <div class="ui-field">
                                         <label class="ui-label" for="export-png-output">Download</label>

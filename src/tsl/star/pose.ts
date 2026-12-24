@@ -1,3 +1,4 @@
+import type { AnyStar } from './choice'
 import type { Point } from './prominences/growth'
 import { SWELL } from './frame'
 import { fraction } from './motion'
@@ -7,20 +8,26 @@ import { loopOf, type Star } from './spec'
 export const DEGREE = Math.PI / 180
 const TAU = 2 * Math.PI
 
-export const turnOf = (star: Star, phase: number): number => fraction(star.pivot / 360 + loopOf(star.knobs).turns * phase) * TAU
+export const turnOf = (star: Pick<AnyStar, 'pivot' | 'knobs'>, phase: number): number => fraction(star.pivot / 360 + loopOf(star.knobs).turns * phase) * TAU
 export const beatOf = ({ knobs }: Star, phase: number): number => knobs.pulse * Math.sin(fraction(phase * loopOf(knobs).pulses) * TAU)
-export const saltOf = (star: Star): number => Math.imul(star.seed, 0x9E3779B1) >>> 0
+export const saltOf = (star: Pick<AnyStar, 'seed'>): number => Math.imul(star.seed, 0x9E3779B1) >>> 0
 
+const hashOf = (x: number, y: number, z: number, salt: number): number => {
+    let h = Math.imul(x, 0x9E3779B1) ^ Math.imul(y, 0x85EBCA77) ^ Math.imul(z, 0xC2B2AE3D) ^ Math.imul(salt, 0x27D4EB2F)
+    h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D)
+    h = Math.imul(h ^ (h >>> 12), 0x297A2D39)
+    return (h ^ (h >>> 15)) >>> 0
+}
+/* Mirrors hashCell in ../layers/gasNoise.ts, bit for bit */
+export const cellAt = (x: number, y: number, z: number, salt: number): readonly [number, number, number, number] => {
+    const h = hashOf(x, y, z, salt)
+    return [(h & 1023) / 1024, (h >>> 10 & 1023) / 1024, (h >>> 20 & 1023) / 1024, (h >>> 31) * 2 - 1]
+}
 /* Mirrors solidNoise in ../layers/gasNoise.ts */
 const noiseAt = (at: readonly number[], salt: number): number => {
     const cell = at.map(Math.floor)
     const ease = at.map((value, i) => { const f = value - cell[i]!; return f * f * (3 - 2 * f) })
-    const corner = (x: number, y: number, z: number): number => {
-        let h = Math.imul(cell[0]! + x, 0x9E3779B1) ^ Math.imul(cell[1]! + y, 0x85EBCA77) ^ Math.imul(cell[2]! + z, 0xC2B2AE3D) ^ Math.imul(salt, 0x27D4EB2F)
-        h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D)
-        h = Math.imul(h ^ (h >>> 12), 0x297A2D39)
-        return ((h ^ (h >>> 15)) >>> 16) / 65536
-    }
+    const corner = (x: number, y: number, z: number): number => (hashOf(cell[0]! + x, cell[1]! + y, cell[2]! + z, salt) >>> 16) / 65536
     const mix = (from: number, to: number, share: number): number => from + (to - from) * share
     const row = (y: number): number => mix(mix(corner(0, y, 0), corner(0, y, 1), ease[2]!), mix(corner(1, y, 0), corner(1, y, 1), ease[2]!), ease[0]!)
     return mix(row(0), row(1), ease[1]!)

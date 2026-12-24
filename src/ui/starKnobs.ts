@@ -11,28 +11,28 @@ export type StarPainter = (look: StarKnobLook) => Sprite
 
 export const STRIP_FRAMES = 24
 
-const SIZE = 18
-const BIG = 22
+export const SIZE = 18
+export const BIG = 22
 // Cells; at 7.6 the disc has a two-cell nub on each side
-const RADIUS = 7.8
-const INK = 0x070912
-const TAU = Math.PI * 2
+export const RADIUS = 7.8
+export const INK = 0x070912
+export const TAU = Math.PI * 2
 
-const paletteOf = (colors: readonly number[]) => {
+export const paletteOf = (colors: readonly number[]) => {
     const [hot, bright, surface, shade, deep, vein, spot, cIn, cMid, cOut, prom, pDeep] = colors
     // Coolest (0) to white-hot (6)
     return { hot, bright, deep, vein, spot, cIn, cMid, cOut, prom, pDeep, stops: [spot, vein, deep, shade, surface, bright, hot] }
 }
 type Palette = ReturnType<typeof paletteOf>
 
-const heatColor = (p: Palette, heat: number, dither = 0.5): number => {
+export const heatColor = (p: Palette, heat: number, dither = 0.5): number => {
     const scaled = clamp(heat, 0, 1) * 6
     const base = Math.floor(scaled)
     return p.stops[base + (scaled - base > dither ? 1 : 0)]
 }
 
 const wrap = (turns: number): number => (turns % 1 + 1) % 1
-const smoothAt = (at: number): number => Math.round(clamp(at, 0, 1) * 360) / 360
+export const smoothAt = (at: number): number => Math.round(clamp(at, 0, 1) * 360) / 360
 const detailStep = (value: number): number => clamp(Math.round(value), -2, 3)
 const armsCount = (value: number): number => clamp(Math.round(value), 0, 6)
 const planetCount = (value: number): number => clamp(Math.round(value), 0, 5)
@@ -47,7 +47,7 @@ interface Cell {
     readonly dist: number
 }
 /* Skips the border; null leaves a cell alone */
-const paintCells = (sprite: Sprite, shade: (cell: Cell) => number | null, cx = sprite.width / 2, cy = sprite.height / 2): Sprite => {
+export const paintCells = (sprite: Sprite, shade: (cell: Cell) => number | null, cx = sprite.width / 2, cy = sprite.height / 2): Sprite => {
     for (let y = 1; y < sprite.height - 1; y++) {
         for (let x = 1; x < sprite.width - 1; x++) {
             const [dx, dy] = [x + 0.5 - cx, y + 0.5 - cy]
@@ -780,9 +780,9 @@ export type StarKnobName = keyof typeof STAR_KNOBS
 
 export const STRIPS: ReadonlySet<string> = new Set<StarKnobName>(['rotation', 'churn', 'pulse', 'disk-speed'])
 /* Loops per STRIP_TIME in slider.ts */
-export const stripRate = (name: StarKnobName, value: number): number => name === 'churn' ? value / 4 : name === 'pulse' ? Number(value > 0) * 1.5 : value
+export const stripRate = (name: string, value: number): number => name === 'churn' ? value / 4 : name === 'pulse' ? Number(value > 0) * 1.5 : value
 
-export const starKnobPicture = (name: StarKnobName, { at, value, colors }: StarKnobLook): string => {
+export const starKnobPicture = (name: string, { at, value, colors }: StarKnobLook): string => {
     const palette = colors.join()
     switch (name) {
         case 'rotation':

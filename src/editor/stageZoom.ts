@@ -1,8 +1,6 @@
-import { STAGE_HEIGHT, atmosphereOf, hostBody, ringsOf } from '../export/layout'
+import { STAGE_HEIGHT, atmosphereOf, buddyOf, hostBody, ringsOf, starOn } from '../export/layout'
 import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
-import { starOf } from '../tsl/star/choice'
-import { starReach } from '../tsl/star/frame'
 import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
 import type { PlanetKnobs } from '../tsl/settings'
 import type { PlanetValues } from '../tsl/values'
@@ -111,14 +109,12 @@ export const visibleSceneHalfExtents = (
             ? pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
             : layerHalf + (metadata.frameOverhang ?? 0)
     }
-    if (metadata.reachFrame === 'corona') {
-        const shows = (node: string): boolean => layerVisible(metadata.layers.findIndex((layer) => layer.node === node))
-        layerHalf = HOST_RADIUS * starReach(starOf(seed, knobs?.star), { corona: shows('Corona'), prominences: shows('Prominences') })
-    }
+    const on = starOn(metadata, knobs, seed)
+    if (on) layerHalf = HOST_RADIUS * on.model.reach(on.star, pixels, (node) => layerVisible(metadata.layers.findIndex((layer) => layer.node === node)))
     const atmosphereHalf = atmosphereOf(metadata, knobs) ? HOST_RADIUS + ATMOSPHERE_OVERHANG : 0
     const baseHalf = Math.max(layerHalf, atmosphereHalf)
     const host = {
-        ...hostBody(metadata, knobs, seed),
+        ...hostBody(metadata, pixels, knobs, seed),
         tilt: tiltDegrees,
         pixels: Math.max(1, pixels),
         tip: knobs?.tip ?? 0,
@@ -131,6 +127,11 @@ export const visibleSceneHalfExtents = (
         const half = halfHeight(ring, host)
         x = Math.max(x, outer * Math.hypot(along[0], -pole[2] * along[1]) + half * Math.abs(pole[0]))
         y = Math.max(y, outer * Math.hypot(along[1], pole[2] * along[0]) + half * Math.abs(pole[1]))
+    }
+    const buddy = buddyOf(metadata, pixels, knobs, seed)
+    if (buddy) {
+        x = Math.max(x, (buddy.x + buddy.width) / pixels)
+        y = Math.max(y, (buddy.y + buddy.height) / pixels)
     }
     return { x: x || HOST_RADIUS, y: y || HOST_RADIUS }
 }

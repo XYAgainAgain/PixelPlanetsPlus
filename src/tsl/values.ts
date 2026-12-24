@@ -3,6 +3,7 @@ import { COLOR_SETS } from './pulsar/spec'
 import { SEEDED_STAR, standingStar } from './star/choice'
 import { GAS_PALETTES } from './planets/gasGiantSpec'
 import type { NoiseSpec, UF, UI } from './common'
+import type { StarTypeId } from './settings'
 
 /* Deep-Fold's Godot values, from the .tscn and .gd files; a deviation carries its reason. Scene 'none' is not Godot's. */
 
@@ -16,6 +17,8 @@ export interface LayerValues {
     quadScale: number
     pixels: number
     colors: readonly Vec4Tuple[]
+    // Palette slots; absent means the next ones in order, colors before dark colors
+    slots?: readonly number[]
     // Drawing order; the layer's index when absent
     order?: number
     // The node whose eye also rules this layer. It gets no row, so it must have no colors.
@@ -88,12 +91,15 @@ export interface PlanetValues {
     // A 3D mesh: it needs a depth buffer, and Scale and Detail reach it through rock/field.ts
     solid?: boolean
     depthBuffer?: boolean
-    // The frame follows this part's reach, so it depends on the knobs and the seed
-    reachFrame?: 'beams' | 'corona'
+    reachFrame?: 'beams'
+    // Sizes the frame through modelOf in star/family.ts
+    starType?: StarTypeId
     // texelBytes sums all the float targets
     beamBake?: { largestSide: number, texelBytes: number }
     // A planet fills its quad; hostBody in export/layout.ts measures a star
     ringHost?: boolean
+    // Passes sort by depth, so each is drawn cut by the ones below it
+    cutPasses?: boolean
     legacy?: boolean
     layers: readonly LayerValues[]
 }
@@ -107,6 +113,8 @@ const tupleOf = (hex: string): Vec4Tuple => {
 }
 const PULSAR_COLORS = COLOR_SETS.lighthouse.colors.map(tupleOf)
 const STAR_COLORS = standingStar(1, SEEDED_STAR).colors.map(tupleOf)
+// Only their count matters: the model colors every seed
+const DEAD_COLORS = Array.from({ length: 14 }, (): Vec4Tuple => [1, 1, 1, 1])
 const EVAPORITE_COLORS = evaporitePalette(1).map(({ r, g, b, a }): Vec4Tuple => [r, g, b, a])
 const GAS_COLORS = GAS_PALETTES.sand.map(tupleOf)
 // The four layers read one elevation field
@@ -511,7 +519,7 @@ export const PLANETS = {
         // With guiZoom 1, the disc fills half the stage's shorter side
         relativeScale: 1.3,
         guiZoom: 1.0,
-        reachFrame: 'corona',
+        starType: 'star',
         depthBuffer: true,
         ringHost: true,
         layers: [
@@ -520,6 +528,21 @@ export const PLANETS = {
             { node: 'Corona', shader: 'none', quadScale: 1, pixels: 100.0, order: 3, colors: STAR_COLORS.slice(7, 10) },
             { node: 'Prominences', shader: 'none', quadScale: 1, pixels: 100.0, order: 2, colors: STAR_COLORS.slice(10) },
             { node: 'CoronaBack', shader: 'none', quadScale: 1, pixels: 100.0, order: 0, follows: 'Corona', colors: [] },
+        ],
+    },
+    deadStar: {
+        name: 'Dead Star',
+        scene: 'none',
+        relativeScale: 1.3,
+        guiZoom: 1.0,
+        starType: 'deadStar',
+        depthBuffer: true,
+        ringHost: true,
+        cutPasses: true,
+        layers: [
+            { node: 'Surface', shader: 'none', quadScale: 1, pixels: 100.0, order: 1, size: 5, octaves: 4, colors: DEAD_COLORS.slice(0, 7), slots: [0, 1, 2, 3, 4, 5, 6, 10, 11] },
+            { node: 'Glow', shader: 'none', quadScale: 1, pixels: 100.0, order: -1, colors: DEAD_COLORS.slice(7, 10), slots: [7, 8, 9] },
+            { node: 'Field', shader: 'none', quadScale: 1, pixels: 100.0, order: 600, colors: DEAD_COLORS.slice(10), slots: [12, 13] },
         ],
     },
     legacyStar: {
@@ -610,3 +633,7 @@ export const PLANETS = {
 } as const satisfies Record<string, PlanetValues>
 
 export type PlanetTypeId = keyof typeof PLANETS
+
+const SELF_LIT: readonly PlanetTypeId[] = ['blackHole', 'galaxy', 'star', 'deadStar', 'legacyStar', 'pulsar']
+/* No light rig, so nothing casts a shadow on it or its rings */
+export const isSelfLit = (type: PlanetTypeId): boolean => SELF_LIT.includes(type)

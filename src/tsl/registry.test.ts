@@ -7,7 +7,7 @@ import { ATMOSPHERE_ALPHAS, ATMOSPHERE_ODDS, canHaveAtmosphere, seededAtmosphere
 import { DEFAULT_KNOBS, KNOB_LIMITS, coverThreshold, createLayerTuning, shownCover } from './knobs'
 import { createPlanet, holdWhileBuilding, loadPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
 import { seededBody } from './seededBody'
-import { starDisk } from './ring/seeded'
+import { STAR_MODEL } from './star/model'
 import { SEEDED_STAR, starOf } from './star/choice'
 import { LOOKS } from './star/looks/spec'
 import { CORONAS, loopOf } from './star/spec'
@@ -23,8 +23,9 @@ import { createBlackHoleUniforms, setBlackHoleCustomTime, updateBlackHoleTime } 
 import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
 import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime } from './planets/legacyRingedGasGiant'
 import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
+import { loadModel } from './star/family'
 
-beforeAll(async () => { await loadPlanet('star') })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadModel('deadStar')]) })
 
 describe('planet runtime', () => {
     it('keeps the ash mesh between lava and atmosphere, updates it in place, and removes it when off', () => {
@@ -127,9 +128,9 @@ describe('planet runtime', () => {
             expect(Math.cos((next * loopWith(held).turns + nextTurn - now * was.turns - turn) / 10 * Math.PI)).toBeCloseTo(1, 9)
             ;[now, was] = [next, loopWith(held)]
         }
-        for (const { id } of LOOKS) for (const corona of CORONAS) planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, look: id, corona }, rings: [starDisk(1).ring] })
-        // The star's 16 and its rings' depth quad
-        expect(meshes()).toBeLessThanOrEqual(17)
+        for (const { id } of LOOKS) for (const corona of CORONAS) planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, look: id, corona }, rings: [STAR_MODEL.disk(1)] })
+        // The star's 16, its rings' depth quad, and the scale buddy
+        expect(meshes()).toBeLessThanOrEqual(18)
         planet.dispose()
     })
 

@@ -13,6 +13,11 @@ export const TIPS: Readonly<Record<string, string>> = {
     'star-luminosity': "Dwarf to supergiant and everything in between!",
     'star-color': "Colors a star of this temperature could have, or ones no star does. Edit individually via the Palette card.",
     'star-true-color': "What a human eye would see in space, with dim stars brightened. DON'T LOOK DIRECTLY AT STARS!",
+    'star-buddy': "Puts something you know next to the star, true to scale. A switch in the Export tab puts it in your pictures too.",
+    'star-buddy-pick': "Best Fit picks whatever reads best beside this star. Or pick a silly one!",
+
+    // World Tab: Dead Star
+    'dead-size': "How big the ball is inside its glow. For scale, it's a city that weighs more than the Sun.",
 
     // World Tab: Pulsar
     pulsarLook: "Famous looks to start from! These set the seed, the pose, the colors, and every slider. Edit to taste.",
@@ -34,12 +39,15 @@ export const TIPS: Readonly<Record<string, string>> = {
     pitch: "Tumbles it head over heels.",
     yaw: "Spins it like a top.",
 
-    // World Tab: Pixels & Motion. A star gets Rotation, Churn, and Pulse in place of `speed`.
+    // World Tab: Pixels & Motion
     pixels: "How many pixels wide your planet is. Low = chunky, high = smooth.",
     speed: "How fast it turns, and which way. ↺ is Earth-style, counterclockwise when viewed from above the north pole. Zero is a perfectly fine speed.",
     'star-rotation': "How fast it turns, and which way. ↺ turns like Earth, seen from above its north pole.",
     'star-churn': "How fast the surface boils & bubbles.",
     'star-pulse': "Swells and shrinks, hotter and cooler.",
+    'dead-churn-whiteDwarf': "How fast the ripples travel.",
+    'dead-churn-neutronStar': "How fast the surface shimmers.",
+    'dead-churn-magnetar': "How fast the cracks split open and heal shut.",
 
     // World Tab: Look
     dither: "Blends color bands with various patterns. Off gives clean, hard bands.",
@@ -70,6 +78,9 @@ export const TIPS: Readonly<Record<string, string>> = {
     'cover-asteroid': "More craters! MORE!",
     'cover-legacyAsteroid': "More craters.",
     'cover-star': "More starspots, or more cloud on a brown dwarf.",
+    'cover-deadStar-whiteDwarf': "Dark smears where shredded planets fell. A debris ring makes a mess of the place!",
+    'cover-deadStar-neutronStar': "How big the two hot spots at its magnetic poles are.",
+    'cover-deadStar-magnetar': "How much hotter the crust gets around its magnetic poles.",
     'cover-legacyStar': "A more active star, with more blobs around its rim and wider flares.",
     'cover-pulsar': "Pulsars have no cover. Field Strength and Reconnection fill the field instead.",
     'cover-blackHole': "A fuller accretion disk. Nearly empty at 0.",
@@ -90,6 +101,29 @@ export const TIPS: Readonly<Record<string, string>> = {
     'star-outline': "How much the edge bulges and wobbles.",
     'star-squash': "Below 100%, fast spin flattens the star into an oblong shape.",
     'star-poles': "Brighter poles over a dimmer equator.",
+
+    // Surface Tab: Surface, on a dead star
+    'dead-ripples-look': "How the ripples are drawn. The first choice follows the seed or the preset.",
+    'dead-crystal-look': "How the crystal is cut. The first choice follows the seed or the preset.",
+    'dead-neutron-look': "How the surface is drawn. The first choice follows the seed or the preset.",
+    'dead-crust-look': "How the crust breaks. The first choice follows the seed or the preset.",
+    'dead-scale-whiteDwarf': "From fine ripples and facets to huge ones.",
+    'dead-scale-neutronStar': "From pinpricks to big ol' blotches.",
+    'dead-scale-magnetar': "From hairline cracks to continents.",
+    'dead-ripples': "How strongly waves of light roll across it.",
+    'dead-crystal': "White dwarfs freeze into giant diamonds as they cool. Or skip the wait of a few billion years!",
+    'dead-twoFaced': "Hydrogen on one side, helium on the other. This is how much the second face takes over.",
+    'dead-bend': "Its gravity bends light so hard, you can see around to the back.",
+    'dead-cracks': "How far the crust has split.",
+    'dead-limb': "How dark the edge gets.",
+
+    // Surface Tab: Glow & Activity
+    'dead-glow-look': "How the glow is drawn. The first choice follows the seed or the preset.",
+    'dead-reach': "How far the glow extends.",
+    'dead-strength': "How bright the glow is.",
+    'dead-field': "How much of the magnetic field lights up. None hides it.",
+    'dead-tangle': "Neat loops to a cosmic hairball.",
+    'dead-quakes': "The crust snaps, and light bursts out along the cracks. High settings can flash.",
 
     // Surface Tab: Corona & Activity
     'star-corona': "The glowing air around the star. The class picks one until you do.",

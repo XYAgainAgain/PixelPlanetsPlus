@@ -109,9 +109,9 @@ const seedsDisk = (star: Classed & { readonly seed: number }): boolean => create
 /* Pushes a seed's Tip away from edge-on, where the disk hides the star */
 export const tipWithDisk = (star: Classed & { readonly seed: number }, tip: number): number => {
     if (!seedsDisk(star)) return tip
-    const least = star.kind === 'baby' ? 22 : 12
-    return Math.round((tip < 0 ? -1 : 1) * (least + Math.abs(tip) * 0.6))
+    return Math.round(offEdge(tip, star.kind === 'baby' ? 22 : 12))
 }
+export const offEdge = (tip: number, least = 12): number => (tip < 0 ? -1 : 1) * (least + Math.abs(tip) * 0.6)
 
 export const wearsDisk = (star: Classed & { readonly seed: number }, preset: { readonly disk?: boolean | DiskLookId } | null): boolean =>
     preset ? Boolean(preset.disk ?? (star.kind === 'baby' || star.kind === 'fastSpinner')) : seedsDisk(star)

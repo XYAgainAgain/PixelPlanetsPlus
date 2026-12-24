@@ -62,7 +62,7 @@ export interface StageGestures {
 }
 
 // Quad widths
-const BODY_RADIUS = 0.5
+const FULL_RADIUS = 0.5
 // Quad widths/s
 const SPIN_REST = 0.02
 // Turns/s about the axis
@@ -98,8 +98,10 @@ const blendPace = (before: Pace, [x, y]: Pace): Pace => {
 const grabs = (planet: PlanetRuntime, uv: Uv): boolean =>
     planet.star !== undefined || (planet.solid?.covers(uv.x, uv.y) ?? isOnPlanetDisc(uv))
 
-const turnOver = (lean: { tilt: number, tip: number }, dx: number, dy: number): { tilt: number, tip: number, spin: number } => {
-    const { pose, spin } = turnBy(lean, [dx / BODY_RADIUS, dy / BODY_RADIUS])
+const bodyRadius = ({ star }: PlanetRuntime): number => FULL_RADIUS * (star?.size() ?? 1)
+
+const turnOver = (lean: { tilt: number, tip: number }, dx: number, dy: number, radius: number): { tilt: number, tip: number, spin: number } => {
+    const { pose, spin } = turnBy(lean, [dx / radius, dy / radius])
     return { ...pose, spin }
 }
 
@@ -193,8 +195,9 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
 
     const throwBody = (now: number): void => {
         const [x, y] = poseFlick.release(now)
-        momentum = spinsOnly() ? phaseFlick.release(now)[0] * BODY_RADIUS * host.planet().phasePerQuad() : 0
-        spin = spinsOnly() ? [0, 0] : [x * BODY_RADIUS, y * BODY_RADIUS]
+        const radius = bodyRadius(host.planet())
+        momentum = spinsOnly() ? phaseFlick.release(now)[0] * radius * host.planet().phasePerQuad() : 0
+        spin = spinsOnly() ? [0, 0] : [x * radius, y * radius]
         turnRate = 0
         trimSpeeds()
     }
@@ -252,7 +255,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         const [dx, dy] = [to.x - from.x, to.y - from.y]
         const lean = poseDrag ?? shown
         const turned = held ? { ...shown, spin: axisSpin(shown, dx, dy, radius) }
-            : planet.star ? turnOver(lean, dx, dy) : trackball(lean, dx, dy, host.tipLimits(), radius)
+            : planet.star ? turnOver(lean, dx, dy, bodyRadius(planet)) : trackball(lean, dx, dy, host.tipLimits(), radius)
         const next = held ? shown : { tilt: (Math.round(turned.tilt) + 360) % 360, tip: Math.round(turned.tip) + 0 }
         const dPhase = planet.spinPhase(from, to, shown, next, turned.spin)
         if (!held) {
@@ -298,6 +301,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         if (!from || !to || (from.x === to.x && from.y === to.y)) return
         const planet = host.planet()
         const [dx, dy] = [to.x - from.x, to.y - from.y]
+        const radius = bodyRadius(planet)
         const posed = planet.solid ? null : turnPosed(planet, from, to)
         let thrown = 0
         if (planet.solid) host.turnSolid(dx, dy)
@@ -309,12 +313,12 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (disc ? Math.hypot(mid.x - 0.5, mid.y - 0.5) >= DISC_HUB : host.poseHeld()) {
                 // The surface races under a hand at the rim, so a throw there takes the speed of a move farther in.
                 const inner = disc ? dPhase : turnPosed(planet, ...surfaceMove(mid, dx, dy)) ?? dPhase
-                thrown = Math.sign(dPhase) * Math.min(Math.abs(dPhase), Math.abs(inner)) / planet.phasePerQuad() / BODY_RADIUS
+                thrown = Math.sign(dPhase) * Math.min(Math.abs(dPhase), Math.abs(inner)) / planet.phasePerQuad() / radius
             }
             phaseFlick.move(thrown, 0, now)
         }
-        if (planet.solid || posed !== null) poseFlick.move(dx / BODY_RADIUS, dy / BODY_RADIUS, now)
-        const [x, y] = host.poseHeld() ? alongSpin(thrown) : [dx / BODY_RADIUS, dy / BODY_RADIUS]
+        if (planet.solid || posed !== null) poseFlick.move(dx / radius, dy / radius, now)
+        const [x, y] = host.poseHeld() ? alongSpin(thrown) : [dx / radius, dy / radius]
         const seconds = Math.max(0.001, now - movedAt)
         handPace = blendPace(seconds > PARKED ? STILL : handPace, [x / seconds, y / seconds])
         movedAt = now
@@ -542,8 +546,9 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (!coasting()) host.rest()
         },
         pace: () => {
-            if (momentum !== 0) return alongSpin(momentum / host.planet().phasePerQuad() / BODY_RADIUS)
-            if (coasting()) return [spin[0] / BODY_RADIUS, spin[1] / BODY_RADIUS]
+            const radius = bodyRadius(host.planet())
+            if (momentum !== 0) return alongSpin(momentum / host.planet().phasePerQuad() / radius)
+            if (coasting()) return [spin[0] / radius, spin[1] / radius]
             return mode === 'spin' && parked <= PARKED ? handPace : STILL
         },
         stopSpin: stopCoast,

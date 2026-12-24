@@ -6,6 +6,9 @@ declare const it: typeof itFunction
 
 import { BROWSER_STILL_LIMIT_REASON, compositePreviewSide, gifKeptFrameBytes, preflightRenderRequest, previewRefusal, proposeFit } from './preflight'
 import { SCENE_PACKAGE_BASE_PASSES } from './contract'
+import { SEEDED_DEAD } from '../tsl/deadStar/choice'
+import { DEFAULT_KNOBS } from '../tsl/settings'
+import { loadModel } from '../tsl/star/family'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import type { RenderRequest, SceneRecipeV3 } from './types'
 
@@ -265,7 +268,8 @@ describe('export preflight', () => {
         expect(large.gpuTextureBytes).toBe(large.renderTarget.width ** 2 * 4 * 3)
     })
 
-    it('refuses a preview whose canonical frame the device cannot render', () => {
+    it('refuses a preview whose canonical frame the device cannot render', async () => {
+        await loadModel('deadStar')
         expect(previewRefusal('legacyRingedGasGiant', 2048, { maxTextureDimension2D: 4096 }, undefined, 1)).toMatch(/too big to preview/)
         expect(previewRefusal('legacyRingedGasGiant', 1024, { maxTextureDimension2D: 4096 }, undefined, 1)).toBe('')
         expect(previewRefusal('terranWet', 4096, { maxTextureDimension2D: 16384, maxWorkingBytes: 64 * 1024 ** 2 }, undefined, 1)).toMatch(/more memory/)
@@ -279,6 +283,18 @@ describe('export preflight', () => {
             }
         }
         expect(previewRefusal('legacyRingedGasGiant', 2048, limits, undefined, 1)).toBe('')
+    })
+
+    it('refuses a scale buddy wider than one texture, which tiles cannot split', async () => {
+        await loadModel('deadStar')
+        const blank = request()
+        const at = (pixels: number, exported: boolean): RenderRequest => ({ ...blank, recipe: {
+            ...blank.recipe, celestialType: 'deadStar', seed: 5, pixels,
+            knobs: { ...DEFAULT_KNOBS, dead: { ...SEEDED_DEAD, preset: 'janus' }, buddy: { on: true, pick: null, exported } },
+        } })
+        const reasons = (pixels: number, exported: boolean, limit: number) => preflightRenderRequest(at(pixels, exported), { maxTextureDimension2D: limit }).reasons
+        expect(reasons(2048, true, 4096)).toEqual([expect.stringMatching(/^The scale buddy is .* leave out the scale buddy\.$/)])
+        expect([reasons(2048, false, 4096), reasons(1024, true, 4096), reasons(2048, true, 8192)]).toEqual([[], [], []])
     })
 
     it('proposes a fit only when the fitted canvas could export', () => {

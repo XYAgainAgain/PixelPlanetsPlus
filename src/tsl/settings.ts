@@ -5,6 +5,8 @@ import type { GasKnobs } from './planets/gasGiantSpec'
 import type { PlanetTypeId } from './values'
 import type { AshSettings } from './ashSpec'
 import type { StarChoice } from './star/choice'
+import type { DeadChoice } from './deadStar/choice'
+import type { BuddyKnobs } from './star/buddy'
 
 export const MAX_RINGS = 3
 
@@ -32,7 +34,14 @@ export interface PlanetKnobs {
     readonly gas?: GasKnobs
     // Absent means the seed's star
     readonly star?: StarChoice
+    readonly dead?: DeadChoice
+    // Absent means NO_BUDDY
+    readonly buddy?: BuddyKnobs
 }
+
+export const STAR_TYPES = ['star', 'deadStar'] as const
+export type StarTypeId = typeof STAR_TYPES[number]
+export const isStarType = (type: PlanetTypeId): type is StarTypeId => (STAR_TYPES as readonly string[]).includes(type)
 
 export const DEFAULT_KNOBS: PlanetKnobs = { scale: 1, detail: 0, cover: null, ringRoll: 0, ringPitch: 10, tip: 0, pivot: 0 }
 
@@ -44,7 +53,7 @@ export const KNOB_LIMITS = {
 
 /* Degrees. Past 60° a flat type's far limb crowds into noise. The Galaxy lies flat at −18°, and it leaves its frame past 35°, as the Black Hole's disk does at any Tip. */
 export const tipLimits = (type: PlanetTypeId): readonly [number, number] =>
-    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'pulsar' || type === 'star' ? [-90, 90]
+    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'pulsar' || isStarType(type) ? [-90, 90]
         : type === 'galaxy' ? [-18, 35] : type === 'blackHole' || type === 'legacyAsteroid' ? [0, 0] : [-60, 60]
 
 // Lengths in planet widths; speed −1 runs backward at full speed
@@ -57,7 +66,7 @@ export const RING_LIMITS = {
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
     && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
-    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.star === undefined
+    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.star === undefined && knobs.dead === undefined && knobs.buddy === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0

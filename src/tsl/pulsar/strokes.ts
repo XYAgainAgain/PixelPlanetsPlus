@@ -10,7 +10,14 @@ const END = 4
 const FARTHEST = 0.92
 const MOST_COPIES = 6
 
-export const createStrokes = (u: PulsarUniforms, most: number, moving: boolean) => {
+export interface StrokeHost extends Pick<PulsarUniforms,
+    'pixels' | 'frame' | 'texelArt' | 'samples' | 'ditherMode' | 'ditherCropOffset' | 'star' | 'ring' | 'tube' | 'magneticX' | 'magneticY' | 'magneticZ'> {
+    // Core, field, middle, deep, and spark
+    readonly strokeColors: PulsarUniforms['colors']
+}
+
+/* `depthAt` takes a piece's height toward the viewer, in shares of Pixels; without it, depth is the paint order */
+export const createStrokes = (u: StrokeHost, most: number, moving: boolean, depthAt?: (height: NF) => NF) => {
     const geometry = new InstancedBufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]), 3))
     geometry.setIndex([0, 2, 1, 1, 2, 3])
@@ -63,7 +70,7 @@ export const createStrokes = (u: PulsarUniforms, most: number, moving: boolean) 
         return vec3(at.x.sub(0.5), float(0.5).sub(at.y), 0.0)
     })()
 
-    const [core, , , , , , , field, fieldMiddle, fieldDeep, spark] = u.colors
+    const [core, field, fieldMiddle, fieldDeep, spark] = u.strokeColors
     material.fragmentNode = Fn(() => {
         const texel = floor(raw.mul(grid)).add(0.5).toVar()
         const way = b.xy.sub(a.xy).toVar()
@@ -96,16 +103,16 @@ export const createStrokes = (u: PulsarUniforms, most: number, moving: boolean) 
         const level = floor(light.mul(3.0).add(rank.sub(0.5).mul(0.6))).toVar()
         If(level.lessThan(1.0), () => { Discard() })
         const color = vec4(fieldDeep!).toVar()
-        const order = float(RANK.fieldDeep + 0.03).toVar()
+        const order = depthAt ? null : float(RANK.fieldDeep + 0.03).toVar()
         const put = (least: number, paint: typeof core, at: number): void => {
-            If(level.greaterThanEqual(least), () => { color.assign(paint!); order.assign(at) })
+            If(level.greaterThanEqual(least), () => { color.assign(paint!); order?.assign(at) })
         }
         put(2, fieldMiddle, RANK.fieldMiddle)
         put(3, field, RANK.field)
         put(4, spark, RANK.spark)
         put(6, core, RANK.core)
-        If(cover.greaterThan(0.0), () => { order.assign(max(order, RANK.star + 0.05)) })
-        depth.assign(float(1.0).sub(order)).toStack()
+        if (order) If(cover.greaterThan(0.0), () => { order.assign(max(order, RANK.star + 0.05)) })
+        depth.assign(order ? float(1.0).sub(order) : depthAt!(a.z.add(b.z).mul(0.5))).toStack()
         return vec4(color.xyz, 1.0)
     })()
 

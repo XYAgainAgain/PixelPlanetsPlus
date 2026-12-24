@@ -80,6 +80,25 @@ body {
   user-select: none;
 }
 
+.buddy-label {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 1;
+  margin: 0;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  pointer-events: none;
+  text-shadow: 1px 0 #0b0a18, -1px 0 #0b0a18, 0 1px #0b0a18, 0 -1px #0b0a18, 1px 1px #0b0a18, -1px 1px #0b0a18, 1px -1px #0b0a18, -1px -1px #0b0a18;
+  user-select: none;
+  white-space: nowrap;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
 .stage-zoom {
   position: absolute;
   inset-block-end: 0.75rem;
@@ -117,7 +136,7 @@ body {
   display: none;
 }
 
-.editor-stage:has(#export-workspace:not([hidden])) .stage-zoom {
+.editor-stage:has(#export-workspace:not([hidden])) :is(.stage-zoom, .buddy-label) {
   display: none;
 }
 

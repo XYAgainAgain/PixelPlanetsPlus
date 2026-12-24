@@ -20,6 +20,9 @@ import type { SolidBody } from './rock/body'
 import type { RingClock, StarHost } from './ring/common'
 import { isDisk, type RingSpec } from './ring/spec'
 import { createRingSystem, loadDisks, type RingSystem } from './ring/system'
+import type { BuddyPlace } from './star/buddy'
+import { loadModel } from './star/family'
+import { isStarType, type StarTypeId } from './settings'
 import { createAsteroid, asteroidMetadata } from './planets/asteroid'
 import { createBlackHole, blackHoleMetadata, reseedBlackHole, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { createEvaporite, reseedEvaporite, setEvaporiteCustomTime, updateEvaporiteTime } from './planets/evaporite'
@@ -114,6 +117,7 @@ export interface PlanetRuntime {
 }
 
 export interface StarLive {
+    size: () => number
     /* Phase to add once after setKnobs, so a changed loop shows the same surface; null when the loop held */
     takeShift: () => number | null
     /* Degrees on top of Pivot, left over from such a change */
@@ -125,8 +129,9 @@ export interface StarLive {
     erupt: (at: QuadPoint | null) => void
     /* Call before each updateTime. `pace` is how fast a hand or coast moves the surface: star radii a second, y down. */
     advance: (seconds: number, pace: readonly [number, number]) => void
-    /* Art pixels a side: the export's frame plus room for clicked eruptions */
+    /* Art pixels a side, with room for clicked eruptions and the scale buddy */
     frameCells: () => number
+    buddy: () => BuddyPlace | null
 }
 
 /* One phase unit plays in loopSeconds */
@@ -518,8 +523,18 @@ const uniformTargets = (uniforms: readonly { value: Vector4 }[]): PaletteTarget[
 const arrayTargets = (array: readonly unknown[] | null): PaletteTarget[] => vectorTargets(array as readonly Vector4[])
 
 // Few visits open a star, so its shaders stay out of the first download.
-let star: typeof import('./planets/star') | null = null
-let starLoading: Promise<void> | null = null
+const STAR_CODE = {
+    star: () => import('./planets/star').then(({ createStar }) => createStar),
+    deadStar: () => import('./planets/deadStar').then(({ createDeadStar }) => createDeadStar),
+} satisfies Record<StarTypeId, unknown>
+const starMakers: Partial<Record<StarTypeId, Awaited<ReturnType<typeof STAR_CODE[StarTypeId]>>>> = {}
+const starsLoading: Partial<Record<StarTypeId, Promise<void>>> = {}
+const starFactory = (type: StarTypeId) => ({ metadata: PLANETS[type], create: (seed: number) => {
+    const make = starMakers[type]
+    if (!make) throw new Error(`loadPlanet comes before a ${type}.`)
+    const p = make(seed, afterBuilds)
+    return runtime(PLANETS[type], { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
+} })
 
 // Menu order
 export const PLANET_FACTORIES = [
@@ -573,11 +588,8 @@ export const PLANET_FACTORIES = [
         const p = createGasGiant()
         return runtime(gasGiantMetadata, p, reseedGasGiant, updateGasGiantTime, setGasGiantCustomTime, [uniformTargets(p.uniforms.colors)], seed)
     } },
-    { metadata: PLANETS.star, create: (seed: number) => {
-        if (!star) throw new Error('loadPlanet comes before a star.')
-        const p = star.createStar(seed, afterBuilds)
-        return runtime(PLANETS.star, { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
-    } },
+    starFactory('star'),
+    starFactory('deadStar'),
     { metadata: blackHoleMetadata, create: (seed: number) => {
         const p = createBlackHole(seed)
         return runtime(blackHoleMetadata, p, reseedBlackHole, updateBlackHoleTime, setBlackHoleCustomTime,
@@ -634,6 +646,7 @@ const STILL_SPANS: Record<PlanetTypeId, number> = {
     legacyRingedGasGiant: loopOf(PLANETS.legacyRingedGasGiant.layers[0]),
     legacyStar: 25,
     star: 1,
+    deadStar: 1,
     blackHole: 25,
     galaxy: 1000 / 89,
     asteroid: 1,
@@ -666,10 +679,10 @@ export const stillPhaseAt = (turn: number, position: number, span: number): numb
 
 /* null when the planet can be made at once */
 export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = []): Promise<void> | null => {
-    if (type !== 'star') return rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
-    if (star) return null
+    if (!isStarType(type)) return rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
+    if (starMakers[type]) return null
     // A star's rings can move on to a planet, so the Disk's code comes along.
-    return starLoading ??= Promise.all([import('./planets/star'), loadDisks()]).then(([loaded]) => { star = loaded }).finally(() => { starLoading = null })
+    return starsLoading[type] ??= Promise.all([STAR_CODE[type](), loadModel(type), loadDisks()]).then(([make]) => { starMakers[type] = make }).finally(() => { delete starsLoading[type] })
 }
 
 export const createPlanet = (name: string, seed: number, knobs: PlanetKnobs = DEFAULT_KNOBS): PlanetRuntime => {

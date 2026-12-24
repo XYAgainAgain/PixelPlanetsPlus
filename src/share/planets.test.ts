@@ -12,7 +12,7 @@ import { PRESETS } from '../tsl/star/presets'
 import { resolveStar } from '../tsl/star/spec'
 import { FACTS, SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
 
-beforeAll(async () => { await loadPlanet('star') })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar')]) })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
@@ -66,6 +66,7 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     galaxy: ['Galaxy', 45],
     star: ['Surface Corona Prominences CoronaBack', 0],
     legacyStar: ['Blobs Star StarFlares', 61],
+    deadStar: ['Surface Glow Field', 0],
     evaporite: ['SaltFlats Cracks Terraces Brine', 26],
     pulsar: ['Pulsar', null],
 }
@@ -79,7 +80,7 @@ describe('share tables', () => {
     it('keeps the type order that links number', () => {
         expect(SHARE_TYPES).toEqual([
             'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'legacyRingedGasGiant', 'iceWorld', 'lavaWorld',
-            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar',
+            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar',
         ])
         expect(new Set(SHARE_TYPES).size).toBe(SHARE_TYPES.length)
     })

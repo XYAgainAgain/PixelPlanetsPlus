@@ -1,14 +1,16 @@
 import { TEXTURE_CEILING } from '../gpu'
-import type { PlanetKnobs } from '../tsl/settings'
-import { isDisk, isRocky } from '../tsl/ring/spec'
-import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
+import { isStarType, type PlanetKnobs } from '../tsl/settings'
+import { isRocky } from '../tsl/ring/spec'
+import { isBodysDisk } from '../tsl/star/family'
+import { PLANETS, isSelfLit, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { SCENE_PACKAGE_BASE_PASSES, extraPasses } from './contract'
-import { canonicalFrameSize, fitCanvasToArt, ringsOf, type ArtBox } from './layout'
+import { buddyOf, canonicalFrameSize, fitCanvasToArt, ringsOf, type ArtBox } from './layout'
 import { BAND_ROWS } from './raster'
 import { SVG_MAX_BYTES, SVG_RECT_STORE_BYTES } from './svgPaths'
 import { animatedFrameCounts, playedLoops } from './timing'
 import { exportTileSide } from './tiles'
-import type { RenderRequest } from './types'
+import { spriteBox } from '../tsl/star/buddy'
+import type { RenderRequest, SceneRecipeV3 } from './types'
 
 export const BROWSER_STILL_LIMIT = 16_384
 export const BROWSER_STILL_LIMIT_REASON = 'The browser can export PNG or SVG up to 16,384 pixels per side. Try fewer pixels, a smaller canvas, or a lower scale.'
@@ -57,16 +59,33 @@ const frameTargetBytes = (celestialType: PlanetTypeId, side: number, knobs?: Pla
     const metadata: PlanetValues = PLANETS[celestialType]
     const { solid, depthBuffer, beamBake } = metadata
     const bake = beamBake && side <= beamBake.largestSide ? 2 * side * side * beamBake.texelBytes : 0
-    // A ring adds a depth buffer and, except on a star, a shadow target.
+    // A ring adds a depth buffer and, on a lit body, a shadow target.
     const ringed = ringsOf(metadata, knobs).length > 0
-    return side * side * 4 * (solid || depthBuffer || ringed ? 3 : 2) + (ringed && celestialType !== 'star' ? side * side * 4 : 0) + bake
+    return side * side * 4 * (solid || depthBuffer || ringed ? 3 : 2) + (ringed && !isSelfLit(celestialType) ? side * side * 4 : 0) + bake
 }
 
 const rockMapBytes = (type: PlanetTypeId, knobs?: PlanetKnobs): number =>
-    type === 'star' ? 0 : ringsOf(PLANETS[type], knobs).filter((ring) => ring.on && ring.shadow && isRocky(ring.style)).length * 3 * 1024 ** 2 * 8
+    isSelfLit(type) ? 0 : ringsOf(PLANETS[type], knobs).filter((ring) => ring.on && ring.shadow && isRocky(ring.style)).length * 3 * 1024 ** 2 * 8
 
-const stillFrameBytes = (celestialType: PlanetTypeId, side: number, knobs?: PlanetKnobs): number =>
-    frameTargetBytes(celestialType, side, knobs) + side * side * 4 + rockMapBytes(celestialType, knobs)
+const buddySprite = (type: PlanetTypeId, pixels: number, knobs: PlanetKnobs | undefined, seed: number) => {
+    const place = knobs?.buddy?.exported ? buddyOf(PLANETS[type], pixels, knobs, seed) : null
+    return place && spriteBox(place, true)
+}
+/* RGBA twice: the drawing and its GPU copy */
+const buddyBytes = (type: PlanetTypeId, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number => {
+    const sprite = buddySprite(type, pixels, knobs, seed)
+    return sprite ? sprite.width * sprite.height * 8 : 0
+}
+/* '' when it fits; tiles can't split the buddy's one texture */
+export const buddyRefusal = ({ celestialType, pixels, knobs, seed }: Pick<SceneRecipeV3, 'celestialType' | 'pixels' | 'knobs' | 'seed'>, limits: PreflightLimits): string => {
+    const sprite = buddySprite(celestialType, pixels, knobs, seed)
+    const side = sprite ? Math.max(sprite.width, sprite.height) : 0
+    const limit = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
+    return side > limit ? `The scale buddy is ${side.toLocaleString('en-US')} pixels across, past this device's ${limit.toLocaleString('en-US')}. Try fewer pixels, or leave out the scale buddy.` : ''
+}
+
+const stillFrameBytes = (celestialType: PlanetTypeId, side: number, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number =>
+    frameTargetBytes(celestialType, side, knobs) + side * side * 4 + rockMapBytes(celestialType, knobs) + buddyBytes(celestialType, pixels, knobs, seed)
 
 /* 0 over the limit, where the GIF renders its frames twice. */
 export const gifKeptFrameBytes = (frameSide: number, frameCount: number): number => {
@@ -101,13 +120,14 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
     const outputBytes = outputPixels * 4
     // Hidden layers count too, so the estimate is an upper bound
     const ringPass = ringsOf(PLANETS[request.recipe.celestialType], request.recipe.knobs)
-        .filter((ring) => ring.on && !(isDisk(ring) && request.recipe.celestialType === 'star')).length
+        .filter((ring) => ring.on && !isBodysDisk(request.recipe.celestialType, ring)).length
     const layerPasses = request.includeLayers ? PLANETS[request.recipe.celestialType].layers.length + extraPasses(request.recipe).length + ringPass : 0
     const packageImages = format === 'scene-package' ? SCENE_PACKAGE_BASE_PASSES.length + layerPasses : 1
     const passBufferBytes = format === 'scene-package' ? outputBytes * packageImages : 0
     const renderTargetBytes = canonical * canonical * 4
-    const rockMaps = rockMapBytes(request.recipe.celestialType, request.recipe.knobs)
-    const gpuTextureBytes = frameTargetBytes(request.recipe.celestialType, canonical, request.recipe.knobs) + rockMaps
+    const { celestialType, pixels, knobs, seed } = request.recipe
+    const textures = rockMapBytes(celestialType, knobs) + buddyBytes(celestialType, pixels, knobs, seed)
+    const gpuTextureBytes = frameTargetBytes(request.recipe.celestialType, canonical, request.recipe.knobs) + textures
     // Animated frames at once: backdrop, readback, straightened copy, one readback of margin, zoomed frame
     const { backdrop } = request.recipe
     const blankBackdrop = backdrop.base.kind === 'transparent' && !backdrop.stars
@@ -147,7 +167,7 @@ const dimensions = (request: RenderRequest, textureLimit: number, limits: Prefli
         const encoding = format === 'svg' ? SVG_RECT_STORE_BYTES : bandBytes + 2 * 1024 ** 2
         const minimumPng = Math.min(compressedOutputBytes, Math.max(65_536, Math.ceil(outputPixels * 0.01)))
         const measure = (side: number, tiled: boolean) => ({
-            target: frameTargetBytes(request.recipe.celestialType, side, request.recipe.knobs) + rockMaps,
+            target: frameTargetBytes(request.recipe.celestialType, side, request.recipe.knobs) + textures,
             // Padded staging and readback, straightened pixels, and at most one stitched row.
             work: (2 * Math.ceil(side / 64) * 64 + side) * side * 4
                 + (tiled ? canonical * side * 4 : 0) + 2 * bandBytes + encoding + 2 * 1024 ** 2,
@@ -216,6 +236,8 @@ export const preflightRenderRequest = (request: RenderRequest, limits: Preflight
             reject('This device cannot render the tiles needed for this PNG or SVG. The browser limit is 16,384 pixels per side.',
                 `The device limit of ${textureLimit}px cannot fit an 8px dither-aligned tile.`)
         }
+        const tooBig = buddyRefusal(request.recipe, limits)
+        if (tooBig) reject(tooBig, 'The scale buddy is drawn as one texture.')
         for (const [label, value] of edges) {
             if (value > ceiling) reject(still ? BROWSER_STILL_LIMIT_REASON : deviceReason, `${label} ${value}px exceeds the export ceiling of ${ceiling}px.`)
         }
@@ -231,12 +253,13 @@ export const preflightRenderRequest = (request: RenderRequest, limits: Preflight
     return { admitted: reasons.length === 0, reasons, details, estimate }
 }
 
-export const isReachRefusal = (reason: string): boolean => /^With its (ring|corona)/.test(reason)
+export const isReachRefusal = (reason: string): boolean => /^(With its (ring|corona|glow)|The scale buddy)/.test(reason)
 /* '' for a body that nothing widens */
 const reachReason = (type: PlanetTypeId, knobs: PlanetKnobs | undefined, side: number, limit: number): string => {
     const across = `picture is ${side.toLocaleString('en-US')} pixels across, past this device's ${limit.toLocaleString('en-US')}. Try fewer pixels,`
     const ringed = ringsOf(PLANETS[type], knobs).length > 0
-    return type === 'star' ? `With its corona${ringed ? ' and rings' : ''}, this star's ${across} ${ringed ? 'a shorter corona, or a closer or narrower ring' : 'or a shorter corona'}.`
+    const air = type === 'star' ? 'corona' : 'glow'
+    return isStarType(type) ? `With its ${air}${ringed ? ' and rings' : ''}, this star's ${across} ${ringed ? `a shorter ${air}, or a closer or narrower ring` : `or a shorter ${air}`}${knobs?.buddy?.on && knobs.buddy.exported ? ', or leave out the scale buddy' : ''}.`
         : ringed ? `With its ring, this planet's ${across} or a closer or narrower ring.` : ''
 }
 
@@ -246,7 +269,7 @@ export const compositePreviewSide = (
     const canonical = canonicalFrameSize(celestialType, pixels, knobs, seed)
     const max = Math.min(limits.maxTextureDimension2D, TEXTURE_CEILING)
     if (canonical > BROWSER_STILL_LIMIT || max < 1) return 0
-    const fits = (side: number): boolean => stillFrameBytes(celestialType, side, knobs) <= (limits.maxWorkingBytes ?? Infinity)
+    const fits = (side: number): boolean => stillFrameBytes(celestialType, side, pixels, knobs, seed) <= (limits.maxWorkingBytes ?? Infinity)
     if (canonical <= max && fits(canonical)) return canonical
     let side = Math.min(max, 1024)
     while (side > 0 && !fits(side)) side = Math.floor(side / 2)
@@ -262,7 +285,7 @@ export const previewRefusal = (celestialType: PlanetTypeId, pixels: number, limi
             || `At ${pixels} pixels this planet is too big to preview on this device. Try fewer pixels.`
     }
     // The same bytes a still export counts, so an admitted still always previews
-    const bytes = stillFrameBytes(celestialType, side, knobs)
+    const bytes = stillFrameBytes(celestialType, side, pixels, knobs, seed)
     return limits.maxWorkingBytes !== undefined && bytes > limits.maxWorkingBytes
         ? `At ${pixels} pixels this planet needs more memory to preview than this device has. Try fewer pixels.`
         : ''

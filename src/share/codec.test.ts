@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { SceneRecipeError, validateSceneRecipe, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS } from '../export/recipe'
 import { ditherModeOf, withLights } from '../export/sceneLook'
 import { openingZoom } from '../export/openingZoom'
 import type { SceneRecipeV3 } from '../export/types'
 import {
-    DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, type DitherMode, type LightSource, tipLimits,
+    DEFAULT_DITHER, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, SCENE_RANGES, type DitherMode, type LightSource, isStarType, tipLimits,
 } from '../tsl/settings'
 import { atmosphereActive, canHaveAtmosphere, defaultAtmosphere, seededAtmosphere } from '../tsl/atmosphereSpec'
 import { seededAsh } from '../tsl/ashSpec'
@@ -15,6 +15,7 @@ import { CURVED_KEYS, CURVES, HOST_RADIUS, PALETTES, STYLE_IDS as RING_STYLES, o
 import { createRng } from '../rng'
 import { DEFAULT_GAS, GAS_PRESETS, keepLocked, seededGiant } from '../tsl/planets/gasGiantSpec'
 import { DISK_KNOBS, DISK_KNOB_IDS, DISK_LOOK_IDS, withDiskKnobs } from '../tsl/disk/spec'
+import { BUDDY_IDS } from '../tsl/star/buddy'
 import { snap } from '../tsl/star/follow'
 import { seededBody } from '../tsl/seededBody'
 import { HELD_IDS, SEEDED_STAR, type StarChoice } from '../tsl/star/choice'
@@ -24,6 +25,13 @@ import { ShareLinkError, decodeShare, defaultWorld, encodeShare, typeField, type
 import { codeLink, readShareLink, worldLink } from './links'
 import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
 import { MAX_PAYLOAD, createReader, createWriter } from './stream'
+import { loadModel, modelOf, type AnyChoice } from '../tsl/star/family'
+import { HELD_IDS as DEAD_HELD, SEEDED_DEAD, type DeadChoice } from '../tsl/deadStar/choice'
+import { LOOKS } from '../tsl/deadStar/looks/spec'
+import { PRESETS as DEAD_PRESETS } from '../tsl/deadStar/presets'
+import { KINDS as DEAD_KINDS, KIND_IDS as DEAD_KIND_IDS, KNOBS as DEAD_KNOBS } from '../tsl/deadStar/spec'
+
+beforeAll(async () => { await loadModel('deadStar') })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 const aberration = (enabled: boolean): SceneRecipeV3['effects'] => [{ id: 'chromaticAberration', version: 1, enabled, parameters: {} }]
@@ -45,7 +53,7 @@ const draft = (type: PlanetTypeId, seed: number, edits: Partial<SceneRecipeV3> =
         layers: layerNames(type).map((id) => ({ id, visible: true })),
         dither: true,
         backdrop: { base: { kind: 'transparent' }, stars: starsFor(seed) },
-        export: { scale: 1, ...(type === 'star' ? { frameCount: 240, columns: 16 } : { frameCount: 60, columns: 8 }), margin: 0, startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12 },
+        export: { scale: 1, ...(isStarType(type) ? { frameCount: 240, columns: 16 } : { frameCount: 60, columns: 8 }), margin: 0, startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12 },
         effects: aberration(fringes),
         ...edits,
     }
@@ -103,11 +111,14 @@ const BUSY_EXPORT: Partial<SceneRecipeV3> = {
     export: { scale: 4, animationScale: 2, frameCount: 120, columns: 12, margin: 2, startPhase: 0.125, endPhase: 0.875, direction: 'ping-pong', framesPerSecond: 24 },
 }
 
-const starWorld = (seed: number, star: StarChoice, edits: Partial<SceneRecipeV3> = {}, knobs: object = {}, rest: Rest = {}): SharedWorld => {
-    const { tilt, tip, pivot, scale, detail } = seededBody('star', seed, false, star)
-    const rings = seededRings('star', seed, [], star)
-    return world('star', seed, { palette: [defaultColors('star', seed, star).map(hex)], knobs: { ...DEFAULT_KNOBS, tip, pivot, scale, detail, ...(rings.length && { rings }), ...knobs, star }, ...edits }, { rotation: tilt }, rest)
+const anyStarWorld = (type: 'star' | 'deadStar', seed: number, choice: AnyChoice, edits: Partial<SceneRecipeV3> = {}, knobs: object = {}, rest: Rest = {}): SharedWorld => {
+    const { tilt, tip, pivot, scale, detail } = seededBody(type, seed, false, choice)
+    const palette = defaultColors(type, seed, choice).map(hex)
+    const rings = seededRings(type, seed, palette, choice)
+    return world(type, seed, { palette: [palette], knobs: { ...DEFAULT_KNOBS, tip, pivot, scale, detail, ...(rings.length && { rings }), ...knobs, [type === 'star' ? 'star' : 'dead']: choice }, ...edits }, { rotation: tilt }, rest)
 }
+const starWorld = (seed: number, star: StarChoice, ...rest: [edits?: Partial<SceneRecipeV3>, knobs?: object, rest?: Rest]): SharedWorld => anyStarWorld('star', seed, star, ...rest)
+const deadWorld = (seed: number, dead: Partial<DeadChoice>, ...rest: [edits?: Partial<SceneRecipeV3>, knobs?: object, rest?: Rest]): SharedWorld => anyStarWorld('deadStar', seed, { ...SEEDED_DEAD, ...dead }, ...rest)
 const MOVED_STAR: StarChoice = {
     preset: 'etaCarinae', kind: 'normal', kelvin: 45000, luminosity: 0.37, color: 'impossible', trueColor: true, look: 'cloudDeck', second: 'mommyship', mix: 0.29, corona: 'Envelope',
     held: Object.fromEntries(HELD_IDS.map((id, index) => [id, KNOBS[id].range[index % 2]])),
@@ -230,6 +241,59 @@ describe('share payloads', () => {
         const elsewhere = world('islands', 5, { knobs: { ...DEFAULT_KNOBS, star: MOVED_STAR } })
         expect([decodeShare(encodeShare(elsewhere)).recipe.knobs, validateSceneRecipe(elsewhere.recipe).knobs]).toEqual([undefined, undefined])
         expect(validateSceneRecipe({ ...elsewhere.recipe, celestialType: 'star', knobs: { ...DEFAULT_KNOBS, star: SEEDED_STAR } }).knobs).toBeUndefined()
+    })
+
+    it('spends one bit on a plain dead star, and keeps every seed, kind, and preset', () => {
+        const headed = bits(encodeShare(defaultWorld('deadStar', 1)))
+        for (let seed = 0; seed < 2000; seed += 1) {
+            expect(bits(roundTrip(defaultWorld('deadStar', seed)))).toBe(headed)
+            for (const kind of DEAD_KIND_IDS) roundTrip(deadWorld(seed, { kind }))
+        }
+        for (const { id, settings: { seed } } of DEAD_PRESETS) expect(bits(roundTrip(deadWorld(seed, { preset: id }))), id).toBe(headed + 14)
+    }, 60_000)
+
+    it('keeps a dead star with every control moved, and refuses a value past its slider', () => {
+        for (const id of DEAD_HELD) for (const value of DEAD_KNOBS[id].range.slice(0, 2)) roundTrip(deadWorld(3, { held: { [id]: value } }))
+        for (const kind of DEAD_KIND_IDS) for (const kelvin of DEAD_KINDS[kind].kelvin) roundTrip(deadWorld(3, { kind, kelvin }))
+        for (const [part, looks] of Object.entries(LOOKS)) for (const id of Object.keys(looks)) roundTrip(deadWorld(3, { looks: { [part]: id } }))
+        const { look: _look, knobs: _knobs, ...edits } = ISLAND_EDITS
+        const moved = {
+            preset: 'sgr1806', kind: 'magnetar', kelvin: 9_999_999, color: 'impossible', trueColor: true, looks: { ripples: 'silk', crystal: 'kintsugi', neutron: 'liquid', crust: 'plates', glow: 'sparkle' },
+            held: Object.fromEntries(DEAD_HELD.map((id, index) => [id, DEAD_KNOBS[id].range[index % 2]])),
+        } as const
+        const loaded = deadWorld(999_999, moved, {
+            ...edits, ...BUSY_EXPORT, palette: [custom(14)], layers: layerNames('deadStar').map((id) => ({ id, visible: id === 'Surface' })),
+        }, { scale: 0.33, detail: 3, cover: 1, tip: -90, pivot: 360, rings: [standingDisk('deadStar', 5, []), standingRing(), standingRing()] }, { framed: true, fringes: false })
+        roundTrip(loaded)
+
+        for (const past of [
+            { held: { size: 5 } }, { held: { size: 0.07 } }, { held: { quakes: NaN } }, { kind: 'neutronStar', kelvin: 20_000 }, { preset: 'nobody' }, { kind: 'normal' }, { color: 'plaid' },
+            { looks: { crust: 'halo' } }, ...DEAD_HELD.flatMap((id) => { const [low, high, step] = DEAD_KNOBS[id].range; return [{ held: { [id]: low - step } }, { held: { [id]: high + step } }] }),
+        ]) {
+            const outside = { ...loaded, recipe: { ...loaded.recipe, knobs: { ...DEFAULT_KNOBS, dead: { ...SEEDED_DEAD, ...past } as DeadChoice } } }
+            expect(() => encodeShare(outside), JSON.stringify(past)).toThrow(RangeError)
+            expect(() => validateSceneRecipe(outside.recipe), JSON.stringify(past)).toThrow(SceneRecipeError)
+        }
+        for (const type of ['star', 'islands'] as const) expect(validateSceneRecipe({ ...world(type, 5).recipe, knobs: { ...DEFAULT_KNOBS, dead: { ...SEEDED_DEAD, ...moved } } }).knobs).toBeUndefined()
+        expect(() => validateSceneRecipe({ ...loaded.recipe, knobs: { ...DEFAULT_KNOBS, dead: { preset: null, kind: 'seeded', kelvin: null, color: 'seeded', trueColor: false } as unknown as DeadChoice } })).toThrow('knobs.dead.looks')
+    })
+
+    it('keeps the scale buddy on both star types, and drops it from a planet', () => {
+        for (const type of ['star', 'deadStar'] as const) for (const on of [true, false]) for (const pick of [null, ...BUDDY_IDS]) for (const exported of [true, false]) {
+            if (on || pick || exported) roundTrip(world(type, 3, { knobs: { ...DEFAULT_KNOBS, buddy: { on, pick, exported } } }))
+        }
+        expect(validateSceneRecipe(world('islands', 3, { knobs: { ...DEFAULT_KNOBS, buddy: { on: true, pick: null, exported: true } } }).recipe).knobs).toBeUndefined()
+        expect(() => validateSceneRecipe({ ...world('star', 3).recipe, knobs: { ...DEFAULT_KNOBS, buddy: { on: true, pick: 'moon' as 'earth', exported: true } } })).toThrow(SceneRecipeError)
+    })
+
+    it('scars a white dwarf only under debris that is worn', () => {
+        const model = modelOf('deadStar')
+        const dead = { ...SEEDED_DEAD, kind: 'whiteDwarf' } as const
+        const cover = (...rings: RingSpec[]): number => model.rest(4, model.choiceOf({ ...DEFAULT_KNOBS, dead, rings })).standing.cover
+        const [ring, disk] = [standingRing(), standingDisk('deadStar', 4, [], dead)]
+        for (const style of ['rubble', 'broken', 'dust'] as const) expect([cover({ ...ring, style }) > 0, cover({ ...ring, style, on: false })], style).toEqual([true, 0])
+        for (const look of DISK_LOOK_IDS) expect(cover(withDiskKnobs(disk, {}, look)) > 0, look).toBe(look !== 'gas')
+        for (const style of ['classic', 'bands', 'braid', 'ice'] as const) expect(cover({ ...ring, style }), style).toBe(0)
     })
 
     it('keeps every ring slider position exactly, the smallest nonzero ones included', () => {

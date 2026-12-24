@@ -21,9 +21,12 @@ import {
 import { extraPasses } from './contract'
 import { composeBand } from './raster'
 import { DEFAULT_PULSAR } from '../tsl/pulsar/spec'
-import { starDisk } from '../tsl/ring/seeded'
+import { SEEDED_DEAD } from '../tsl/deadStar/choice'
+import { standingDisk } from '../tsl/ring/seeded'
+import { loadModel } from '../tsl/star/family'
+import { STAR_MODEL } from '../tsl/star/model'
 import { layOutRocks, wrapRockPhase } from '../tsl/ring/rocks'
-import { FRAME_MARGIN, MATCH_PLANET_SPEED, PLANET_BODY, STYLE_IDS, farthest, ringsFit, standingRing } from '../tsl/ring/spec'
+import { FRAME_MARGIN, MATCH_PLANET_SPEED, PLANET_BODY, STYLE_IDS, farthest, outerEdge, ringsFit, standingRing } from '../tsl/ring/spec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
 import { SEEDED_STAR, starOf, type StarChoice } from '../tsl/star/choice'
 import { cellsFor, starReach } from '../tsl/star/frame'
@@ -98,7 +101,7 @@ describe('export layout', () => {
     })
 
     it('frames a star with its corona and disk, but shows it live at one size', () => {
-        const withDisk = { ...DEFAULT_KNOBS, rings: [starDisk(7).ring] }
+        const withDisk = { ...DEFAULT_KNOBS, rings: [STAR_MODEL.disk(7)] }
         const [plain, wide] = [undefined, withDisk].map((knobs) => canonicalFrameSize('star', 100, knobs, 7)) as [number, number]
         expect(plain).toBe(cellsFor(starReach(starOf(7)), 100))
         expect(plain).toBeGreaterThan(104)
@@ -118,8 +121,21 @@ describe('export layout', () => {
             expect(ringed).toBeGreaterThan(plain)
             expect((ringed - plain) % 16).toBe(0)
         }
-        expect(hostBody(PLANETS.star, wearing({ outline: 0.3, pulse: 1, rotation: 0 }), 7)).toMatchObject({ radius: 0.5 * 1.3 * 1.07, turns: 0 })
-        expect(hostBody(PLANETS.star, wearing({ rotation: -2 }), 7).turns).toBe(-1)
+        expect(hostBody(PLANETS.star, 100, wearing({ outline: 0.3, pulse: 1, rotation: 0 }), 7)).toMatchObject({ radius: 0.5 * 1.3 * 1.07, turns: 0 })
+        expect(hostBody(PLANETS.star, 100, wearing({ rotation: -2 }), 7).turns).toBe(-1)
+    })
+
+    it('counts a small dead star in whole art pixels, from its ring host to its frame', async () => {
+        await loadModel('deadStar')
+        const knobs = { ...DEFAULT_KNOBS, dead: { ...SEEDED_DEAD, kind: 'neutronStar' as const, held: { size: 0.08, reach: 0.05 } } }
+        const [disk, ring] = [standingDisk('deadStar', 7, [], knobs.dead), standingRing()]
+        for (const [pixels, ball] of [[12, 6], [100, 8], [101, 8], [2048, 164]] as const) {
+            const host = hostBody(PLANETS.deadStar, pixels, knobs, 7)
+            expect(host).toMatchObject({ size: ball / pixels, radius: ball / pixels / 2 })
+            for (const worn of [disk, ring]) {
+                expect(canonicalFrameSize('deadStar', pixels, { ...knobs, rings: [worn] }, 7)).toBeGreaterThanOrEqual(2 * pixels * outerEdge(worn, { ...host, pixels }))
+            }
+        }
     })
 
     it('pads Islands by whole cells so its atmosphere rim is never cropped', () => {

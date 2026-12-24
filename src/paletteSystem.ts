@@ -125,8 +125,11 @@ const generateForType = (type: string, rng: () => number, base: readonly Color[]
         }
         // Keeps the lightness of each of the star's steps, so a brown dwarf stays dark
         case 'Star':
-            return impossibleColors(base.map((color) => color.toHex()) as unknown as StarColors, seededScheme(Math.floor(rng() * 2 ** 32)))
-                .map((hex) => Color.fromHex(hex))
+        case 'Dead Star': {
+            const wild = impossibleColors(base.slice(0, 12).map((color) => color.toHex()) as unknown as StarColors, seededScheme(Math.floor(rng() * 2 ** 32)))
+            // Mirrors deadColors in tsl/deadStar/palettes.ts
+            return [...wild, ...base.slice(12).map((_, i) => wild[11 - i]!)].map((hex) => Color.fromHex(hex))
+        }
         case 'Legacy Star': {
             const generated = generateColorscheme(4, range(rng, 0.2, 0.4), 2, rng)
             const colors = ramp(generated, 4 / 0.9, 0.8)

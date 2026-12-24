@@ -4,6 +4,7 @@ import { trueColors, vividColors } from './palettes'
 import {
     KINDS, KIND_IDS, KNOBS, KNOB_IDS, SEED_ODDS, classCode, classTraits, loopOf, radiusOf, resolveStar, rollStar, settingsFor, withKind,
 } from './spec'
+import { bestBuddy, placeBuddy } from './buddy'
 import { PRESETS } from './presets'
 import { GIANTS, REAL_STARS } from './classes'
 
@@ -14,6 +15,19 @@ const sweep = (kind: typeof KIND_IDS[number], steps = 400): number[] => {
     const [low, high] = KINDS[kind].kelvin
     return Array.from({ length: steps + 1 }, (_, i) => low * (high / low) ** (i / steps))
 }
+
+describe('the scale buddy', () => {
+    it('suits each size of star, from a neutron star to a supergiant', () => {
+        const picks = [[1.77e-5, 22], [0.0049, 100], [0.0125, 100], [0.0125, 2048], [0.16, 100], [1, 32], [1, 100], [3, 100], [60, 100], [764, 100], [1450, 100]] as const
+        expect(picks.map(([star, ball]) => bestBuddy(star, ball))).toEqual(
+            ['manhattan', 'earth', 'earth', 'earth', 'jupiter', 'jupiter', 'jupiter', 'sun', 'sun', 'earthOrbit', 'marsOrbit'])
+    })
+    it('draws true widths, and an edge or a dot past them', () => {
+        const width = (star: number, ball: number, pick: Parameters<typeof placeBuddy>[0]) => { const { width, fit } = placeBuddy(pick, star, ball, 80, 100); return [width, fit] }
+        expect([width(1, 1000, 'jupiter'), width(0.0125, 1000, 'earth'), width(1.77e-5, 1000, 'everest')]).toEqual([[100, 'whole'], [733, 'whole'], [568, 'whole']])
+        expect([width(1, 100, 'everest'), width(0.16, 100, 'sun')]).toEqual([[1, 'dot'], [40, 'edge']])
+    })
+})
 
 describe('the seeds', () => {
     it('follow the ruled odds', () => {

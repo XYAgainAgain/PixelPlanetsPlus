@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { HELD_IDS, SEEDED_STAR, lookOf, starOf, standingStar, type StarChoice } from './choice'
+import { modelOf, loadModel, type AnyChoice } from './family'
 import { followStar, keepLocks, type SharedValues, type StarCard } from './follow'
 import { PRESETS } from './presets'
 import { KNOBS, type Star } from './spec'
 
+beforeAll(async () => { await loadModel('deadStar') })
 const free = (): boolean => false
 const only = (...cards: readonly StarCard[]) => (card: StarCard): boolean => cards.includes(card)
 const all = (): boolean => true
@@ -58,6 +60,24 @@ describe('keepLocks', () => {
             for (const [index, [id, value]] of steps(was).entries()) if (Math.abs(after[index]![1] - value) > 0.501) lost.add(`${name}: ${id}`)
         }
         expect([...lost]).toEqual([])
+    })
+    it('keeps a lock\'s Rotation from starting a turn under reduced motion, and lets a hand\'s through', () => {
+        const hand = { scale: 1, detail: 0, cover: 0.5, tip: 0, pivot: 0 }
+        for (const type of ['star', 'deadStar'] as const) {
+            const { seeded, keepLocks: keep, resolve } = modelOf(type)
+            const moves = (choice: AnyChoice, calm: boolean) => { const { rotation, churn } = resolve(7, choice, hand, calm).knobs; return [rotation, churn] }
+            const motion = only('motion')
+            const once = keep({ seed: 5, choice: seeded }, 7, seeded, motion)
+            const twice = keep({ seed: 6, choice: once }, 7, seeded, motion)
+            const { rotation, churn } = once.held as { rotation: number, churn: number }
+            for (const kept of [once, twice, keep({ seed: 7, choice: once }, 7, { ...once, color: 'vivid' }, free)]) {
+                expect(moves(kept, false), type).toEqual([rotation, churn])
+                expect(moves(kept, true), type).toEqual([0, churn * 0.3])
+            }
+            const moved = keep({ seed: 7, choice: once }, 7, { ...once, held: { ...once.held, rotation: 3 } } as AnyChoice, free)
+            expect(moves(moved, true), type).toEqual([3, churn * 0.3])
+            expect(moves(keep({ seed: 7, choice: moved }, 9, seeded, motion), true), type).toEqual([3, churn * 0.3])
+        }
     })
     it('holds nothing where nothing would change', () => {
         expect(keepLocks(from(5), 5, SEEDED_STAR, all)).toEqual(SEEDED_STAR)

@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { extent } from './view'
 import { DISK_KNOBS, DISK_KNOB_IDS, DISK_LOOKS, DISK_LOOK_IDS, DISK_ODDS, MOST_LANES, burnRadius, diskColors, diskKnobs, diskOdds, diskOf as shapeOf, withDiskKnobs, type DiskKnobs, type DiskLookId } from './spec'
 import { hostBody } from '../../export/layout'
-import { followStarDisk, seededRings, standingDisk, starDisk } from '../ring/seeded'
-import { defaultRing, isDisk, sameRing } from '../ring/spec'
+import { followStarRings, seededRings, standingDisk } from '../ring/seeded'
+import { defaultRing, isDisk, sameRing, type RingSpec } from '../ring/spec'
 import { DEFAULT_KNOBS } from '../settings'
 import { SEEDED_STAR, type StarChoice } from '../star/choice'
 import { PLANETS } from '../values'
+import { STAR_MODEL } from '../star/model'
 import { PRESETS } from '../star/presets'
 import { resolveStar, settingsFor } from '../star/spec'
 import { toLch } from '../oklch'
@@ -14,8 +15,7 @@ import { toLch } from '../oklch'
 const starOf = (part: Partial<StarChoice>): StarChoice => ({ ...SEEDED_STAR, ...part })
 const diskOf = (seed: number, part: Partial<StarChoice> = {}, held: Partial<DiskKnobs> = {}, look?: DiskLookId) => {
     const star = starOf(part)
-    const { worn, ring } = starDisk(seed, star, look)
-    return { ...shapeOf(withDiskKnobs(ring, held), hostBody(PLANETS.star, { ...DEFAULT_KNOBS, star }, seed)), on: worn }
+    return { ...shapeOf(withDiskKnobs(STAR_MODEL.disk(seed, star, look), held), hostBody(PLANETS.star, 100, { ...DEFAULT_KNOBS, star }, seed)), on: STAR_MODEL.rings(seed, [], star).length > 0 }
 }
 const shareOn = (part: Partial<StarChoice>, seeds = 3000): number => Array.from({ length: seeds }, (_, i) => diskOf(i + 1, part).on).filter(Boolean).length / seeds
 
@@ -55,24 +55,26 @@ describe('which stars get a disk', () => {
 
 describe('a Disk through a class change', () => {
     const [baby, sun, warm] = [starOf({ kind: 'baby' }), starOf({ kind: 'normal', kelvin: 5770, luminosity: 0.8 }), starOf({ kind: 'fastSpinner' })]
-    const { ring } = starDisk(3, baby)
+    const ring = STAR_MODEL.disk(3, baby)
     const bands = defaultRing()
+    const follow = (from: typeof baby, to: typeof baby, rings: readonly RingSpec[], touched = false) =>
+        followStarRings('star', 3, { choice: from, palette: [] }, { choice: to, palette: [] }, rings, { touched: () => touched })
     it('comes and goes while nobody touches it, and leaves other rings alone', () => {
-        expect(followStarDisk(3, baby, sun, [bands, ring])).toEqual([bands])
-        expect(followStarDisk(3, baby, sun, [ring], () => true)).toHaveLength(1)
-        expect(followStarDisk(3, sun, baby, [bands])).toEqual([bands, ring])
-        expect(followStarDisk(3, baby, warm, [ring])).toEqual([starDisk(3, warm).ring])
-        expect(followStarDisk(3, baby, sun, [])).toEqual([])
-        expect(followStarDisk(3, sun, baby, [bands, bands, bands])).toHaveLength(3)
+        expect(follow(baby, sun, [bands, ring])).toEqual([bands])
+        expect(follow(baby, sun, [ring], true)).toHaveLength(1)
+        expect(follow(sun, baby, [bands])).toEqual([bands, ring])
+        expect(follow(baby, warm, [ring])).toEqual([STAR_MODEL.disk(3, warm)])
+        expect(follow(baby, sun, [])).toEqual([])
+        expect(follow(sun, baby, [bands, bands, bands])).toHaveLength(3)
     })
     it('stays once it was edited, and only what was moved keeps its value', () => {
         const edited = withDiskKnobs(ring, { width: 0.7 })
-        const [next] = followStarDisk(3, baby, sun, [edited])
-        expect(diskKnobs(next as typeof ring)).toEqual({ ...diskKnobs(starDisk(3, sun).ring), width: 0.7 })
+        const [next] = follow(baby, sun, [edited])
+        expect(diskKnobs(next as typeof ring)).toEqual({ ...diskKnobs(STAR_MODEL.disk(3, sun)), width: 0.7 })
         const gas = withDiskKnobs(ring, {}, 'gas')
-        expect(followStarDisk(3, baby, sun, [gas])[0]!.disk!.look).toBe('gas')
-        const added = [starDisk(3, sun).ring]
-        expect(sameRing(followStarDisk(3, sun, starOf({ kind: 'carbon' }), added)[0]!, added[0]!)).toBe(true)
+        expect(follow(baby, sun, [gas])[0]!.disk!.look).toBe('gas')
+        const added = [STAR_MODEL.disk(3, sun)]
+        expect(sameRing(follow(sun, starOf({ kind: 'carbon' }), added)[0]!, added[0]!)).toBe(true)
     })
 })
 

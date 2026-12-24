@@ -1,10 +1,9 @@
 import { ATMOSPHERE_OVERHANG, atmosphereActive } from '../tsl/atmosphereSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
-import { diskRims } from '../tsl/disk/spec'
-import { FRAME_MARGIN, HOST_RADIUS, PLANET_BODY, diskSpan, farthest, isDisk, isRocky, outerEdge, ringFrameCells, type HostBody, type RingSpec } from '../tsl/ring/spec'
-import { starOf } from '../tsl/star/choice'
-import { SWELL, cellsFor, starReach } from '../tsl/star/frame'
-import { loopOf } from '../tsl/star/spec'
+import { FRAME_MARGIN, HOST_RADIUS, PLANET_BODY, farthest, isDisk, isRocky, outerEdge, ringFrameCells, type HostBody, type RingSpec } from '../tsl/ring/spec'
+import { NO_BUDDY, buddyRoom, placeBuddy, type BuddyPlace } from '../tsl/star/buddy'
+import { modelOf } from '../tsl/star/family'
+import { cellsFor } from '../tsl/star/frame'
 import { SCENE_RANGES, type PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import type { ExportScale, Vec2 } from './types'
@@ -57,15 +56,15 @@ const reach = (knobs: PlanetKnobs | undefined): number => pulsarReach(knobs?.pul
 export const ringsOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): readonly RingSpec[] =>
     metadata.ringHost === true ? knobs?.rings ?? [] : []
 
-/* A star counts at its pulse's widest. */
-export const hostBody = (metadata: PlanetValues, knobs: PlanetKnobs | undefined, seed: number): HostBody => {
-    if (metadata.reachFrame !== 'corona') return PLANET_BODY
-    const star = starOf(seed, knobs?.star)
-    const { outline, pulse } = star.knobs
-    return {
-        radius: HOST_RADIUS * starReach(star, { corona: false, prominences: false }), turns: loopOf(star.knobs).turns,
-        rims: diskRims(star.kelvin, outline, SWELL * pulse),
-    }
+export const starOn = ({ starType }: PlanetValues, knobs: PlanetKnobs | undefined, seed: number) => {
+    if (!starType) return null
+    const model = modelOf(starType)
+    return { model, star: model.rest(seed, model.choiceOf(knobs)) }
+}
+
+export const hostBody = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): HostBody => {
+    const on = starOn(metadata, knobs, seed)
+    return on ? on.model.body(on.star, pixels) : PLANET_BODY
 }
 
 // Planet widths, before whole-cell rounding
@@ -92,7 +91,7 @@ const scaleFor = (metadata: PlanetValues, stageAspect: number, span: number): nu
 /* The default `pixels` is the smallest link grid, for a conservative ring fit. */
 export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels = 12, seed: number): number => {
     const atmoSpan = atmosphereOf(metadata, knobs) ? 1 + 2 * ATMOSPHERE_OVERHANG : 0
-    return scaleFor(metadata, stageAspect, metadata.reachFrame === 'beams' ? 2 * reach(knobs) : metadata.reachFrame === 'corona' ? bodyFrameExtent(metadata, pixels, knobs, seed)
+    return scaleFor(metadata, stageAspect, metadata.reachFrame === 'beams' ? 2 * reach(knobs) : metadata.starType ? bodyFrameExtent(metadata, pixels, knobs, seed)
         : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ...ringsOf(metadata, knobs).map((ring) => ringSpan(ring, pixels))))
 }
 
@@ -101,17 +100,31 @@ export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs: P
 
 /* World units, without rings or corona, which spread outward instead of shrinking the body */
 export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, seed: number): number =>
-    metadata.reachFrame === 'corona' ? scaleFor(metadata, stageAspect, 1)
+    metadata.starType ? scaleFor(metadata, stageAspect, 1)
         : framingScale(metadata, stageAspect, knobs ? { ...knobs, rings: undefined } : undefined, undefined, seed)
+
+/* Steps of 16 cells, so a wider frame never shifts the star's dither */
+export const widenFrame = (cells: number, wanted: number): number => cells + 16 * Math.max(0, Math.ceil((wanted - cells) / 16))
+
+export const buddyOf = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): BuddyPlace | null => {
+    const { on, pick } = knobs?.buddy ?? NO_BUDDY
+    const worn = on ? starOn(metadata, knobs, seed) : null
+    if (!worn) return null
+    const { model, star } = worn
+    const { size = 1 } = model.body(star, pixels)
+    return placeBuddy(pick, model.radius(star, model.choiceOf(knobs)), size * pixels, bodyFrameCells(metadata, pixels, { ...knobs!, buddy: undefined }, seed) / 2, pixels)
+}
 
 /* Art pixels a side, with a spare cell for pixelize's floor */
 export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number => {
-    if (metadata.reachFrame === 'corona') {
-        const [host, rings] = [hostBody(metadata, knobs, seed), ringsOf(metadata, knobs)]
-        const cells = cellsFor(Math.max(starReach(starOf(seed, knobs?.star)), ...rings.filter(isDisk).map((disk) => diskSpan(disk, host).outer)), pixels)
+    const on = starOn(metadata, knobs, seed)
+    if (on) {
+        const [host, rings] = [on.model.body(on.star, pixels), ringsOf(metadata, knobs)]
+        const cells = cellsFor(Math.max(on.model.reach(on.star, pixels), ...rings.filter(isDisk).map((disk) => outerEdge(disk, { ...host, pixels }) / HOST_RADIUS)), pixels)
         const widest = Math.max(cells, ...rings.filter((ring) => !isDisk(ring)).map((ring) => ringFrameCells(ring, pixels, host)))
-        // Steps of 16 cells, so a ring never shifts the star's dither
-        return cells + 16 * Math.ceil((widest - cells) / 16)
+        const framed = widenFrame(cells, widest)
+        const buddy = knobs?.buddy?.exported ? buddyOf(metadata, pixels, knobs, seed) : null
+        return buddy ? widenFrame(framed, 2 * buddyRoom(buddy, true)) : framed
     }
     // Even count, so the pulsar sits between the two middle cells
     if (metadata.reachFrame === 'beams') return 2 * Math.ceil(pixels * reach(knobs))

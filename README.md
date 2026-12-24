@@ -30,7 +30,7 @@ Check out some side-by-sides! Timur310's JS port on the left, PPP on the right. 
 
 ## Current Status
 
-The rewrite is alive and you can go play with it RIGHT MEOW! Every one of Deep-Fold's planets made the jump to the new engine, and they brought friends: salt-crusted Evaporite Worlds, an asteroid that's an actual lumpy 3D rock tumbling through space, and a pulsar swinging its big ol' lighthouse beams around. Slap up to three lights on 'em, mess with every color, export to your heart's content, and share your creation with a link or a teeny 5-character code. And also now you can put rings on basically everything!
+The rewrite is alive and you can go play with it RIGHT MEOW! Every one of Deep-Fold's planets made the jump to the new engine, and they brought friends: salt-crusted Evaporite Worlds, an asteroid that's an actual lumpy 3D rock tumbling through space, stars from runty brown dwarfs to big fat supergiants, dead stars that crack open and throw starquakes, and a pulsar swinging its big ol' lighthouse beams around. Slap up to three lights on 'em, mess with every color, export to your heart's content, and share your creation with a link or a teeny 5-character code. And also now you can put rings on basically everything!
 
 ## Flight Plan
 

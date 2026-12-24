@@ -10,9 +10,10 @@ const TAU = 2 * Math.PI
 
 type Point = [number, number, number]
 type Seeded = PulsarKnobs & { readonly seed: number }
+export type Lay = (points: readonly number[], sparks: number, start: number, width: number) => void
 const around = (angle: number, out: number, up: number): Point => [Math.cos(angle) * out, up, Math.sin(angle) * out]
 
-const dipole = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
+const dipole = (spec: PulsarKnobs, rng: Rng, lay: Lay): void => {
     const shells = 1 + Math.round(spec.field * 2) + (spec.thickness > 0.5 ? 1 : 0)
     const perShell = 5 + Math.round(spec.field * 7)
     const wind = spec.twist * Math.PI * 1.1
@@ -30,12 +31,12 @@ const dipole = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
                 const away = stretch * Math.sin(angle) ** 2
                 points.push(...around(heading + wind * (k / pieces - 0.5), away * Math.sin(angle), away * Math.cos(angle)))
             }
-            strokes.add(points, 0, 0.9 + spec.field * 0.6 - shell * 0.1, rng.next(), THREAD * (1 - shell * 0.15))
+            lay(points, 0.9 + spec.field * 0.6 - shell * 0.1, rng.next(), THREAD * (1 - shell * 0.15))
         }
     }
 }
 
-const coil = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
+const coil = (spec: PulsarKnobs, rng: Rng, lay: Lay): void => {
     const { ring, tube } = tubeOf(spec)
     const hoops = 10 + Math.round(spec.field * 20)
     // Whole hoops, so a wound coil closes
@@ -47,12 +48,12 @@ const coil = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
             const turn = k / pieces * TAU
             points.push(...around((i + slip * k / pieces) / hoops * TAU, ring + Math.cos(turn) * tube, Math.sin(turn) * tube))
         }
-        strokes.add(points, 0, 0.9 + 0.6 * spec.field, i * 3 % hoops / hoops + rng.next() * 0.1, THREAD)
+        lay(points, 0.9 + 0.6 * spec.field, i * 3 % hoops / hoops + rng.next() * 0.1, THREAD)
     }
 }
 
 /* Aizawa attractor. Adds and multiplies only, so every browser gets the same trails; half run upside down for a second jet. */
-const attractor = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
+const attractor = (spec: PulsarKnobs, rng: Rng, lay: Lay): void => {
     const trails = 16 + Math.round(spec.field * 30)
     const length = 260
     const dt = 0.011
@@ -73,17 +74,19 @@ const attractor = (spec: PulsarKnobs, rng: Rng, strokes: Strokes): void => {
             y += dy * dt
             z += dz * dt
         }
-        strokes.add(points, 0, 1.0 + spec.field * 0.6, rng.next(), THREAD * 0.8)
+        lay(points, 1.0 + spec.field * 0.6, rng.next(), THREAD * 0.8)
     }
 }
 
-export const buildField = (spec: Seeded, strokes: Strokes): void => {
+export const buildField = (
+    spec: Seeded, strokes: Strokes, lay: Lay = (points, sparks, start, width) => { strokes.add(points, 0, sparks, start, width) },
+): void => {
     strokes.clear()
     const rng = createRng(deriveSeed(spec.seed, 32))
     if (spec.field > 0) {
-        if (spec.style === 'lines') dipole(spec, rng, strokes)
-        if (spec.style === 'coil') coil(spec, rng, strokes)
-        if (spec.style === 'attractor') attractor(spec, rng, strokes)
+        if (spec.style === 'lines') dipole(spec, rng, lay)
+        if (spec.style === 'coil') coil(spec, rng, lay)
+        if (spec.style === 'attractor') attractor(spec, rng, lay)
     }
     strokes.send()
 }

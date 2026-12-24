@@ -12,8 +12,6 @@ export const SLOTS = [
 ] as const
 export const CORONAS = ['Glow', 'Streamers', 'Bubbly', 'Wind', 'Soot', 'Envelope'] as const
 export type CoronaStyle = typeof CORONAS[number]
-/* Star radii above the edge; pulse and sway never pass it */
-export const coronaReach = (_style: CoronaStyle, { reach }: Pick<StarKnobs, 'reach'>): number => reach
 
 /* A null first look follows the kind */
 export interface LookChoice<Id extends string = LookId> {
@@ -41,7 +39,7 @@ export interface StarKnobs {
     // Pole-to-pole over equator width
     readonly squash: number
     readonly poles: number
-    // Star radii above the edge
+    // Star radii above the edge; pulse and sway never pass it
     readonly reach: number
     readonly strength: number
     readonly activity: number
@@ -335,6 +333,7 @@ export interface Star {
     readonly tip: number
     readonly pivot: number
 }
+export const calmed = (id: string, value: number): number => id === 'rotation' || id === 'pulse' || id === 'quakes' ? 0 : id === 'churn' ? value * 0.3 : value
 /* `calm` is for reduced motion */
 export const resolveStar = (settings: StarSettings, calm = false): Star => {
     const rolled = rollStar(settings.seed, settings.kind)
@@ -345,8 +344,7 @@ export const resolveStar = (settings: StarSettings, calm = false): Star => {
     const { cells, floor, marks, ...traits } = classTraits(kind, kelvin, luminosity)
     const standing = Object.fromEntries(KNOB_IDS.map((id) => {
         const raw = base.knobs?.[id] ?? (id === 'pulse' ? rolled.pulse : traits[id] * (rolled.nudge[id] ?? 1))
-        const calmed = calm && (id === 'rotation' || id === 'pulse') ? 0 : calm && id === 'churn' ? raw * 0.3 : raw
-        const value = limits(KNOBS[id].range, calmed)
+        const value = limits(KNOBS[id].range, calm ? calmed(id, raw) : raw)
         return [id, id === 'scale' ? hundredths(value) : value]
     })) as unknown as StarKnobs
     const { palette } = KINDS[kind]

@@ -28,6 +28,14 @@ type Range = readonly [number, number, number]
 export const snap = (value: number, [low, high, step]: Range): number =>
     Math.min(high, Math.max(low, Number((Math.round(value / step) * step).toFixed(3)))) + 0
 
+interface Pins { readonly held: object, readonly pinned?: readonly string[] }
+/* Held values that a lock kept: the new `fresh` ones, and earlier pins with an unchanged value */
+export const pinsOf = (was: Pins, held: object, fresh: readonly string[]): { readonly pinned?: readonly string[] } => {
+    const old = was.held as Readonly<Record<string, number>>
+    const pinned = Object.entries(held).filter(([id, value]) => old[id] === undefined ? fresh.includes(id) : old[id] === value && was.pinned?.includes(id)).map(([id]) => id)
+    return pinned.length ? { pinned } : {}
+}
+
 /* A locked card keeps what it showed on `from`. A temperature the kind can't have is dropped. */
 export const keepLocks = (from: { readonly seed: number, readonly choice: StarChoice }, seed: number, next: StarChoice, locked: StarLocks): StarChoice => {
     const was = from.choice
@@ -50,10 +58,11 @@ export const keepLocks = (from: { readonly seed: number, readonly choice: StarCh
 
     // Holds only what would change, so an untouched card follows again once unlocked
     const now = starOf(seed, kept)
-    const hold = <Id extends string>(ids: readonly Id[], held: Partial<Record<Id, number>>, old: Record<Id, number>, fresh: Record<Id, number>, ranges: Record<Id, { readonly range: Range }>) =>
-        ({ ...held, ...Object.fromEntries(ids.filter((id) => fresh[id] !== old[id]).map((id) => [id, snap(old[id], ranges[id].range)])) })
     const first = lookOf(was, shown).first
     if (locked('surface') && lookOf(kept, now).first !== first) kept = { ...kept, look: first }
     if (locked('corona') && now.corona !== shown.corona) kept = { ...kept, corona: shown.corona }
-    return { ...kept, held: hold(HELD_IDS.filter((id) => locked(KNOBS[id].group)), kept.held, shown.knobs, now.knobs, KNOBS) }
+    const fresh = HELD_IDS.filter((id) => locked(KNOBS[id].group) && now.knobs[id] !== shown.knobs[id])
+    const held = { ...kept.held, ...Object.fromEntries(fresh.map((id) => [id, snap(shown.knobs[id], KNOBS[id].range)])) }
+    const { pinned: _, ...rest } = kept
+    return { ...rest, held, ...pinsOf(was, held, fresh) }
 }

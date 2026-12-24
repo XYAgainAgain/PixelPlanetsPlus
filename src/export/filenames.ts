@@ -16,6 +16,7 @@ const TYPE_SLUGS = {
     blackHole: 'black-hole',
     galaxy: 'galaxy',
     star: 'star',
+    deadStar: 'dead-star',
     legacyStar: 'legacy-star',
     evaporite: 'evaporite',
     pulsar: 'pulsar',

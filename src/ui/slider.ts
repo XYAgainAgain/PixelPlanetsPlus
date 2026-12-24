@@ -1,7 +1,7 @@
 import { parseHex } from './color'
 import { GAS_FRAMES, KNOBS, isKnobName, knobPicture, type KnobLook } from './knobs'
 import { drawSprite, type Sprite } from './pixelArt'
-import type { StarKnobName } from './starKnobs'
+import type { StarPainter } from './starKnobs'
 
 const DEFAULT_LIGHT = 0xfff4d6
 // ms per loop of a strip at rate 1
@@ -19,7 +19,7 @@ export const refreshSlider = (input: HTMLInputElement): void => refreshers.get(i
 export interface StarWear {
     readonly colors: readonly number[]
     // Handed in, so the drawings load with the star's code
-    readonly knobs: Pick<typeof import('./starKnobs'), 'STAR_KNOBS' | 'STRIPS' | 'starKnobPicture' | 'stripRate'>
+    readonly knobs: Pick<typeof import('./starKnobs'), 'STRIPS' | 'starKnobPicture' | 'stripRate'> & { readonly STAR_KNOBS: Readonly<Record<string, StarPainter>> }
 }
 let star: StarWear | null = null
 const starSliders = new Set<() => void>()
@@ -44,13 +44,13 @@ const spin = (canvas: HTMLCanvasElement): Animation => {
     return turn
 }
 
-/* data-center fills from 0; data-light, data-variant, and data-seeded feed the planet; data-star names the knob worn while a star is shown */
+/* data-center fills from 0; data-light, data-variant, and data-seeded feed the planet; data-star names the knob worn while a star is shown, reread on each refresh */
 export const setupSlider = (root: HTMLElement): void => {
     const input = root.querySelector<HTMLInputElement>('input[type="range"]')
     const name = root.dataset['planet']
     if (!input || refreshers.has(input)) return
-    const starName = root.dataset['star'] as StarKnobName | undefined
-    if (name === undefined ? !starName : !isKnobName(name)) throw new Error(`Unknown planet knob: ${name}`)
+    const hasStar = 'star' in root.dataset
+    if (name === undefined ? !hasStar : !isKnobName(name)) throw new Error(`Unknown planet knob: ${name}`)
 
     const knob = document.createElement('span')
     const canvas = document.createElement('canvas')
@@ -72,13 +72,13 @@ export const setupSlider = (root: HTMLElement): void => {
         if (stillness.matches || rate === 0) turn.pause()
         else turn.play()
     }
-    let near = !starName || !watcher
+    let near = !hasStar || !watcher
     let drawn = ''
     const draw = (key: string, paint: () => Sprite): void => {
         if (key === drawn) return
         drawn = key
         const sprite = paint()
-        root.style.setProperty('--knob', star && starName ? `${sprite.height / 8}rem` : '')
+        root.style.setProperty('--knob', star && hasStar ? `${sprite.height / 8}rem` : '')
         canvas.classList.toggle('is-smooth', sprite.height > SMOOTH_FROM)
         drawSprite(canvas, sprite)
     }
@@ -94,10 +94,13 @@ export const setupSlider = (root: HTMLElement): void => {
         const steps = span / Number(input.step || 1)
         if (steps <= 12) root.style.setProperty('--steps', String(steps))
 
+        const starName = root.dataset['star']
         if (star && starName) {
             const { colors, knobs: { STAR_KNOBS, STRIPS, starKnobPicture, stripRate } } = star
             play(STRIPS.has(starName) ? stripRate(starName, value) : null)
-            if (near) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => STAR_KNOBS[starName]({ at, value, colors }))
+            const paint = STAR_KNOBS[starName]
+            // Another star type's hidden sliders have no drawing here
+            if (near && paint) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => paint({ at, value, colors }))
             return
         }
         play(name === 'gas' ? value : null)
@@ -134,8 +137,8 @@ export const setupSlider = (root: HTMLElement): void => {
         if (root.isConnected) refresh()
         else stillness.removeEventListener('change', onStillness)
     }
-    if (name === 'gas' || starName) stillness.addEventListener('change', onStillness)
-    if (starName) {
+    if (name === 'gas' || hasStar) stillness.addEventListener('change', onStillness)
+    if (hasStar) {
         starSliders.add(refresh)
         enters.set(root, (now) => { near = now; refresh() })
         watcher?.observe(root)

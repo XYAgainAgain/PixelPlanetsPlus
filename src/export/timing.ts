@@ -98,7 +98,7 @@ const closesOneWay = ({ startPhase, endPhase, direction, frameCount }: SceneReci
 /* Over 1 only for a ring too slow to move within one body loop */
 export const ringLoops = (recipe: LoopRecipe): number => {
     const metadata = PLANETS[recipe.celestialType]
-    const body = hostBody(metadata, recipe.knobs, recipe.seed)
+    const body = hostBody(metadata, recipe.pixels, recipe.knobs, recipe.seed)
     const needed = Math.max(1, ...ringsOf(metadata, recipe.knobs).filter((ring) => ring.on).map((ring) => loopsToMove(ring, recipe.pixels, body)))
     return closesOneWay(recipe.export) ? Math.max(1, Math.min(needed, Math.floor(SCENE_LIMITS.frameCount / recipe.export.frameCount))) : needed
 }

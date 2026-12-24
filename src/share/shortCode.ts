@@ -32,7 +32,7 @@ export interface ShortCodeOptions {
     projectId: string
     apiKey: string
     /* Whether a payload opens as a world; matching its code proves only that it was stored under it */
-    opens: (payload: string) => boolean
+    opens: (payload: string) => boolean | Promise<boolean>
     fetch?: typeof globalThis.fetch
     /* Called on each use, because reading localStorage throws where it is blocked */
     storage?: () => Pick<Storage, 'getItem' | 'setItem'>
@@ -130,12 +130,12 @@ export const createShortCodes = ({
 
     const lookupOne = async (code: string): Promise<ShortCodeResult<{ code: string, payload: string }>> => {
         const known = recall(codeEntry + code)
-        if (known !== null && isPayload(known) && opens(known) && (await tryFullCode(known))?.startsWith(code)) return { ok: true, code, payload: known }
+        if (known !== null && isPayload(known) && await opens(known) && (await tryFullCode(known))?.startsWith(code)) return { ok: true, code, payload: known }
         const found = await read(code)
         if (!found.ok) return found
         const full = await tryFullCode(found.payload)
         if (full === null) return fail('no-hashing')
-        if (!full.startsWith(code) || !opens(found.payload)) return fail('mismatch')
+        if (!full.startsWith(code) || !await opens(found.payload)) return fail('mismatch')
         remember(code, found.payload)
         return { ok: true, code, payload: found.payload }
     }
@@ -229,7 +229,7 @@ export const createShortCodes = ({
 
     /* Writes to the public database and may create an account, so call it only when the user asks for a short link. */
     const shorten = async (payload: string): Promise<ShortCodeResult<{ code: string }>> => {
-        if (!isPayload(payload) || !opens(payload)) return fail('invalid-payload')
+        if (!isPayload(payload) || !await opens(payload)) return fail('invalid-payload')
         const full = await tryFullCode(payload)
         if (full === null) return fail('no-hashing')
         const known = recall(payloadEntry + payload)

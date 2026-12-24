@@ -1,11 +1,15 @@
-import { decodeShare } from './codec'
+import { loadModel } from '../tsl/star/family'
+import { decodeShare, sharedType } from './codec'
 import { codeLink, readShareLink, worldLink } from './links'
 import { createShortCodes, type ShortCodeFailure, type ShortCodes } from './shortCode'
 
 // Forks set their Firebase project here, with Anonymous sign-in on, or null for full links only. The web API key is public by design.
 const SHORT_CODE_PROJECT = { projectId: 'pixelplanetsplus', apiKey: 'AIzaSyDB5g-cjsEb0H4xHuNrHsHcgfbRPLGw3mk' } as { projectId: string, apiKey: string } | null
 
-const opens = (payload: string): boolean => {
+const opens = async (payload: string): Promise<boolean> => {
+    const type = sharedType(payload)
+    // A failed model load says nothing about the payload; loadPlanet reports it on open
+    if (type && !(await loadModel(type)?.then(() => true, () => false) ?? true)) return true
     try {
         decodeShare(payload)
         return true

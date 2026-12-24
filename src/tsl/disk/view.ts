@@ -88,6 +88,8 @@ const loop = (name: string, count: NF, body: (index: NF) => void): void => {
     Loop(range as Omit<typeof range, 'name'>, (inputs) => { body(float((inputs as unknown as Record<string, ReturnType<typeof int>>)[name]!)) })
 }
 
+export const UNDER = { blending: CustomBlending, blendSrc: OneMinusDstAlphaFactor, blendDst: OneFactor } as const
+
 interface Ray {
     // Host radii from its center, y up
     readonly from: NV2
@@ -255,7 +257,7 @@ const createHalf = (host: DiskHost, u: Uniforms, colors: Colors, id: DiskLookId,
     const baby = varying(planet) as unknown as typeof planet
     // Both halves draw after the star, the far one under whatever is there, and rings sort against their depth
     const material = new MeshBasicNodeMaterial({ transparent: true })
-    Object.assign(material, front ? { depthFunc: AlwaysDepth } : { blending: CustomBlending, blendSrc: OneMinusDstAlphaFactor, blendDst: OneFactor })
+    Object.assign(material, front ? { depthFunc: AlwaysDepth } : UNDER)
     material.positionNode = vec3(raw.x.sub(0.5), float(0.5).sub(raw.y), 0.0)
     material.fragmentNode = Fn(() => {
         const cell = floor(raw.mul(host.frame)).toVar()

@@ -135,8 +135,10 @@ export interface HostBody {
     readonly turns: number
     // Where a Disk starts around a star, in star radii at rest
     readonly rims?: { readonly dust: number, readonly gas: number }
+    // Width at rest, as a share of Pixels; absent means 1
+    readonly size?: number
 }
-export type HostSize = Pick<HostBody, 'radius' | 'rims'>
+export type HostSize = Pick<HostBody, 'radius' | 'rims' | 'size'>
 export interface Host extends HostBody {
     // Degrees clockwise
     readonly tilt: number
@@ -180,7 +182,7 @@ export const diskSpan = ({ distance, width, disk }: DiskRing, { rims }: Pick<Hos
 export const DISK_STEEPEST = 0.36
 
 export const innerEdge = ({ distance }: RingSpec, { radius }: Pick<Host, 'radius'>): number => radius + distance
-export const outerEdge = (ring: RingSpec, host: HostSize & Pick<Host, 'pixels'>): number => isDisk(ring) ? HOST_RADIUS * diskSpan(ring, host).outer
+export const outerEdge = (ring: RingSpec, host: HostSize & Pick<Host, 'pixels'>): number => isDisk(ring) ? HOST_RADIUS * (host.size ?? 1) * diskSpan(ring, host).outer
     : host.radius + ring.distance + ring.width + padOf(ring) + overhang(ring, host.pixels)
 
 /* A flat sheet keeps enough height to show edge-on */

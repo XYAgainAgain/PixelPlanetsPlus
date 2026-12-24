@@ -54,8 +54,8 @@ export interface RingSystem {
     setLiveTime: (time: number) => void
     /* One host loop per unit of phase; the rings' motion spans `loops` of them */
     setLoopPhase: (phase: number, loops?: number) => void
-    // Keeps every shadow. `only` is the one ring left visible.
-    setRingHidden: (hidden: boolean, only?: number) => void
+    /* Keeps every shadow. Only `only` stays visible, and `cut` draws the rings before it for depth alone. */
+    setRingHidden: (hidden: boolean, only?: number, cut?: boolean) => void
     present: () => boolean
     shown: () => boolean
     warmMesh: (style: SheetStyle) => Mesh | null
@@ -131,6 +131,7 @@ export const createRingSystem = ({ rig, star, span, pixels, rotation, frameCells
     let hostDisk: RingSpec | undefined
     let ringHidden = false
     let only: number | undefined
+    let cutting = false
     let working: readonly LightSource[] = []
     let clock: { live: true, time: number } | { live: false, phase: number, loops: number } = { live: true, time: 0 }
     let revision = 0
@@ -190,7 +191,7 @@ export const createRingSystem = ({ rig, star, span, pixels, rotation, frameCells
         if (receiver.peered) bindPeers(receiver, casters)
         if (isRocky(ring.style)) receiver.rubble.setPeers(receiver.peered)
     }
-    const visible = ({ ring, index }: Slot): boolean => !!ring?.on && !ringHidden && (only === undefined || only === index)
+    const visible = ({ ring, index }: Slot): boolean => !!ring?.on && !ringHidden && (only === undefined || only === index || (cutting && index < only))
     const shown = (): boolean => slots.some(visible)
     const meshesOf = ({ ring, shader, disk }: Slot, peered: boolean) => !ring?.on || isRocky(ring.style) ? null
         : isDisk(ring) ? disk?.meshes(ring.disk.look, peered) ?? null : shader.meshes(ring.style as SheetStyle, peered)
@@ -208,10 +209,17 @@ export const createRingSystem = ({ rig, star, span, pixels, rotation, frameCells
                 pair.view.visible = pair === current && visible(slot)
                 pair.shadow.visible = false
             }
+            const painted = !cutting || slot.index === only
+            for (const mesh of [...current ? [current.view] : [], ...slot.rubble.view.children as Mesh[]]) {
+                ;(mesh.material as Material).colorWrite = painted
+                // Unpainted depth cuts only what draws after it
+                mesh.renderOrder = cutting && painted ? 2 : 1
+            }
             slot.rubble.view.visible = !!ring && isRocky(ring.style) && visible(slot)
             slot.rubble.shadow.resolve.visible = false
         }
-        globe.visible = shown()
+        // A cut pass keeps the whole picture's depth
+        globe.visible = shown() || (cutting && slots.some(({ ring }) => ring?.on))
     }
     syncVisibility()
 
@@ -328,10 +336,11 @@ export const createRingSystem = ({ rig, star, span, pixels, rotation, frameCells
         },
         setLiveTime: (time) => { clock = { live: true, time } },
         setLoopPhase: (phase, loops = 1) => { clock = { live: false, phase, loops } },
-        setRingHidden: (hidden, selected) => {
-            if (hidden === ringHidden && selected === only) return
+        setRingHidden: (hidden, selected, cut = false) => {
+            if (hidden === ringHidden && selected === only && cut === cutting) return
             ringHidden = hidden
             only = selected
+            cutting = cut
             revision += 1
             syncVisibility()
         },

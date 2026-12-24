@@ -4,8 +4,9 @@ import { seededAtmosphere } from './atmosphereSpec'
 import { seededAsh, type AshSettings } from './ashSpec'
 import { ringClearTip, seededGiant } from './planets/gasGiantSpec'
 import { seededPulsarLook } from './pulsar/spec'
-import { SEEDED_STAR, standingStar, wrapDegrees, type StarChoice } from './star/choice'
-import { DEFAULT_KNOBS, KNOB_LIMITS, hundredths, tipLimits } from './settings'
+import { wrapDegrees } from './star/choice'
+import { standingOf, type AnyChoice } from './star/family'
+import { DEFAULT_KNOBS, KNOB_LIMITS, hundredths, isStarType, tipLimits } from './settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './values'
 
 /* Pixels, the Look, the lights, and fixed palettes never roll */
@@ -26,7 +27,7 @@ export const STANDING_SPEED = -0.1
 const SPEEDS = [0.05, 0.1, 0.1, 0.15, 0.2] as const
 
 /* `ringed` keeps Tip clear of 0, where an equatorial ring shrinks to a hairline */
-export const seededBody = (type: PlanetTypeId, seed: number, ringed = false, star: StarChoice = SEEDED_STAR): SeededBody => {
+export const seededBody = (type: PlanetTypeId, seed: number, ringed = false, choice?: AnyChoice): SeededBody => {
     const rng = createRng(deriveSeed(seed, 91)).next
     const spread = (amount: number): number => (rng() * 2 - 1) * amount
     let tilt = wrapDegrees(Math.round(spread(30)))
@@ -47,11 +48,11 @@ export const seededBody = (type: PlanetTypeId, seed: number, ringed = false, sta
         const { tip: viewed, roll } = seededPulsarLook(seed)
         tip = viewed
         tilt = roll
-    } else if (type === 'star') {
-        ;({ tilt, tip, pivot, scale, detail } = standingStar(seed, star))
+    } else if (isStarType(type)) {
+        ;({ tilt, tip, pivot, scale, detail } = standingOf(type, seed, choice))
         speed = STANDING_SPEED
     }
-    if (ringed && star.preset === null) tip = ringClearTip(tip)
+    if (ringed && !choice?.preset) tip = ringClearTip(tip)
     const [lowest, highest] = tipLimits(type)
     // The Asteroid reads Tip as Pitch, 0–360.
     tip = type === 'asteroid' ? wrapDegrees(tip) : Math.min(highest, Math.max(lowest, tip))

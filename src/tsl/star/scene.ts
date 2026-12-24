@@ -1,13 +1,15 @@
-import { Group, type Material, type Mesh, type Vector2, type Vector4 } from 'three/webgpu'
-import { DITHER_MODES, type DitherMode } from '../lightRig'
-import { diskColors, type Disk } from '../disk/spec'
-import { createStarDisk, type DiskPose } from '../disk/view'
+import { Group, type Vector2, type Vector4 } from 'three/webgpu'
+import { DITHER_MODES } from '../lightRig'
+import { diskColors } from '../disk/spec'
+import { createStarDisk } from '../disk/view'
 import { writePalette } from '../ring/common'
 import { createCorona } from './corona'
 import { SWELL } from './frame'
+import { createKept, type Free } from './kept'
 import { tuningFor } from './looks/spec'
 import { DEGREE, beatOf, saltOf, turnOf } from './pose'
 import { createProminences } from './prominences'
+import type { Picture } from './runtime'
 import { starFace } from './shape'
 import { loopOf, octavesFor, type Star } from './spec'
 import { createSpots, reseedSpots } from './spots'
@@ -17,30 +19,18 @@ import { createStarShared, createSurfaceKnobs } from './uniforms'
 // Heat gained at Pulse 100%
 const FLUSH = 0.12
 
-export interface Draw {
-    readonly star: Star
-    readonly disk: (DiskPose & { readonly shape: Disk, readonly phase: number }) | null
-    // Art pixels across the star
-    readonly pixels: number
-    readonly dither: DitherMode
+export interface Draw extends Pick<Picture<Star>, 'star' | 'disk' | 'pixels' | 'dither' | 'phase'>, Partial<Pick<Picture, 'grip'>> {
     readonly first: string
     readonly second: string | null
     readonly mix: number
-    // 0–1
-    readonly phase: number
     // Clicked eruptions, 0–1; anything else is off
     readonly clocks: readonly number[]
     readonly fades?: readonly number[]
     readonly sway: readonly [number, number]
-    // Degrees the hand has turned the star from its resting Pivot
-    readonly grip?: number
     readonly show: 'all' | 'star'
 }
 
-/* `most` caps the meshes held, prominences included. `free` calls `drop` once no shader build holds them. */
-interface Spare { readonly most: number, readonly free: (meshes: readonly Mesh[], drop: () => void) => void }
-
-export const createScene = (fields: Readonly<Record<string, Field>>, spare?: Spare) => {
+export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free) => {
     const u = createStarShared()
     const k = createSurfaceKnobs()
     const spots = createSpots()
@@ -53,25 +43,7 @@ export const createScene = (fields: Readonly<Record<string, Field>>, spare?: Spa
     const groups = { behind: layer(0), surface: layer(1), prominences: layer(2), front: layer(3), nearDisk: layer(501), farDisk: layer(502) }
     groups.prominences.add(...prominences.meshes)
 
-    interface Kept<T = unknown> { readonly part: T, readonly meshes: readonly Mesh[] }
-    // The longest unworn first
-    const kept = new Map<string, Kept>()
-    const allKept = (): Mesh[] => [...kept.values()].flatMap(({ meshes }) => meshes)
-    const keep = <T>(key: string, make: () => readonly [part: T, ...places: (readonly [Mesh, Group])[]]): Kept<T> => {
-        let known = kept.get(key) as Kept<T> | undefined
-        if (!known) {
-            const [part, ...places] = make()
-            for (const [mesh, group] of places) { mesh.visible = false; group.add(mesh) }
-            known = { part, meshes: places.map(([mesh]) => mesh) }
-        }
-        kept.delete(key)
-        kept.set(key, known)
-        return known
-    }
-    const drop = (meshes: Iterable<Mesh>): void => {
-        for (const { geometry, material } of meshes) { geometry.dispose(); (material as Material).dispose() }
-    }
-
+    const { keep, ...kept } = createKept(prominences.meshes, free)
     const keyOf = ({ first, second, star, disk: worn }: Draw): string => `${first}+${second ?? ''}|${star.corona}|${worn?.shape.look ?? ''}`
     const build = ({ first, second, star, disk: worn }: Draw) => {
         const surface = keep(`${first}+${second ?? ''}`, () => {
@@ -94,17 +66,8 @@ export const createScene = (fields: Readonly<Record<string, Field>>, spare?: Spa
     const wear = (draw: Draw): void => {
         worn = build(draw)
         const all = draw.show === 'all'
-        for (const mesh of allKept()) mesh.visible = worn.meshes.includes(mesh) && (all || mesh === worn.surface.mesh)
+        kept.wear(worn.meshes, (mesh) => all || mesh === worn!.surface.mesh)
         for (const mesh of prominences.meshes) mesh.visible = all
-        if (!spare) return
-        let count = prominences.meshes.length + allKept().length
-        for (const [key, { meshes }] of kept) {
-            if (count <= spare.most || worn.meshes.includes(meshes[0]!)) return
-            count -= meshes.length
-            kept.delete(key)
-            for (const mesh of meshes) mesh.removeFromParent()
-            spare.free(meshes, () => { drop(meshes) })
-        }
     }
 
     let painted: Star['colors'] | null = null
@@ -158,5 +121,5 @@ export const createScene = (fields: Readonly<Record<string, Field>>, spare?: Spa
         }
     }
 
-    return { u, groups, prominences, keyOf, build, wear, prepare, dispose: (): void => { drop([...prominences.meshes, ...allKept()]) } }
+    return { u, groups, prominences, keyOf, build, wear, prepare, dispose: kept.dispose }
 }

@@ -1,10 +1,10 @@
 /* Free of three.js, so the link codec can share it */
 import { createRng, deriveSeed } from '../../rng'
-import { followDisk, seededDisk, wearsDisk, type DiskLookId } from '../disk/spec'
+import { followDisk, seededDisk, type DiskLookId } from '../disk/spec'
 import { toLch } from '../oklch'
 import { seededGiant } from '../planets/gasGiantSpec'
-import { MAX_RINGS, RING_LIMITS, hundredths } from '../settings'
-import { SEEDED_STAR, settingsOf, starOf, type StarChoice } from '../star/choice'
+import { MAX_RINGS, RING_LIMITS, hundredths, isStarType, type StarTypeId } from '../settings'
+import { modelOf, isBodysDisk, type AnyChoice } from '../star/family'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../values'
 import {
     CURVED_KEYS, CURVES, HOST_RADIUS, MATCH_PLANET_SPEED, RING_UNITS, isDisk, isRocky, outerEdge, ringFrameCells, ringsFit, sameRing, seededRingColors,
@@ -34,10 +34,12 @@ type Odds = Readonly<Record<StyleId, number>>
 const GIANT_ODDS: Odds = { classic: 5, bands: 5, ice: 4, braid: 3, dust: 2, rubble: 1, broken: 1 }
 const ICY_ODDS: Odds = { ice: 8, bands: 2, dust: 2, classic: 1, braid: 1, rubble: 1, broken: 1 }
 const ROCKY_ODDS: Odds = { rubble: 5, broken: 4, dust: 4, bands: 1, classic: 1, braid: 1, ice: 1 }
+// A White Dwarf's Disk is rolled apart, at SEED_ODDS in ../deadStar/spec.ts
+const DEBRIS_ODDS: Odds = { rubble: 2, broken: 1, dust: 1, bands: 0, classic: 0, braid: 0, ice: 0 }
 const MIXED_ODDS: Odds = { bands: 3, dust: 3, classic: 2, ice: 2, rubble: 2, broken: 2, braid: 2 }
 const STYLE_ODDS: Partial<Record<PlanetTypeId, Odds>> = {
     gasGiant1: GIANT_ODDS, legacyGasGiant: GIANT_ODDS, legacyRingedGasGiant: GIANT_ODDS,
-    iceWorld: ICY_ODDS, noAtmosphere: ROCKY_ODDS, lavaWorld: ROCKY_ODDS, terranDry: ROCKY_ODDS,
+    iceWorld: ICY_ODDS, noAtmosphere: ROCKY_ODDS, lavaWorld: ROCKY_ODDS, terranDry: ROCKY_ODDS, deadStar: DEBRIS_ODDS,
 }
 // Shares of a ringed Gas Giant's seeds; CROSSED is of its sets with two or more rings
 const TWO_RINGS = 1 / 4
@@ -106,35 +108,43 @@ const ringCount = (type: PlanetTypeId, seed: number): number => {
     return Math.min(MAX_RINGS, roll < THREE_RINGS ? 3 : roll < THREE_RINGS + TWO_RINGS ? 2 : 1)
 }
 
-/* Whether a tip near 0 shrinks a ring to a hairline. tipWithDisk covers a star's Disk. */
+/* A tip near 0 shrinks such a ring to a hairline; a star model sets the Tip for its Disk */
 export const ridesEquator = (type: PlanetTypeId, rings: readonly RingSpec[]): boolean =>
-    rings.some((ring) => ring.equatorial && !(type === 'star' && isDisk(ring)))
+    rings.some((ring) => ring.equatorial && !isBodysDisk(type, ring))
 
-export const starDisk = (seed: number, choice: StarChoice = SEEDED_STAR, look?: DiskLookId): { readonly worn: boolean, readonly ring: DiskRing } => {
-    const star = starOf(seed, choice)
-    const { preset } = settingsOf(seed, choice)
-    return { worn: wearsDisk(star, preset), ring: seededDisk(seed, { kind: star.kind, look: look ?? (typeof preset?.disk === 'string' ? preset.disk : undefined) }) }
-}
 /* The seed's Disk, whether or not the seed puts one on */
-export const standingDisk = (type: PlanetTypeId, seed: number, palette: readonly string[], star?: StarChoice, look?: DiskLookId): DiskRing =>
-    type === 'star' ? starDisk(seed, star, look).ring : seededDisk(seed, { colors: seededRingColors(seed, palette), ...(look && { look }) })
-/* Across a class change, an untouched Disk comes and goes, and one that stays has its unmoved values follow */
-export const followStarDisk = (seed: number, from: StarChoice, to: StarChoice, rings: readonly RingSpec[], touched: (ring: RingSpec) => boolean = () => false): readonly RingSpec[] => {
-    const [before, after] = [starDisk(seed, from), starDisk(seed, to)]
-    const disk = rings.find(isDisk)
-    if (!disk) return before.worn || !after.worn || rings.length === MAX_RINGS ? rings : [...rings, after.ring]
-    if (before.worn && !after.worn && !touched(disk) && sameRing(disk, before.ring)) return rings.filter((ring) => ring !== disk)
-    const look = disk.disk.look === before.ring.disk.look ? undefined : disk.disk.look
-    const followed = followDisk(disk, starDisk(seed, from, look).ring, starDisk(seed, to, look).ring)
-    return sameRing(followed, disk) ? rings : rings.map((ring) => ring === disk ? followed : ring)
+export const standingDisk = (type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice, look?: DiskLookId): DiskRing =>
+    isStarType(type) ? modelOf(type).disk(seed, choice, look) : seededDisk(seed, { colors: seededRingColors(seed, palette), ...(look && { look }) })
+
+interface Worn { readonly choice: AnyChoice, readonly palette: readonly string[] }
+interface Hold {
+    readonly tip?: number
+    readonly touched?: (ring: RingSpec) => boolean
+    readonly locked?: (ring: RingSpec) => boolean
+}
+/* Only the seed's untouched ring and a Disk's unmoved values follow a class change */
+export const followStarRings = (type: StarTypeId, seed: number, from: Worn, to: Worn, rings: readonly RingSpec[], { tip, touched = () => false, locked = () => false }: Hold = {}): readonly RingSpec[] => {
+    const model = modelOf(type)
+    const [before, after] = [from, to].map(({ palette, choice }) => model.rings(seed, palette, choice)[0])
+    const own = rings.find((ring) => !touched(ring) && !locked(ring) && isSeedsRing(ring, type, seed, from.palette, from.choice, tip))
+    const others = rings.filter((ring) => ring !== own)
+    // Rings from one seed can overlap, but a Disk fits around any; `rerolled` in ../../main.ts mirrors this
+    const coming = after && (isDisk(after) ? !others.some(isDisk) : !others.length || rings[0] === own) ? after : undefined
+    const stays = own && coming && isDisk(own) === isDisk(coming)
+    const instead = stays ? isDisk(own) ? own : { ...own, colors: coming.colors } : coming
+    const next = !before && coming && rings.length < MAX_RINGS ? [...rings, coming]
+        : own && instead !== own ? rings.flatMap((ring) => ring !== own ? [ring] : instead ? [instead] : []) : rings
+    const disk = next.find((ring) => isDisk(ring) && !locked(ring))
+    if (!disk || !isDisk(disk)) return next
+    const diskOf = ({ choice }: Worn, look?: DiskLookId): DiskRing => model.disk(seed, choice, look)
+    const look = disk.disk.look === diskOf(from).disk.look ? undefined : disk.disk.look
+    const followed = followDisk(disk, diskOf(from, look), diskOf(to, look))
+    return sameRing(followed, disk) ? next : next.map((ring) => ring === disk ? followed : ring)
 }
 
 /* Inside out. Legacy types get none, so they open as their originals. */
-export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly string[], star?: StarChoice): readonly RingSpec[] => {
-    if (type === 'star') {
-        const { worn, ring } = starDisk(seed, star)
-        return worn ? [ring] : []
-    }
+export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice): readonly RingSpec[] => {
+    if (isStarType(type)) return modelOf(type).rings(seed, palette, choice)
     const count = ringCount(type, seed)
     const rolled = Array.from({ length: count }, (_, index) => seededRing(seed, index, palette, type))
     if (count < 2) return rolled
@@ -160,3 +170,13 @@ export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly 
     }
     return rings
 }
+
+// One icy, one not: all that seededRing reads from a palette besides colors
+const EITHER_SHAPE = [['#00aaff'], ['#ff8800']] as const
+/* What the seed's rings can look like after palette edits */
+export const seedsRingSets = (type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice): readonly (readonly RingSpec[])[] => {
+    const colors = seededRingColors(seed, palette)
+    return EITHER_SHAPE.map((rolledFrom) => seededRings(type, seed, rolledFrom, choice).map((ring) => isDisk(ring) ? ring : { ...ring, colors }))
+}
+export const isSeedsRing = (ring: RingSpec, type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice, tip?: number): boolean =>
+    seedsRingSets(type, seed, palette, choice).some((set) => set.some((standing) => sameRing(ring, standing, { tip })))
