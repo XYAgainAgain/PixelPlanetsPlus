@@ -2,7 +2,7 @@ import { TEXTURE_CEILING } from '../gpu'
 import type { PlanetKnobs } from '../tsl/settings'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import { bodyFrameCells, stageShare } from './layout'
-import { EXPORT_SCALES, type ExportScale } from './types'
+import { EXPORT_SCALES, type ExportScale, type SceneRecipeV3 } from './types'
 
 interface Size { width: number, height: number }
 
@@ -25,5 +25,6 @@ export const openingCanvas = (type: PlanetTypeId, pixels: number, view: Size, kn
 
 // s; a shorter loop makes a star's eruptions race
 export const CALM_STAR_LOOP = 20
-// 12 fps is the export default
-export const openingFrames = (type: PlanetTypeId): number => type === 'star' ? CALM_STAR_LOOP * 12 : 60
+/* At the default 12 fps. A star's long sheet needs more columns to fit the texture limit. */
+export const openingFrames = (type: PlanetTypeId): Pick<SceneRecipeV3['export'], 'frameCount' | 'columns'> =>
+    type === 'star' ? { frameCount: CALM_STAR_LOOP * 12, columns: 16 } : { frameCount: 60, columns: 8 }

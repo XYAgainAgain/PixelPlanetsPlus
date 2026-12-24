@@ -204,11 +204,14 @@ const linkedKnobs = (knobs: PlanetKnobs | undefined, star: StarChoice): PlanetKn
     ...(knobs.star && { star }),
 }
 
-const DEFAULT_FRAME: Omit<FlatFrame, 'count'> = {
-    width: 1920, height: 1080, x: 5000, y: 5000, zoom: 0, animationZoom: 0, columns: 8, margin: 0,
+const DEFAULT_FRAME: Omit<FlatFrame, 'count' | 'columns'> = {
+    width: 1920, height: 1080, x: 5000, y: 5000, zoom: 0, animationZoom: 0, margin: 0,
     start: 0, end: 10_000, direction: 0, fps: 12, live: 0, dither: 0, aberration: false,
 }
-const frameFor = (type: PlanetTypeId): FlatFrame => ({ ...DEFAULT_FRAME, count: openingFrames(type) })
+const frameFor = (type: PlanetTypeId): FlatFrame => {
+    const { frameCount: count, columns } = openingFrames(type)
+    return { ...DEFAULT_FRAME, count, columns }
+}
 
 const defaultsFor = (version: number, type: PlanetTypeId, seed: number, star = SEEDED_STAR): Flat => {
     if (version !== VERSION) throw new RangeError('unknown version')

@@ -45,7 +45,7 @@ const draft = (type: PlanetTypeId, seed: number, edits: Partial<SceneRecipeV3> =
         layers: layerNames(type).map((id) => ({ id, visible: true })),
         dither: true,
         backdrop: { base: { kind: 'transparent' }, stars: starsFor(seed) },
-        export: { scale: 1, frameCount: type === 'star' ? 240 : 60, columns: 8, margin: 0, startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12 },
+        export: { scale: 1, ...(type === 'star' ? { frameCount: 240, columns: 16 } : { frameCount: 60, columns: 8 }), margin: 0, startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12 },
         effects: aberration(fringes),
         ...edits,
     }

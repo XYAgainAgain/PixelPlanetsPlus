@@ -1405,7 +1405,8 @@ async function init(): Promise<LinkSource> {
         if (!loadedScene) return
         const { celestialType, export: { zoomPicked: _zoomPicked, ...settings } } = loadedScene
         const type = planetId(planet)
-        if (settings.frameCount === openingFrames(celestialType)) settings.frameCount = openingFrames(type)
+        const opened = openingFrames(celestialType)
+        if (settings.frameCount === opened.frameCount && settings.columns === opened.columns) Object.assign(settings, openingFrames(type))
         loadedScene = { ...loadedScene, celestialType: type, canvas: autoCanvas(type, planet.pixels.value, knobs, seed), body: { ...loadedScene.body, center: [0.5, 0.5] }, export: settings }
     }
 
@@ -1833,7 +1834,7 @@ async function init(): Promise<LinkSource> {
     const frameZoom = (canvasSize: SceneRecipeV3['canvas']): ExportScale => loadedScene?.export.zoomPicked
         ? loadedScene.export.scale
         : openingZoom(planetId(planet), planet.pixels.value, canvasSize, knobs, seed)
-    const openingExport = (type: PlanetTypeId): SceneRecipeV3['export'] => ({ ...START_WORLD.recipe.export, frameCount: openingFrames(type) })
+    const openingExport = (type: PlanetTypeId): SceneRecipeV3['export'] => ({ ...START_WORLD.recipe.export, ...openingFrames(type) })
     const makeCurrentRecipe = (): SceneRecipeV3 => {
         // A closed composer holds an older scene.
         const source = isComposing() ? composer?.recipe() ?? null : null
