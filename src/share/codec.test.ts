@@ -8,6 +8,7 @@ import {
 } from '../tsl/settings'
 import { atmosphereActive, canHaveAtmosphere, defaultAtmosphere, seededAtmosphere } from '../tsl/atmosphereSpec'
 import { seededAsh } from '../tsl/ashSpec'
+import { seededFlora } from '../tsl/planets/fungalSpec'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { SEEDED_FIT, seededRing, seededRings, standingDisk } from '../tsl/ring/seeded'
@@ -89,6 +90,15 @@ it('round-trips Lava World ash overrides and omits the other seeded fields', () 
     const ash = { amount: 0.41, count: 1, height: 0.3, hidden: true }
     roundTrip(world('lavaWorld', 42, { knobs: { ...DEFAULT_KNOBS, ash } }))
     roundTrip(world('lavaWorld', 42, { knobs: { ...DEFAULT_KNOBS, ash: { on: !seededAsh('lavaWorld', 42).on } } }))
+})
+it('round-trips what grows on a Fungal World, and refuses it elsewhere or out of range', () => {
+    for (const flora of [{ caps: 0 }, { caps: 0.31, growth: 'meadow', size: 0.25 }, { growth: 'groves', thickness: 4, kinds: ['coral', 'toadstool', 'cup'] }, { thickness: 0.5, ground: 'blisters', kinds: ['toadstool'], haze: 1 }] as const) roundTrip(world('fungal', 42, { knobs: { ...DEFAULT_KNOBS, flora } }))
+    roundTrip(world('fungal', 42, { knobs: { ...DEFAULT_KNOBS, ash: { on: !seededAsh('fungal', 42).on, count: 1 } } }))
+    const { knobs, ...bare } = defaultWorld('fungal', 42).recipe
+    expect(knobs?.flora).toBeUndefined()
+    expect(() => validateSceneRecipe({ ...bare, knobs: { ...DEFAULT_KNOBS, flora: { caps: 1.2 } } })).toThrow()
+    expect(validateSceneRecipe({ ...bare, knobs: { ...DEFAULT_KNOBS, flora: seededFlora(42) } }).knobs).toBeUndefined()
+    expect(validateSceneRecipe({ ...bare, celestialType: 'islands', layers: [], knobs: { ...DEFAULT_KNOBS, flora: { caps: 0.5 } } }).knobs).toBeUndefined()
 })
 const THREE_LIGHTS = [
     light([-0.2134, -0.1987], { color: '#ffe2b0', intensity: 1.35, focus: 45 }),

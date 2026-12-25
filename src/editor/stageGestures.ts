@@ -25,7 +25,7 @@ export interface StageGestureHost {
     readonly uvAt: (point: ClientPoint) => Uv | null
     /* False while the canvas shows the previous planet */
     readonly canDrag?: () => boolean
-    /* Degrees */
+    /* Degrees, as on screen */
     readonly pose: () => { tilt: number, tip: number }
     /* While true, a drag only spins the planet */
     readonly poseHeld: () => boolean
@@ -33,10 +33,13 @@ export interface StageGestureHost {
     readonly tipLimits: () => readonly [number, number]
     readonly turnPhase: (delta: number) => void
     readonly turnSolid: (dx: number, dy: number) => void
-    /* Whole degrees */
     readonly setPose: (pose: { tilt: number, tip: number }) => void
     readonly spun: () => void
-    /* Settles the pose and writes the address */
+    /* True between whole degrees, unless motion is reduced */
+    readonly loose: () => boolean
+    /* Keeps this share of the body's distance from whole degrees */
+    readonly settle: (kept: number) => void
+    /* Ends on whole degrees and writes the address */
     readonly rest: () => void
     readonly pickLight: (uv: Uv) => number | null
     readonly moveLight: (id: number, uv: Uv) => void
@@ -55,7 +58,7 @@ export interface StageGestures {
     readonly advance: (dt: number) => void
     /* Body radii/s, y down */
     readonly pace: () => Pace
-    /* Ends a flick without writing the pose */
+    /* Ends a coast, ease included, without writing the pose */
     readonly stopSpin: () => void
     /* Ends every drag, pinch, and flick without settling the pose or writing the address */
     readonly cancel: () => void
@@ -80,6 +83,8 @@ const MIN_PINCH_SPAN = 10
 // From lift to lift, in ms and CSS px
 const TAP_MS = 350
 const TAP_PX = 28
+// Seconds from the end of a turn to whole degrees
+const SETTLE = 0.5
 // Seconds without a move until a held body counts as still
 const PARKED = 0.11
 // Body radii/s
@@ -88,6 +93,8 @@ const STILL: Pace = [0, 0]
 
 export const touchDragReady = (elapsedMs: number, movedPx: number): boolean =>
     elapsedMs >= TOUCH_GRACE_MS && movedPx >= TOUCH_SLOP
+
+const easeOut = (left: number): number => left * left * (3 - 2 * left)
 
 /* Capped by length, so the cap never bends a drag */
 const blendPace = (before: Pace, [x, y]: Pace): Pace => {
@@ -129,8 +136,8 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     // For a body that also tips; spin is in quad widths/s
     const poseFlick = createFlick()
     let spin: readonly [number, number] = [0, 0]
-    // Unrounded so slow moves add up
-    let poseDrag: { tilt: number, tip: number } | null = null
+    // 1 when the body starts to settle, 0 once it rests
+    let settling = 0
     // The pose the last turn left, so a coast can tell when something else moved it
     let turnedPose = { tilt: 0, tip: 0 }
     let lastUv: Uv = { x: 0.5, y: 0.5 }
@@ -151,11 +158,12 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
 
     const canDrag = (): boolean => host.canDrag?.() ?? true
 
-    const coasting = (): boolean => momentum !== 0 || spin[0] !== 0 || spin[1] !== 0
+    const thrown = (): boolean => momentum !== 0 || spin[0] !== 0 || spin[1] !== 0
+    const coasting = (): boolean => thrown() || settling > 0
 
     const stopCoast = (): void => {
         if (!coasting()) return
-        momentum = 0
+        momentum = settling = 0
         spin = [0, 0]
         host.spun()
     }
@@ -186,9 +194,9 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         const perTurn = planet.phasePerTurn?.() ?? 1
         if (spinsOnly()) {
             // Crossing the pole jumps the phase half a turn in one step, so a star takes its rate from the throw.
-            if (coasting() && momentum === 0 && !planet.solid) momentum = planet.star ? turnPosed(planet, { x: 0, y: 0 }, { x: spin[0], y: spin[1] }) ?? 0 : turnRate
+            if (thrown() && momentum === 0 && !planet.solid) momentum = planet.star ? turnPosed(planet, { x: 0, y: 0 }, { x: spin[0], y: spin[1] }) ?? 0 : turnRate
             spin = [0, 0]
-        } else if (!planet.solid && !planet.star) spin = slideAtLimit(poseDrag ?? host.pose(), spin, host.tipLimits())
+        } else if (!planet.solid && !planet.star) spin = slideAtLimit(host.pose(), spin, host.tipLimits())
         if (Math.abs(momentum) < PHASE_REST * perTurn) momentum = 0
         if (Math.hypot(...spin) < SPIN_REST) spin = [0, 0]
     }
@@ -202,15 +210,19 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         trimSpeeds()
     }
 
-    const endSpin = (): void => {
-        if (coasting()) host.commit()
+    const land = (): void => {
+        if (host.loose()) settling = 1
         else host.rest()
+    }
+
+    const endSpin = (): void => {
+        if (!thrown()) land()
+        if (coasting()) host.commit()
     }
 
     const clearDrag = (): void => {
         mode = null
         pointerId = -1
-        poseDrag = null
         if (draggedLight === null) return
         draggedLight = null
         host.showDragged(null)
@@ -249,25 +261,19 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         if (perTurn === undefined || !planet.spinPhase) return null
         // Read every step, so a lock that lands mid-turn stops the pose there
         const held = host.poseHeld()
-        if (held) poseDrag = null
         const shown = host.pose()
         const radius = surfaceRadius(planet, perTurn)
         const [dx, dy] = [to.x - from.x, to.y - from.y]
-        const lean = poseDrag ?? shown
-        const turned = held ? { ...shown, spin: axisSpin(shown, dx, dy, radius) }
-            : planet.star ? turnOver(lean, dx, dy, bodyRadius(planet)) : trackball(lean, dx, dy, host.tipLimits(), radius)
-        const next = held ? shown : { tilt: (Math.round(turned.tilt) + 360) % 360, tip: Math.round(turned.tip) + 0 }
-        const dPhase = planet.spinPhase(from, to, shown, next, turned.spin)
-        if (!held) {
-            poseDrag = turned
-            host.setPose(next)
-        }
+        const { spin: turn, ...next } = held ? { ...shown, spin: axisSpin(shown, dx, dy, radius) }
+            : planet.star ? turnOver(shown, dx, dy, bodyRadius(planet)) : trackball(shown, dx, dy, host.tipLimits(), radius)
+        const dPhase = planet.spinPhase(from, to, shown, next, turn)
+        if (!held) host.setPose(next)
         turnedPose = next
         return dPhase
     }
 
     const entersPole = (planet: PlanetRuntime, dx: number, dy: number): boolean => {
-        const lean = poseDrag ?? host.pose()
+        const lean = host.pose()
         const { tip } = trackball(lean, dx, dy, host.tipLimits(), surfaceRadius(planet, planet.phasePerTurn?.() ?? 1))
         return Math.abs(tip) > Math.max(POLE, Math.abs(lean.tip))
     }
@@ -283,7 +289,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         for (let step = 0; step < steps; step += 1) {
             trimSpeeds()
             const [dx, dy] = [spin[0] * dt / steps, spin[1] * dt / steps]
-            if (!coasting() || (!planet.star && entersPole(planet, dx, dy))) {
+            if (!thrown() || (!planet.star && entersPole(planet, dx, dy))) {
                 spin = [0, 0]
                 break
             }
@@ -335,7 +341,6 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         phaseFlick.begin(timeStamp / 1000)
         poseFlick.begin(timeStamp / 1000)
         stopCoast()
-        poseDrag = null
     }
 
     const replaySpin = (pending: PendingTouch): void => {
@@ -533,7 +538,14 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         coasting,
         advance: (dt) => {
             parked += dt
-            if (!coasting()) return
+            if (settling > 0) {
+                const left = Math.max(0, settling - dt / SETTLE)
+                host.settle(easeOut(left) / easeOut(settling))
+                settling = left
+                if (left === 0) host.rest()
+                return
+            }
+            if (!thrown()) return
             const planet = host.planet()
             trimSpeeds()
             if (momentum !== 0) host.turnPhase(momentum * dt)
@@ -543,12 +555,12 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             momentum *= decay
             spin = [spin[0] * decay, spin[1] * decay]
             trimSpeeds()
-            if (!coasting()) host.rest()
+            if (!thrown()) land()
         },
         pace: () => {
             const radius = bodyRadius(host.planet())
             if (momentum !== 0) return alongSpin(momentum / host.planet().phasePerQuad() / radius)
-            if (coasting()) return [spin[0] / radius, spin[1] / radius]
+            if (thrown()) return [spin[0] / radius, spin[1] / radius]
             return mode === 'spin' && parked <= PARKED ? handPace : STILL
         },
         stopSpin: stopCoast,

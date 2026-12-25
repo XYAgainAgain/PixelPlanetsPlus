@@ -91,7 +91,8 @@ export const createLayerTuning = <const T extends readonly LayerValues[]>(base: 
                 layer.nodes.bias.value = octaveBias(octaves, layer.octaves)
             })
             const wanted = knobs.scale !== 1 || knobs.detail !== 0 || (active && !settled)
-            const wantedTip = knobs.tip !== 0 || (tipped && !settled)
+            // Mid-drag, under half a degree of Tip builds nothing, so a level spin never compiles
+            const wantedTip = settled ? knobs.tip !== 0 : tipped || Math.abs(knobs.tip) >= 0.5
             if (wanted === active && wantedTip === tipped) return false
             active = wanted
             tipped = wantedTip

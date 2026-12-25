@@ -2,7 +2,7 @@ import { strToU8 } from 'fflate'
 import { bodyFrameSize, createSpritesheetGrid, type SpritesheetGrid } from './layout'
 import { preflightRenderRequest, type PreflightLimits } from './preflight'
 import { createExportSession, type ExportFrame } from './runtime'
-import { animatedFrameCounts, animationTiming, generatePhaseSamples, playedLoops } from './timing'
+import { animatedFrameCounts, animationTiming, generatePhaseSamples, phaseFalls, playedLoops } from './timing'
 import { createBackdropRasterizer } from './backdrop'
 import type { ExportRunOptions } from './contract'
 import { applyChromaticAberration, effectiveChromaticAberration } from './effects'
@@ -36,12 +36,11 @@ export const preflightAnimatedExport = (request: RenderRequest, options: Animate
     if (!result.admitted) throw new RangeError(result.reasons[0])
 }
 
-// A rising phase turns the planet clockwise, so a counterclockwise recipe runs end to start
 export const playbackPhases = ({ recipe }: Pick<RenderRequest, 'recipe'>): number[] => {
     const { startPhase, endPhase, frameCount, direction, counterclockwise } = recipe.export
     const [from, to] = counterclockwise ? [endPhase, startPhase] : [startPhase, endPhase]
     const loop = generatePhaseSamples(from, to, frameCount, direction)
-    const way = (direction === 'reverse') === (to > from) ? -1 : 1
+    const way = phaseFalls(recipe.export) ? -1 : 1
     return Array.from({ length: playedLoops(recipe) }, (_, turn) => loop.map((phase) => phase + way * turn)).flat()
 }
 

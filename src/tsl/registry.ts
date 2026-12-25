@@ -8,9 +8,9 @@ import {
 import { DEFAULT_KNOBS, coverThreshold, shownCover, type LayerTuning, type PlanetKnobs } from './knobs'
 import { SPHERE_CENTER_SLOPE, discTurns, layerPhasePerQuad, surfaceX, type UF } from './common'
 import { trimDisc } from './discMesh'
-import { createAtmosphereLayer, createAtmosphereUniforms } from './layers/atmosphereLayer'
-import { seededAsh } from './ashSpec'
-import { createVentAsh } from './layers/ventAsh'
+import { createAtmosphereLayer, createAtmosphereUniforms, type AtmosphereUniforms } from './layers/atmosphereLayer'
+import { canPuff, seededAsh } from './ashSpec'
+import { createVentAsh, type AshLayer } from './layers/ventAsh'
 import {
     DEFAULT_DITHER, DEFAULT_LOOK, DITHER_MODES, MAX_LIGHTS, defaultLight, writeLightRig,
     type DitherMode, type LightRig, type LightSource, type PlanetLook,
@@ -25,6 +25,8 @@ import { loadModel } from './star/family'
 import { isStarType, type StarTypeId } from './settings'
 import { createAsteroid, asteroidMetadata } from './planets/asteroid'
 import { createBlackHole, blackHoleMetadata, reseedBlackHole, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
+import { FUNGAL_SPAN } from './planets/fungalSpec'
+import { fungalPalette } from './planets/fungalPalette'
 import { createEvaporite, reseedEvaporite, setEvaporiteCustomTime, updateEvaporiteTime } from './planets/evaporite'
 import { evaporitePalette } from './planets/evaporitePalette'
 import { createGalaxy, galaxyMetadata, reseedGalaxy, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
@@ -35,7 +37,7 @@ import {
 } from './planets/legacyRingedGasGiant'
 import { createIceWorld, reseedIceWorld, setIceWorldCustomTime, updateIceWorldTime } from './planets/iceWorld'
 import { createIslands, reseedIslands, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
-import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWorldTime, type LavaWorldUniforms } from './planets/lavaWorld'
+import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWorldTime } from './planets/lavaWorld'
 import { createLegacyAsteroid, legacyAsteroidMetadata, reseedLegacyAsteroid, setLegacyAsteroidCustomTime, updateLegacyAsteroidTime } from './planets/legacyAsteroid'
 import { createNoAtmosphere, reseedNoAtmosphere, setNoAtmosphereCustomTime, updateNoAtmosphereTime } from './planets/noAtmosphere'
 import { createPulsar, pulsarMetadata } from './planets/pulsar'
@@ -94,13 +96,15 @@ export interface PlanetRuntime {
     phaseRate: number
     /* Phase per second for a type that ignores Rotation; runs on under a drag */
     phasePerSecond?: () => number
+    /* For what runs one way whatever the Rotation: whether the phase falls, and a phase to move it alone. Stills and exports pass 0. */
+    pulse?: (falls: boolean, drift: number) => void
     /* Phase of one turn about the spin axis (Pivot degrees on a star); absent on a body that turns in the picture plane */
     phasePerTurn?: () => number
     /* `spin` is the trackball's turn about the axis in degrees. Present with phasePerTurn. */
     spinPhase?: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => number
     setLayerVisible: (index: number, visible: boolean) => void
     palette: PaletteController
-    ashLayer: () => { readonly colors: readonly string[], readonly visible: boolean } | null
+    ashLayer: () => { readonly name: string, readonly colors: readonly string[], readonly visible: boolean } | null
     /* Grows with every picture change except pixels, rotation, or time */
     revision: () => number
     // Turns in 3D under a drag, where dragPhase and phasePerQuad don't apply
@@ -151,13 +155,17 @@ interface CommonUniforms {
 
 interface CreatedPlanet<U> {
     uniforms: U
-    ashPlanet?: LavaWorldUniforms
+    createAsh?: (seed: number) => AshLayer
+    // Stands in for the shared atmosphere, and brings its render order
+    createAir?: (uniforms: AtmosphereUniforms) => Object3D
     buildLayers: () => Object3D[]
     // See extraPasses in export/contract.ts
     extras?: readonly Object3D[]
     // forSeed returns a threshold: 1 − cover
     cover?: { uniform: NumberUniform, forSeed: (seed: number) => number }
     aimRing?: (knobs: PlanetKnobs) => void
+    ringDepth?: UF
+    pulse?: PlanetRuntime['pulse']
     onKnobs?: (knobs: PlanetKnobs) => void
     paletteForSeed?: (seed: number) => Color[]
     onLights?: (lights: readonly LightSource[]) => void
@@ -264,7 +272,7 @@ const runtime = <U extends CommonUniforms>(
         }
         : created.paletteForSeed
     const surfaceSlotCount = paletteGroups.reduce((sum, group) => sum + group.length, 0)
-    let ash: ReturnType<typeof createVentAsh> | null = null
+    let ash: AshLayer | null = null
     const palette = createPaletteController(
         metadata.name, rootSeed,
         allPaletteGroups.map((targets) => targets.map(({ read, write }) => ({
@@ -286,21 +294,23 @@ const runtime = <U extends CommonUniforms>(
     layers.forEach((layer, index) => { layer.renderOrder = (metadata.layers[index]!.order ?? index) * 2 })
     const group = new Group()
     group.add(...layers, ...created.extras ?? [])
-    let atmoMesh: Mesh | null = null
+    let atmosphere: Object3D | null = null
     const syncAtmosphere = (on: boolean): void => {
         if (!atmosphereUniforms) return
-        if (on && !atmoMesh) {
-            atmoMesh = createAtmosphereLayer(atmosphereUniforms)
-            atmoMesh.name = 'Atmosphere'
-            atmoMesh.renderOrder = type === 'legacyRingedGasGiant' ? 1 : layers.length * 2
-            group.add(atmoMesh)
-        } else if (!on && atmoMesh) {
-            const outgoing = atmoMesh
-            atmoMesh = null
-            outgoing.removeFromParent()
-            afterBuilds([outgoing], () => {
-                outgoing.geometry.dispose()
-                ;(outgoing.material as Material).dispose()
+        if (on && !atmosphere) {
+            atmosphere = created.createAir?.(atmosphereUniforms) ?? createAtmosphereLayer(atmosphereUniforms)
+            atmosphere.name = 'Atmosphere'
+            if (!created.createAir) atmosphere.renderOrder = type === 'legacyRingedGasGiant' ? 1 : layers.length * 2
+            group.add(atmosphere)
+        } else if (!on && atmosphere) {
+            const outgoing = meshesOf(atmosphere)
+            atmosphere.removeFromParent()
+            atmosphere = null
+            afterBuilds(outgoing, () => {
+                for (const { geometry, material } of outgoing) {
+                    geometry.dispose()
+                    ;(material as Material).dispose()
+                }
             })
         }
     }
@@ -309,28 +319,25 @@ const runtime = <U extends CommonUniforms>(
     let knobsSet = DEFAULT_KNOBS
     let ashBase = seededAsh(type, rootSeed)
     const syncAsh = (stale = false): void => {
-        if (!created.ashPlanet) return
+        if (!created.createAsh) return
         const settings = { ...ashBase, ...knobsSet.ash }
-        if (ash && (!settings.on || stale)) {
-            const outgoing = ash.mesh
+        const on = settings.on && canPuff(type, currentSeed, knobsSet)
+        if (ash && (!on || stale)) {
+            const { object, dispose } = ash
             ash = null
-            outgoing.removeFromParent()
-            afterBuilds([outgoing], () => {
-                outgoing.geometry.dispose()
-                outgoing.material.dispose()
-            })
+            object.removeFromParent()
+            afterBuilds(meshesOf(object), dispose)
         }
-        if (!settings.on) return
+        if (!on) return
         if (!ash) {
-            ash = createVentAsh(created.ashPlanet, currentSeed)
-            ash.mesh.renderOrder = layers.length * 2 - 1
-            group.add(ash.mesh)
+            ash = created.createAsh(currentSeed)
+            group.add(ash.object)
         }
         ash.set(settings)
         ash.update(knobsSet.tip)
     }
     const ring = metadata.ringHost ? createRingSystem({
-        rig, star: created.ringStar,
+        rig, star: created.ringStar, depth: created.ringDepth,
         span: stillSpan(type),
         pixels: () => created.uniforms.pixels.value,
         rotation: () => created.uniforms.rotation.value,
@@ -373,7 +380,7 @@ const runtime = <U extends CommonUniforms>(
             get value() { return created.uniforms.pixels.value },
             set value(pixels) {
                 created.uniforms.pixels.value = pixels
-                for (const mesh of meshes) trimDisc(mesh, pixels, afterBuilds)
+                for (const mesh of [...meshes, ...(created.extras ?? []).flatMap(meshesOf)]) trimDisc(mesh, pixels, afterBuilds)
             },
         },
         rotation: created.uniforms.rotation,
@@ -396,19 +403,7 @@ const runtime = <U extends CommonUniforms>(
             currentSeed = seed
             ashBase = seededAsh(type, seed)
             ash?.reseed(seed)
-            if (ash && stale && created.ashPlanet) {
-                const outgoing = ash.mesh
-                outgoing.removeFromParent()
-                afterBuilds([outgoing], () => {
-                    outgoing.geometry.dispose()
-                    outgoing.material.dispose()
-                })
-                ash = createVentAsh(created.ashPlanet, currentSeed)
-                ash.mesh.renderOrder = layers.length * 2 - 1
-                ash.set({ ...ashBase, ...knobsSet.ash })
-                ash.update(knobsSet.tip)
-                group.add(ash.mesh)
-            }
+            if (ash) syncAsh(stale)
             applyCover()
             created.settle?.()
         }),
@@ -418,7 +413,7 @@ const runtime = <U extends CommonUniforms>(
             ring?.setLiveTime(time)
         },
         setExportPhase: (phase, loops = 1) => {
-            setExportPhase(created.uniforms, loops > 1 || ash?.mesh.visible ? phase - Math.floor(phase) : phase, pivot())
+            setExportPhase(created.uniforms, loops > 1 || ash?.object.visible ? phase - Math.floor(phase) : phase, pivot())
             ash?.update(knobsSet.tip)
             ring?.setLoopPhase(phase, loops)
         },
@@ -464,6 +459,7 @@ const runtime = <U extends CommonUniforms>(
         turnsAsDisc: created.turns === true || (created.dragPhase !== undefined && !created.spinsRigid),
         phaseRate: created.phaseRate ?? 1,
         ...(created.phasePerSecond && { phasePerSecond: created.phasePerSecond }),
+        ...(created.pulse && { pulse: created.pulse }),
         ...(!created.turns && {
             phasePerTurn: created.phasePerTurn ?? (() => stillSpan(typeOf(metadata))),
             spinPhase: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => {
@@ -484,7 +480,7 @@ const runtime = <U extends CommonUniforms>(
             })
         }),
         palette,
-        ashLayer: () => ash && { colors: ash.colors, visible: ash.mesh.visible },
+        ashLayer: () => ash && { name: ash.object.name, colors: ash.colors, visible: ash.object.visible },
         revision: () => revision + (created.solid?.revision() ?? 0) + (created.revision?.() ?? 0) + (ring?.revision() ?? 0),
         ...(created.solid && { solid: created.solid }),
         ...(created.star && { star: created.star }),
@@ -536,6 +532,12 @@ const starFactory = (type: StarTypeId) => ({ metadata: PLANETS[type], create: (s
     return runtime(PLANETS[type], { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
 } })
 
+type FungalMaker = typeof import('./planets/fungal').createFungal
+let makeFungal: FungalMaker | null = null
+let fungalLoading: Promise<void> | null = null
+const loadFungal = (): Promise<void> | null => makeFungal ? null
+    : fungalLoading ??= import('./planets/fungal').then(({ createFungal }) => { makeFungal = createFungal }).finally(() => { fungalLoading = null })
+
 // Menu order
 export const PLANET_FACTORIES = [
     { metadata: PLANETS.islands, create: (seed: number) => {
@@ -565,6 +567,12 @@ export const PLANET_FACTORIES = [
                 if (index === 3) p.uniforms.brineShown.value = visible ? 1 : 0
             })
     } },
+    { metadata: PLANETS.fungal, create: (seed: number) => {
+        if (!makeFungal) throw new Error('loadPlanet comes before a Fungal World.')
+        const p = makeFungal(seed)
+        return runtime(PLANETS.fungal, { ...p, paletteForSeed: (next) => fungalPalette(next).map(Color.fromHex) }, p.reseed, p.updateTime, p.setCustomTime,
+            [vectorTargets(p.colors)], seed, p.wear)
+    } },
     { metadata: PLANETS.iceWorld, create: (seed: number) => {
         const p = createIceWorld(seed)
         return runtime(PLANETS.iceWorld, p, reseedIceWorld, updateIceWorldTime, setIceWorldCustomTime,
@@ -572,7 +580,7 @@ export const PLANET_FACTORIES = [
     } },
     { metadata: PLANETS.lavaWorld, create: (seed: number) => {
         const p = createLavaWorld(seed)
-        return runtime(PLANETS.lavaWorld, { ...p, ashPlanet: p.uniforms }, reseedLavaWorld, updateLavaWorldTime, setLavaWorldCustomTime,
+        return runtime(PLANETS.lavaWorld, { ...p, createAsh: (next: number) => createVentAsh(p.uniforms, next) }, reseedLavaWorld, updateLavaWorldTime, setLavaWorldCustomTime,
             [uniformTargets(p.uniforms.land.colors), uniformTargets(p.uniforms.craters.colors), uniformTargets(p.uniforms.lavaRivers.colors)], seed)
     } },
     { metadata: PLANETS.noAtmosphere, create: (seed: number) => {
@@ -638,6 +646,7 @@ const STILL_SPANS: Record<PlanetTypeId, number> = {
     terranWet: loopOf(PLANETS.terranWet.layers[0]),
     terranDry: loopOf(PLANETS.terranDry.layers[0]),
     evaporite: loopOf(PLANETS.evaporite.layers[0]),
+    fungal: FUNGAL_SPAN,
     iceWorld: loopOf(PLANETS.iceWorld.layers[1]),
     lavaWorld: loopOf(PLANETS.lavaWorld.layers[2]),
     noAtmosphere: loopOf(PLANETS.noAtmosphere.layers[1]),
@@ -679,7 +688,11 @@ export const stillPhaseAt = (turn: number, position: number, span: number): numb
 
 /* null when the planet can be made at once */
 export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = []): Promise<void> | null => {
-    if (!isStarType(type)) return rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
+    if (!isStarType(type)) {
+        const disks = rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
+        const body = type === 'fungal' ? loadFungal() : null
+        return disks && body ? Promise.all([disks, body]).then(() => {}) : disks ?? body
+    }
     if (starMakers[type]) return null
     // A star's rings can move on to a planet, so the Disk's code comes along.
     return starsLoading[type] ??= Promise.all([STAR_CODE[type](), loadModel(type), loadDisks()]).then(([make]) => { starMakers[type] = make }).finally(() => { delete starsLoading[type] })

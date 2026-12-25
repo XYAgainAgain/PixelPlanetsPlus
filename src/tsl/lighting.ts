@@ -66,7 +66,7 @@ export interface Lighting {
 /* For a body with a real surface: away replaces distance, the dither widths share its units, and `slot` is the rig's 0–2 */
 export interface SurfaceLight {
     away: (place: NV2, slot: number) => NF
-    seam: number
+    seam: number | NF
     softest: number
 }
 
@@ -75,7 +75,7 @@ export const createLighting = (
     uv: NV2, raw: NV2, pixels: NF, rig: LightRig, edge: EdgeKind, withMean = false, surface: SurfaceLight | null = null, ringShadowed = true,
 ): Lighting => {
     const threshold = ditherThreshold(raw, pixels, rig.ditherMode).toVar()
-    const seam = (surface ? float(surface.seam) : float(SEAM_TEXELS).div(pixels)).toVar()
+    const seam = (surface ? typeof surface.seam === 'number' ? float(surface.seam) : surface.seam : float(SEAM_TEXELS).div(pixels)).toVar()
     // At 8 pixels or fewer the default seam is the wider one; a softer focus must not narrow it
     const softest = max(surface?.softest ?? SOFTEST_WIDTH, seam).toVar()
     const [a, b, c] = rig.slots as [LightRig['slots'][number], LightRig['slots'][number], LightRig['slots'][number]]

@@ -38,7 +38,7 @@ import {
 
 const stage = (uvScale = 1, canDrag = () => true) => {
     let scale = uvScale
-    const body = { pose: { tilt: 0, tip: 0 }, held: false, disc: false, limits: [-60, 60] as [number, number] }
+    const body = { pose: { tilt: 0, tip: 0 }, held: false, disc: false, loose: false, limits: [-60, 60] as [number, number] }
     const handlers = new Map<string, (event: PointerEvent) => void>()
     const captured = new Set<number>()
     const calls = {
@@ -52,6 +52,7 @@ const stage = (uvScale = 1, canDrag = () => true) => {
         poses: [] as { tilt: number, tip: number }[],
         pinchFactors: [] as number[],
         pinchEnds: 0,
+        kept: 1,
         doubleTaps: [] as { x: number, y: number }[],
     }
     const planet = { lights: {}, phaseRate: 0.01, phasePerQuad: () => 1, phasePerTurn: () => 2, spinPhase: (...[, , , , spin]: number[]) => -spin / 180, dragPhase: (from: { x: number }, to: { x: number }) => to.x - from.x } as unknown as PlanetRuntime
@@ -73,6 +74,8 @@ const stage = (uvScale = 1, canDrag = () => true) => {
         turnSolid: () => {},
         setPose: (pose) => { body.pose = pose; calls.poses.push(pose) },
         spun: () => { calls.spins += 1 },
+        loose: () => body.loose,
+        settle: (kept) => { calls.kept *= kept },
         rest: () => { calls.rests += 1 },
         pickLight: () => 7,
         moveLight: () => { calls.lights += 1 },
@@ -189,6 +192,7 @@ describe('stage gestures', () => {
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7]] as const) {
             const { gestures, fire, calls, body } = stage()
             body.pose = { tilt: 40, tip: 25 }
+            body.loose = true
             const attitude = () => poseToTurn({ roll: body.pose.tilt, pitch: body.pose.tip, yaw: -180 * calls.phaseDelta })
             // On screen, along and across the throw
             const moved = (turn: () => void): [number, number] => {
@@ -209,7 +213,7 @@ describe('stage gestures', () => {
             expect(calls.rests).toBe(0)
             for (let frame = 0; frame < 400; frame += 1) gestures.advance(0.016)
             expect(gestures.coasting()).toBe(false)
-            expect([calls.commits, calls.rests]).toEqual([1, 1])
+            expect([calls.commits, calls.rests, calls.kept]).toEqual([1, 1, 0])
         }
     })
 

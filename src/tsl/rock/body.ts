@@ -1,14 +1,14 @@
 import { Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { openRockClient, rockKey, type RockClient } from './builder'
 import type { PlanetKnobs } from '../knobs'
-import { dragTurn, poseToTurn, roundPose, tiltTurn, tumble, turnToPose, type Pose } from './pose'
+import { dragTurn, poseToTurn, tiltTurn, tumble, turnToPose, type Pose } from './pose'
 import { createRockMesh, type AfterBuilds, type RockUniforms } from './surface'
 
 export interface SolidBody {
     /* Nothing builds before ready() or a frame. */
     state: () => 'idle' | 'building' | 'ready' | 'failed'
     ready: () => Promise<void>
-    /* Quad units, y down; returns whole degrees, roll as Tilt. The exact turn stays until the next setKnobs. */
+    /* Quad units, y down; returns the exact turn, roll as Tilt, which holds until the next setKnobs */
     drag: (dx: number, dy: number) => Pose
     covers: (x: number, y: number) => boolean
     revision: () => number
@@ -89,7 +89,7 @@ export const createRockBody = (u: RockUniforms, rootSeed: number, tilt: { readon
             held = (held ?? turn.clone().premultiply(tiltTurn(tilt.value))).premultiply(dragTurn(dx, dy)).normalize()
             pose = turnToPose(held, last)
             revision += 1
-            return roundPose(pose)
+            return pose
         },
         covers: (x, y) => {
             const positions = mesh.geometry.getAttribute('position')

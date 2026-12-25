@@ -32,9 +32,6 @@ export const turnToPose = (turn: Quaternion, last: Pose): Pose => {
     return { roll: wrap(-2 * Math.atan2(rest.z, rest.w) / DEGREE), pitch: best.pitch, yaw: last.yaw }
 }
 
-export const roundPose = ({ roll, pitch, yaw }: Pose): Pose =>
-    ({ roll: Math.round(roll) % 360, pitch: Math.round(pitch) % 360, yaw: Math.round(yaw) % 360 })
-
 // Quad units, turning point to surface on average
 export const DRAG_RADIUS = 0.42
 

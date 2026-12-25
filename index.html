@@ -537,10 +537,101 @@
                                 </div>
                                 <p id="atmosphere-hint" class="ui-hint" hidden>This type has no atmosphere</p>
                             </div>
+                            <div id="haze-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <label class="ui-label" for="haze">Spore Haze</label>
+                                    <button type="button" class="ui-tip" data-tip="spore-haze" aria-label="About Spore Haze">?</button>
+                                    <output id="haze-value" class="ui-readout" for="haze">0%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="spores">
+                                    <input id="haze" type="range" min="0" max="100" step="1" value="0" aria-describedby="haze-hint" autocomplete="off">
+                                </div>
+                                <p id="haze-hint" class="ui-hint" hidden>Needs an atmosphere to float in</p>
+                            </div>
+                            <div id="caps-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <label class="ui-label" for="caps">Caps</label>
+                                    <button type="button" class="ui-tip" data-tip="caps" aria-label="About Caps">?</button>
+                                    <output id="caps-value" class="ui-readout" for="caps">50%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="caps">
+                                    <input id="caps" type="range" min="0" max="100" step="1" value="50" aria-describedby="caps-hint" autocomplete="off">
+                                </div>
+                                <p id="caps-hint" class="ui-hint ui-hint--plain">Little caps first, then come the giants.</p>
+                            </div>
+                            <div id="cap-size-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <label class="ui-label" for="cap-size">Cap Size</label>
+                                    <button type="button" class="ui-tip" data-tip="cap-size" aria-label="About Cap Size">?</button>
+                                    <output id="cap-size-value" class="ui-readout" for="cap-size">100%</output>
+                                </div>
+                                <div class="ui-slider" data-planet="cap-size">
+                                    <input id="cap-size" type="range" min="25" max="150" step="1" value="100" autocomplete="off">
+                                </div>
+                            </div>
+                            <div id="cap-kinds-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <span id="cap-kinds-label" class="ui-label">Cap Kinds</span>
+                                    <button type="button" class="ui-tip" data-tip="cap-kinds" aria-label="About Cap Kinds">?</button>
+                                </div>
+                                <div class="space-y-2" role="group" aria-labelledby="cap-kinds-label">
+                                    <select id="cap-kind-1" class="ui-select" aria-label="First kind of cap" autocomplete="off">
+                                        <option value="toadstool">Toadstool</option>
+                                        <option value="parasol">Parasol</option>
+                                        <option value="bonnet">Bonnet</option>
+                                        <option value="hat">Witch Hat</option>
+                                        <option value="trumpet">Trumpet</option>
+                                        <option value="puffball">Puffball</option>
+                                        <option value="enoki">Enoki</option>
+                                        <option value="cup">Elf Cup</option>
+                                        <option value="morel">Morel</option>
+                                        <option value="coral">Coral</option>
+                                    </select>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <select id="cap-kind-2" class="ui-select" aria-label="Second kind of cap" autocomplete="off">
+                                            <option value="">None</option>
+                                            <option value="toadstool">Toadstool</option>
+                                            <option value="parasol">Parasol</option>
+                                            <option value="bonnet">Bonnet</option>
+                                            <option value="hat">Witch Hat</option>
+                                            <option value="trumpet">Trumpet</option>
+                                            <option value="puffball">Puffball</option>
+                                            <option value="enoki">Enoki</option>
+                                            <option value="cup">Elf Cup</option>
+                                            <option value="morel">Morel</option>
+                                            <option value="coral">Coral</option>
+                                        </select>
+                                        <select id="cap-kind-3" class="ui-select" aria-label="Third kind of cap" autocomplete="off">
+                                            <option value="">None</option>
+                                            <option value="toadstool">Toadstool</option>
+                                            <option value="parasol">Parasol</option>
+                                            <option value="bonnet">Bonnet</option>
+                                            <option value="hat">Witch Hat</option>
+                                            <option value="trumpet">Trumpet</option>
+                                            <option value="puffball">Puffball</option>
+                                            <option value="enoki">Enoki</option>
+                                            <option value="cup">Elf Cup</option>
+                                            <option value="morel">Morel</option>
+                                            <option value="coral">Coral</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="growth-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <span id="growth-label" class="ui-label">Growth</span>
+                                    <button type="button" class="ui-tip" data-tip="growth" aria-label="About Growth">?</button>
+                                </div>
+                                <div id="growth" class="ui-segments" role="group" aria-labelledby="growth-label">
+                                    <button type="button" data-value="mixed" aria-pressed="true">Mixed</button>
+                                    <button type="button" data-value="meadow" aria-pressed="false">Meadow</button>
+                                    <button type="button" data-value="groves" aria-pressed="false">Groves</button>
+                                </div>
+                            </div>
                             <div class="ui-field" data-for="planets">
                                 <div class="ui-option">
-                                    <label class="ui-label" for="ash-on">Ash &amp; Smoke</label>
-                                    <button id="ash-tip" type="button" class="ui-tip" data-tip="ash" aria-label="About Ash and Smoke">?</button>
+                                    <label class="ui-label" for="ash-on"><span data-spores="no">Ash &amp; Smoke</span><span data-spores="yes" hidden>Spore Clouds</span></label>
+                                    <button id="ash-tip" type="button" class="ui-tip" data-tip="ash" aria-label="About this effect">?</button>
                                     <input id="ash-on" class="ui-switch" type="checkbox" role="switch" disabled autocomplete="off">
                                 </div>
                                 <p id="ash-hint" class="ui-hint">Only Lava World has vents</p>
@@ -549,7 +640,7 @@
                                 <div class="ui-field">
                                     <div class="ui-row">
                                         <label class="ui-label" for="ash-amount">Amount</label>
-                                        <button type="button" class="ui-tip" data-tip="ash-amount" aria-label="About Amount">?</button>
+                                        <button id="ash-amount-tip" type="button" class="ui-tip" data-tip="ash-amount" aria-label="About Amount">?</button>
                                         <output id="ash-amount-value" class="ui-readout" for="ash-amount">0.88</output>
                                     </div>
                                     <div class="ui-slider" data-planet="lava">
@@ -558,8 +649,8 @@
                                 </div>
                                 <div class="ui-field">
                                     <div class="ui-row">
-                                        <label class="ui-label" for="ash-count">Vent Count</label>
-                                        <button type="button" class="ui-tip" data-tip="ash-count" aria-label="About Vent Count">?</button>
+                                        <label class="ui-label" for="ash-count"><span data-spores="no">Vent Count</span><span data-spores="yes" hidden>Puffing Caps</span></label>
+                                        <button id="ash-count-tip" type="button" class="ui-tip" data-tip="ash-count" aria-label="About the count">?</button>
                                         <output id="ash-count-value" class="ui-readout" for="ash-count">7</output>
                                     </div>
                                     <div class="ui-slider" data-planet="lava">
@@ -568,13 +659,37 @@
                                 </div>
                                 <div class="ui-field">
                                     <div class="ui-row">
-                                        <label class="ui-label" for="ash-height">Plume Height</label>
-                                        <button type="button" class="ui-tip" data-tip="ash-height" aria-label="About Plume Height">?</button>
+                                        <label class="ui-label" for="ash-height"><span data-spores="no">Plume Height</span><span data-spores="yes" hidden>Drift</span></label>
+                                        <button id="ash-height-tip" type="button" class="ui-tip" data-tip="ash-height" aria-label="About the height">?</button>
                                         <output id="ash-height-value" class="ui-readout" for="ash-height">0.20</output>
                                     </div>
                                     <div class="ui-slider" data-planet="lava">
                                         <input id="ash-height" type="range" min="0.05" max="0.30" step="0.01" value="0.20" autocomplete="off">
                                     </div>
+                                </div>
+                            </div>
+                            <div id="ground-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <label class="ui-label" for="ground-look">Ground</label>
+                                    <button type="button" class="ui-tip" data-tip="ground-look" aria-label="About Ground">?</button>
+                                </div>
+                                <select id="ground-look" class="ui-select" autocomplete="off">
+                                    <option value="loam">Loam</option>
+                                    <option value="pores">Pores</option>
+                                    <option value="gills">Gills</option>
+                                    <option value="folds">Folds</option>
+                                    <option value="slime">Slime</option>
+                                    <option value="blisters">Blisters</option>
+                                </select>
+                            </div>
+                            <div id="thickness-field" class="ui-field" hidden>
+                                <div class="ui-row">
+                                    <label class="ui-label" for="thickness">Mycelia Thickness</label>
+                                    <button type="button" class="ui-tip" data-tip="thickness" aria-label="About Mycelia Thickness">?</button>
+                                    <output id="thickness-value" class="ui-readout" for="thickness">1.00×</output>
+                                </div>
+                                <div class="ui-slider" data-planet="mycelia">
+                                    <input id="thickness" type="range" min="-100" max="200" step="1" value="0" autocomplete="off">
                                 </div>
                             </div>
                             <div class="ui-field">

@@ -22,10 +22,11 @@ import { createIslandsUniforms, setIslandsCustomTime, updateIslandsTime } from '
 import { createBlackHoleUniforms, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
 import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime } from './planets/legacyRingedGasGiant'
+import { createFungal } from './planets/fungal'
 import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
 import { loadModel } from './star/family'
 
-beforeAll(async () => { await Promise.all([loadPlanet('star'), loadModel('deadStar')]) })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('fungal'), loadModel('deadStar')]) })
 
 describe('planet runtime', () => {
     it('keeps the ash mesh between lava and atmosphere, updates it in place, and removes it when off', () => {
@@ -342,6 +343,7 @@ describe('planet runtime', () => {
         const galaxy = createGalaxyUniforms(1)
         const ringed = createLegacyRingedGasGiantUniforms(1)
         const gas = createGasGiantUniforms()
+        const fungal = createFungal(1)
         const cases = [
             ['islands', (t: number) => updateIslandsTime(islands, t), (p: number) => setIslandsCustomTime(islands, p), () => islands.land.time.value],
             ['legacyStar', (t: number) => updateLegacyStarTime(star, t), (p: number) => setLegacyStarCustomTime(star, p), () => star.surface.time.value],
@@ -349,6 +351,7 @@ describe('planet runtime', () => {
             ['galaxy', (t: number) => updateGalaxyTime(galaxy, t), (p: number) => setGalaxyCustomTime(galaxy, p), () => galaxy.galaxy.time.value],
             ['legacyRingedGasGiant', (t: number) => updateLegacyRingedGasGiantTime(ringed, t), (p: number) => setLegacyRingedGasGiantCustomTime(ringed, p), () => ringed.gasLayers.time.value],
             ['gasGiant1', (t: number) => updateGasGiantTime(gas, t), (p: number) => setGasGiantCustomTime(gas, p), () => gas.turn.value],
+            ['fungal', (t: number) => fungal.updateTime(0, t, 0.3), (p: number) => fungal.setCustomTime(0, p, 0.3), () => fungal.uniforms.turn.value],
         ] as const
         for (const [type, live, loop, time] of cases) {
             live(stillSpan(type))
@@ -357,6 +360,29 @@ describe('planet runtime', () => {
             expect(atSpan).toBeCloseTo(time(), 9)
         }
         for (const type of Object.keys(PLANETS) as PlanetTypeId[]) expect(1000 / stillSpan(type) % 1).toBeCloseTo(0, 9)
+    })
+
+    it('runs a Fungal World\'s pulse head first either way, on at rest, and still through a change of way', () => {
+        const planet = createFungal(1)
+        const pulse = () => planet.uniforms.phase.value
+        const before = planet.revision()
+        planet.pulse(false, 10)
+        planet.updateTime(0, 0)
+        expect(pulse()).toBeCloseTo(0.25, 9)
+        expect(planet.uniforms.turn.value).toBe(0)
+        expect(planet.revision()).toBeGreaterThan(before)
+        planet.updateTime(0, 7)
+        const shown = pulse()
+        planet.pulse(true, 2 * 7)
+        planet.updateTime(0, 7)
+        expect(pulse()).toBeCloseTo(shown, 9)
+        planet.updateTime(0, 6)
+        expect(pulse()).toBeCloseTo(shown + 1 / 40, 9)
+        planet.setCustomTime(0, 1)
+        expect([pulse(), planet.uniforms.turn.value]).toEqual([0, 0])
+        planet.setCustomTime(0, 0.9)
+        expect(pulse()).toBeCloseTo(0.1, 9)
+        planet.dispose()
     })
 
     it('keeps a still phase in its turn through the slider and back, up to the top end', () => {

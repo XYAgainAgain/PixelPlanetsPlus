@@ -1,5 +1,5 @@
 import { canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
-import { ASH_LIMITS, ashOverrides, seededAsh } from '../tsl/ashSpec'
+import { ASH_LIMITS, ashName, ashOverrides, seededAsh } from '../tsl/ashSpec'
 import {
     DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook, isStarType,
     wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
@@ -7,6 +7,7 @@ import {
 import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
+import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf } from '../tsl/planets/fungalSpec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { BUDDY_IDS, NO_BUDDY, sameBuddy, type BuddyKnobs } from '../tsl/star/buddy'
 import { CHOICE_KEYS, choiceKnob, modelOf, type AnyChoice } from '../tsl/star/family'
@@ -251,7 +252,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
     const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
     const star = validateStar(source, type, seed)
     const buddy = isStarType(type) && source.buddy !== undefined ? validateBuddy(source.buddy) : undefined
-    const ash = type === 'lavaWorld' && source.ash !== undefined ? (() => {
+    const ash = ashName(type) && source.ash !== undefined ? (() => {
         const { on, amount, count, height, hidden } = object(source.ash, 'knobs.ash')
         const decimalKnob = (value: unknown, key: 'amount' | 'height'): number =>
             hundredths(inRange(finite(value, `knobs.ash.${key}`), ASH_LIMITS[key], `knobs.ash.${key}`))
@@ -262,6 +263,23 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
             ...(height !== undefined && { height: decimalKnob(height, 'height') }),
             ...(hidden !== undefined && { hidden: boolean(hidden, 'knobs.ash.hidden') }),
         }, seededAsh(type, seed))
+    })() : undefined
+    const flora = type === 'fungal' && source.flora !== undefined ? (() => {
+        const { caps, kinds, size, growth, thickness, ground, haze } = object(source.flora, 'knobs.flora')
+        const grown = kinds === undefined ? undefined : [...new Set(list(kinds, 'knobs.flora.kinds', MOST_KINDS).map((kind, i) => oneOf(kind, CAP_KINDS, `knobs.flora.kinds[${i}]`)))]
+        if (grown?.length === 0) throw new SceneRecipeError('expected at least 1 kind', 'knobs.flora.kinds')
+        const decimalKnob = (value: unknown, key: string, limits: readonly [number, number]): number =>
+            hundredths(inRange(finite(value, `knobs.flora.${key}`), limits, `knobs.flora.${key}`))
+        return floraKnob(seed, {
+            ...floraOf(seed),
+            ...(caps !== undefined && { caps: decimalKnob(caps, 'caps', [0, 1]) }),
+            ...(grown && { kinds: grown }),
+            ...(size !== undefined && { size: decimalKnob(size, 'size', SIZE_LIMITS) }),
+            ...(growth !== undefined && { growth: oneOf(growth, GROWTHS, 'knobs.flora.growth') }),
+            ...(thickness !== undefined && { thickness: decimalKnob(thickness, 'thickness', THICKNESS_LIMITS) }),
+            ...(ground !== undefined && { ground: oneOf(ground, GROUND_LOOKS, 'knobs.flora.ground') }),
+            ...(haze !== undefined && { haze: decimalKnob(haze, 'haze', [0, 1]) }),
+        })
     })() : undefined
     const rawAtmosphere = source.atmosphere === undefined ? undefined : boolean(source.atmosphere, 'knobs.atmosphere')
     const atmosphere = canHaveAtmosphere(type) && rawAtmosphere !== undefined && rawAtmosphere !== defaultAtmosphere(type)
@@ -277,6 +295,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
         pivot: degrees('pivot'),
         ...(atmosphere !== undefined && { atmosphere }),
         ...(ash && { ash }),
+        ...(flora && { flora }),
         ...(pulsar && { pulsar }),
         ...(rings.length && { rings }),
         ...(gas && { gas }),

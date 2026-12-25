@@ -3,7 +3,7 @@ import { openingFrames, openingZoom } from '../export/openingZoom'
 import { EXPORT_SCALES, type SceneRecipeV3 } from '../export/types'
 import { ditherModeOf, lightsOf, withLights } from '../export/sceneLook'
 import { defaultAtmosphere } from '../tsl/atmosphereSpec'
-import { ASH_LIMITS, ashOverrides, seededAsh, type AshSettings } from '../tsl/ashSpec'
+import { ASH_LIMITS, ashName, ashOverrides, seededAsh, type AshSettings } from '../tsl/ashSpec'
 import {
     DEFAULT_DITHER, DEFAULT_FALLOFF, DEFAULT_FOCUS, DEFAULT_KNOBS, DEFAULT_LOOK, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES,
     TILT_LIMITS, isStarType, tipLimits, type DitherMode, type PlanetKnobs, type PlanetLook,
@@ -14,6 +14,7 @@ import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, type CurvedKey, type
 import type { PlanetTypeId } from '../tsl/values'
 import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, type GasKnobs } from '../tsl/planets/gasGiantSpec'
+import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf, seededFlora, type Flora } from '../tsl/planets/fungalSpec'
 import { DISK_KNOBS, DISK_LOOK_IDS, type DiskDetails } from '../tsl/disk/spec'
 import { BUDDY_IDS, NO_BUDDY, type BuddyKnobs } from '../tsl/star/buddy'
 import { choiceKnob, isSeeded, keptChoice, modelOf, type AnyChoice } from '../tsl/star/family'
@@ -91,6 +92,8 @@ interface Flat {
     pivot: number
     atmosphere: boolean
     ash: AshSettings
+    // Undefined off Fungal World
+    flora: Flora | undefined
     // The pulsar's style index, then each of NUMBER_KNOBS in link steps
     pulsar: readonly number[]
     gas: readonly number[]
@@ -196,6 +199,7 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number, star?: A
         ...DEFAULT_KNOBS, scale: steps(starting.scale, 100, KNOB_LIMITS.scale), detail: starting.detail, tip: starting.tip, pivot: starting.pivot, cover: -1,
         atmosphere: starting.atmosphere,
         ash: seededAsh(type, seed),
+        flora: type === 'fungal' ? seededFlora(seed) : undefined,
         pulsar: starting.pulsar ? flatPulsar(starting.pulsar) : DEFAULT_PULSAR_FLAT, gas: starting.gas ? flatGas(starting.gas) : DEFAULT_GAS_FLAT, hidden: 0,
         colors: defaultColors(type, seed, star),
         lights: standing && [{ x: standing[0], y: standing[1], color: WHITE, intensity: 100, focus: DEFAULT_FOCUS, on: true }],
@@ -208,7 +212,7 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number, star?: A
     }
 }
 
-const { rings: _rings, ash: _ash, star: _star, dead: _dead, buddy: _buddy, ...PLAIN_KNOBS } = DEFAULT_KNOBS
+const { rings: _rings, ash: _ash, flora: _flora, star: _star, dead: _dead, buddy: _buddy, ...PLAIN_KNOBS } = DEFAULT_KNOBS
 const FIXED_KNOBS = {
     ...PLAIN_KNOBS, scale: steps(DEFAULT_KNOBS.scale, 100, KNOB_LIMITS.scale), cover: -1, pulsar: DEFAULT_PULSAR_FLAT, gas: DEFAULT_GAS_FLAT,
 } satisfies Partial<Flat>
@@ -473,7 +477,7 @@ const GROUPS: readonly Group[] = [
     { keys: ['lightMore'], pass: passLightMore },
     { keys: ['atmosphere'], pass: passAtmosphere },
     { keys: ['ash'], pass: (io, flat) => {
-        if (flat.type !== 'lavaWorld') throw new RangeError('ash on a type without vents')
+        if (!ashName(flat.type)) throw new RangeError('ash on a type without vents')
         flat.ash = {
             on: io.flag(flat.ash.on),
             amount: io.range(steps(flat.ash.amount, 100, ASH_LIMITS.amount), 0, 100) / 100,
@@ -491,6 +495,22 @@ const GROUPS: readonly Group[] = [
         const { flag, pick } = linkFields(io)
         const { on, pick: picked, exported } = flat.buddy
         flat.buddy = { on: flag('on', on), pick: pick('pick', picked, BUDDY_IDS, 16, null), exported: flag('exported', exported) }
+    } },
+    { keys: ['flora'], pass: (io, flat) => {
+        if (!flat.flora) throw new RangeError('caps on another type')
+        const { caps, kinds, size, growth, thickness, ground, haze } = flat.flora
+        const { pick } = linkFields(io)
+        const count = io.range(kinds.length, 1, MOST_KINDS)
+        const passed = Array.from({ length: count }, (_, i) => pick('kinds', kinds[i] ?? CAP_KINDS[0], CAP_KINDS, 32, CAP_KINDS[0]))
+        flat.flora = {
+            caps: io.range(steps(caps, 100, [0, 1]), 0, 100) / 100,
+            kinds: [...new Set(passed)],
+            size: io.range(steps(size, 100, SIZE_LIMITS), 25, 150) / 100,
+            growth: GROWTHS[io.range(GROWTHS.indexOf(growth), 0, GROWTHS.length - 1)]!,
+            thickness: io.range(steps(thickness, 100, THICKNESS_LIMITS), 50, 400) / 100,
+            ground: pick('ground', ground, GROUND_LOOKS, 16, GROUND_LOOKS[0]),
+            haze: io.range(steps(haze, 100, [0, 1]), 0, 100) / 100,
+        }
     } },
 ]
 
@@ -575,11 +595,12 @@ const flatten = (world: SharedWorld, version: number): Flat => {
         tip: steps(knobs.tip, 1, tipLimits(type)),
         pivot: degrees(knobs, 'pivot'),
         atmosphere: atmosphereHost ? knobs.atmosphere ?? defaultAtmosphere(type) : defaultAtmosphere(type),
-        ...(type === 'lavaWorld' && { ash: {
+        ...(ashName(type) && { ash: {
             ...base.ash, ...knobs.ash,
             amount: steps(knobs.ash?.amount ?? base.ash.amount, 100, ASH_LIMITS.amount) / 100,
             height: steps(knobs.ash?.height ?? base.ash.height, 100, ASH_LIMITS.height) / 100,
         } }),
+        ...(type === 'fungal' && { flora: floraOf(seed, knobs) }),
         ...(type === 'pulsar' && { pulsar: flatPulsar(knobs.pulsar ?? DEFAULT_PULSAR) }),
         ...(type === 'gasGiant1' && { gas: flatGas(knobs.gas ?? DEFAULT_GAS) }),
         hidden: layerNames(type).reduce((mask, name, index) =>
@@ -629,12 +650,14 @@ const unflatten = (flat: Flat): SharedWorld => {
     const unlike = (...keys: (keyof typeof FIXED_KNOBS)[]): boolean => keys.some((key) => JSON.stringify(flat[key]) !== JSON.stringify(FIXED_KNOBS[key]))
     const atmoMoved = flat.atmosphere !== defaultAtmosphere(flat.type)
     const ash = ashOverrides(flat.ash, base.ash)
+    const flora = flat.flora && floraKnob(flat.seed, flat.flora)
     const star = choiceKnob(flat.type, flat.star)
-    const knobs: PlanetKnobs | undefined = star || differs('buddy') || flat.rings.length > 0 || atmoMoved || ash || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
+    const knobs: PlanetKnobs | undefined = star || differs('buddy') || flora || flat.rings.length > 0 || atmoMoved || ash || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
         scale: flat.scale / 100, detail: flat.detail, cover: flat.cover < 0 ? null : flat.cover / 100,
         ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, tip: flat.tip, pivot: flat.pivot,
         ...(atmoMoved && { atmosphere: flat.atmosphere }),
         ...(ash && { ash }),
+        ...(flora && { flora }),
         ...(unlike('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
         ...(flat.rings.length && { rings: flat.rings.map(ringOf) }),
         ...(unlike('gas') && { gas: gasOf(flat.gas) }),

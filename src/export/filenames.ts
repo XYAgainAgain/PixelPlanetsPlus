@@ -19,6 +19,7 @@ const TYPE_SLUGS = {
     deadStar: 'dead-star',
     legacyStar: 'legacy-star',
     evaporite: 'evaporite',
+    fungal: 'fungal',
     pulsar: 'pulsar',
 } as const satisfies Record<PlanetTypeId, string>
 

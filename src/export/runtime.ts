@@ -17,7 +17,7 @@ import { DISK_FAR, extraPasses } from './contract'
 import { bodyFrameExtent, canonicalFrameSize, tiltRadians } from './layout'
 import { ditherModeOf, lightsOf } from './sceneLook'
 import { abortable, submitWhilePending } from './serialQueue'
-import { ringLoops } from './timing'
+import { phaseFalls, ringLoops } from './timing'
 import { isBodysDisk } from '../tsl/star/family'
 import type { RenderProgress, SceneRecipeV3 } from './types'
 
@@ -275,6 +275,7 @@ export const createExportSession = async (
                     const timing = frameOptions.timing === undefined ? options.timing : frameOptions.timing ?? undefined
                     activeRuntime.rotation.value = 0
                     activeRuntime.star?.setRingClock(recipe.body.ringClock)
+                    activeRuntime.pulse?.(timing ? phaseFalls(recipe.export) : recipe.export.counterclockwise === true, 0)
                     if (timing) activeRuntime.setExportPhase(phase, ringLoops(recipe))
                     else activeRuntime.setStillPhase(phase)
                     activeRuntime.rotation.value += tiltRadians(recipe.body.rotation)

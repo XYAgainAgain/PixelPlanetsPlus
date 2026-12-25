@@ -1,3 +1,5 @@
+import { setText } from './dom'
+
 const VALUE = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!
 const INDEX = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex')!
 const TYPE_PAUSE = 600
@@ -48,7 +50,7 @@ export const setupSelect = (select: HTMLSelectElement): void => {
     const optionId = (index: number): string => `${list.id}-${index}`
 
     const render = (): void => {
-        button.textContent = select.selectedOptions[0]?.text ?? ''
+        setText(button, select.selectedOptions[0]?.text ?? '')
         button.disabled = select.disabled
         if (select.disabled && isOpen()) close(false)
         else if (isOpen()) {

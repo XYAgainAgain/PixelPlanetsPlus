@@ -44,7 +44,7 @@ const spin = (canvas: HTMLCanvasElement): Animation => {
     return turn
 }
 
-/* data-center fills from 0; data-light, data-variant, and data-seeded feed the planet; data-star names the knob worn while a star is shown, reread on each refresh */
+/* data-planet names the drawing, which data-light, data-variant, and data-seeded feed; data-star replaces it while a star is shown; data-center fills from 0. A refresh rereads all. */
 export const setupSlider = (root: HTMLElement): void => {
     const input = root.querySelector<HTMLInputElement>('input[type="range"]')
     const name = root.dataset['planet']
@@ -103,6 +103,7 @@ export const setupSlider = (root: HTMLElement): void => {
             if (near && paint) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => paint({ at, value, colors }))
             return
         }
+        const name = root.dataset['planet']
         play(name === 'gas' ? value : null)
         if (!isKnobName(name)) return
         const look: KnobLook = {

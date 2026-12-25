@@ -17,6 +17,7 @@ import { setupPulsarControls } from './editor/pulsarControls'
 import { setupGasControls } from './editor/gasControls'
 import { setupStarShell, type Repaint, type StarCards, type StarCardsOptions } from './editor/starCards'
 import { createBuddyLabel, isCropped } from './editor/buddyLabel'
+import { COAST } from './editor/flick'
 import { setupStageGestures } from './editor/stageGestures'
 import {
     DEFAULT_ZOOM,
@@ -32,7 +33,7 @@ import {
 import { setupPaletteDialog } from './editor/paletteDialog'
 import { backendOf, initializeForcedWebGL, initializeRenderer } from './editor/renderer'
 import type { ComposerFormat, SceneComposer } from './export/composer'
-import { bodyFrameCells, hostBody, lightUvToBodyLocal, liveFramingScale, snapLight, tiltRadians } from './export/layout'
+import { bodyFrameCells, hostBody, lightUvToBodyLocal, liveFramingScale, overhangOf, snapLight, tiltRadians } from './export/layout'
 import { ditherModeOf, lightsOf, sameLights, withDither, withLights } from './export/sceneLook'
 import { openingCanvas, openingFrames, openingZoom } from './export/openingZoom'
 import type { BackdropV2, ExportScale, SceneRecipeV3 } from './export/types'
@@ -42,13 +43,14 @@ import { createLinkActions, lookupCode, openingMessage, shortCodesOn } from './s
 import { readShareLink, withPayload } from './share/links'
 import { PLANET_FACTORIES, createPlanet, loadPlanet, type PlanetRuntime, type QuadPoint } from './tsl/registry'
 import { atmosphereActive, atmosphereColorsFor, canHaveAtmosphere, defaultAtmosphere } from './tsl/atmosphereSpec'
-import { ASH_SLIDERS, ashOverrides, seededAsh, type AshSettings } from './tsl/ashSpec'
+import { ASH_SLIDERS, ashName, ashOverrides, canPuff, seededAsh, type AshSettings } from './tsl/ashSpec'
 import { BUILD_ERROR } from './tsl/rock/body'
 import { effectiveLights } from './tsl/lightRig'
 import {
-    DEFAULT_KNOBS, DEFAULT_LOOK, KNOB_LIMITS, MAX_LIGHTS, MAX_RINGS, defaultLight, hundredths, isDefaultLook, isStarType, tipLimits, type StarTypeId,
+    DEFAULT_KNOBS, DEFAULT_LOOK, KNOB_LIMITS, MAX_LIGHTS, MAX_RINGS, defaultLight, hundredths, isDefaultLook, isStarType, tipLimits, wholeDegrees, type StarTypeId,
     type DitherMode, type LightSource, type PlanetKnobs,
 } from './tsl/settings'
+import { floraKnob, floraOf, type CapKind, type Flora, type GroundLook, type Growth } from './tsl/planets/fungalSpec'
 import { DEFAULT_PULSAR, seededPulsar } from './tsl/pulsar/spec'
 import {
     GAS_PALETTES, keepLocked, presetLights, seededGiant, type GasPreset,
@@ -78,10 +80,10 @@ import { setupTooltips } from './ui/tooltip'
 
 const stillMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 // Types whose seed picks colors that no card of theirs holds
-const PALETTE_LOCKS: readonly PlanetTypeId[] = ['evaporite', 'legacyStar']
+const PALETTE_LOCKS: readonly PlanetTypeId[] = ['evaporite', 'fungal', 'legacyStar']
 
 // deadStar mirrors Lucy's seed in tsl/deadStar/presets.ts
-const OPENING_SEEDS: Partial<Record<PlanetTypeId, number>> = { gasGiant1: 69420, star: 6942069, deadStar: 21 }
+const OPENING_SEEDS: Partial<Record<PlanetTypeId, number>> = { gasGiant1: 69420, star: 6942069, deadStar: 21, fungal: 6942069 }
 const OPENING_PRESETS: Partial<Record<PlanetTypeId, string>> = { deadStar: 'lucy' }
 const openingSeed = (type: PlanetTypeId): number => OPENING_SEEDS[type] ?? 1
 const START_WORLD: SharedWorld = {
@@ -89,12 +91,13 @@ const START_WORLD: SharedWorld = {
     ...(stillMotion.matches && { speed: 0 }),
 }
 
-const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ash, star, dead, buddy, ...knobs }: PlanetKnobs): PlanetKnobs => ({
+const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ash, flora, star, dead, buddy, ...knobs }: PlanetKnobs): PlanetKnobs => ({
     ...knobs,
     ...(canHaveAtmosphere(type) && atmosphere !== undefined && atmosphere !== defaultAtmosphere(type) && { atmosphere }),
     ...(type === 'pulsar' && pulsar && { pulsar }),
     ...(type === 'gasGiant1' && gas && { gas }),
-    ...(type === 'lavaWorld' && ash && { ash }),
+    ...(ashName(type) && ash && { ash }),
+    ...(type === 'fungal' && flora && { flora }),
     ...(type === 'star' && star && { star }),
     ...(type === 'deadStar' && dead && { dead }),
     ...(isStarType(type) && buddy && { buddy }),
@@ -114,13 +117,15 @@ interface Opened {
 }
 
 const STAR_OFFLINE = 'The star could not load. Check your connection, then try again.'
+const WORLD_OFFLINE = 'That world could not load. Check your connection, then try again.'
+const offlineNote = (type: PlanetTypeId): string => isStarType(type) ? STAR_OFFLINE : WORLD_OFFLINE
 const DISK_OFFLINE = 'The disk could not load. Check your connection, then change the ring to try again.'
 
 const openPayload = async (payload: string): Promise<Opened> => {
     const ready = async (type: PlanetTypeId, rings?: readonly RingSpec[]): Promise<boolean> => await loadType(type, rings)?.then(() => true, () => false) ?? true
     try {
         const type = sharedType(payload)
-        if (type && !await ready(type)) return { world: null, problem: STAR_OFFLINE }
+        if (type && !await ready(type)) return { world: null, problem: offlineNote(type) }
         const world = decodeShare(payload)
         const { celestialType, knobs } = world.recipe
         return await ready(celestialType, knobs?.rings) ? { world, problem: null } : { world: null, problem: DISK_OFFLINE }
@@ -529,32 +534,55 @@ async function init(): Promise<LinkSource> {
     const phaseSpeed = (): number => planet.phasePerSecond ? STANDING_SPEED : speed
     // Godot's seconds, wrapped at PHASE_WRAP to stay precise in float math
     let phase = 0
+    // 0 under a hand, 1 at Rotation's full pace
+    let freed = 1
     // The latest live spin or composer edit, which framed links and stills carry
     let sharedPhase = 0
     let last = -1
 
-    // Degrees
+    // Whole degrees, as links carry them
     let tilt = 0
+    // The pose on screen while a hand or a coast turns the body; null at rest
+    let turning: { readonly tilt: number, readonly tip: number, readonly pivot: number } | null = null
+    const poseShown = () => turning ?? { tilt, tip: knobs.tip, pivot: knobs.pivot }
+    const followTurn = (next: ReturnType<typeof poseShown>): void => {
+        turning = next
+        const [wholeTilt, wholePivot] = [next.tilt, next.pivot].map((degrees) => wrapDegrees(Math.round(degrees))) as [number, number]
+        const wholeTip = planet.solid ? wrapDegrees(Math.round(next.tip)) : wholeDegrees(next.tip)
+        if (wholeTilt === tilt && wholeTip === knobs.tip && wholePivot === knobs.pivot) return
+        tilt = wholeTilt
+        knobs = { ...knobs, tip: wholeTip, pivot: wholePivot }
+        stageZoom.syncMetrics()
+        syncPose()
+        ringCard.sync()
+    }
+    const drawTurn = (): void => {
+        syncTilt()
+        applyKnobs(false)
+    }
     const turnSolid = (dx: number, dy: number): void => {
         if (!planet.solid || poseLock.locked()) return
         const { roll, pitch, yaw } = planet.solid.drag(dx, dy)
-        knobs = { ...knobs, tip: pitch, pivot: yaw }
-        // The body holds its exact turn until it rests.
-        tilt = roll
+        followTurn({ tilt: roll, tip: pitch, pivot: yaw })
         syncTilt()
-        syncPose()
     }
-    // Snaps to the whole degrees links carry, and picks the shaders for that exact Tip.
+    // Passed as unsettled, so a turn that ends at Tip 0 keeps its shaders and nothing hitches
     const restBody = (): void => {
-        setKnobs({})
+        setKnobs({}, false)
         starShell.refresh()
         sharedPhase = linkPhase()
         commitAddress()
     }
-    const endTurn = (): void => {
-        const turning = gestures.held() === 'spin' || gestures.coasting()
+    /* The caller sets the knobs next */
+    const cancelTurn = (): void => {
         gestures.cancel()
-        if (turning) restBody()
+        turning = null
+        syncTilt()
+    }
+    const endTurn = (): void => {
+        const turned = gestures.held() === 'spin' || gestures.coasting()
+        gestures.cancel()
+        if (turned) restBody()
     }
 
     const erupt = (at: QuadPoint | null): void => { planet.star?.erupt(at) }
@@ -564,7 +592,7 @@ async function init(): Promise<LinkSource> {
         planet: () => planet,
         uvAt: quadUvFromPointer,
         canDrag: () => liveView.presented()?.planet === planet,
-        pose: () => ({ tilt, tip: knobs.tip }),
+        pose: poseShown,
         poseHeld: () => {
             const [low, high] = tipLimits(planetId(planet))
             return poseLock.locked() || low === high
@@ -573,29 +601,27 @@ async function init(): Promise<LinkSource> {
         tipLimits: () => tipLimits(planetId(planet)),
         turnPhase: (delta) => {
             if (planet.star) {
-                setKnobs({ pivot: wrapDegrees(knobs.pivot + delta) }, false)
-                syncPose()
-                ringCard.sync()
-            } else phase = (phase + delta + PHASE_WRAP) % PHASE_WRAP
+                const shown = poseShown()
+                followTurn({ ...shown, pivot: shown.pivot + delta })
+                drawTurn()
+            } else {
+                phase = (phase + delta + PHASE_WRAP) % PHASE_WRAP
+                // A hand turns the planet, not its pulse
+                if (!stillMotion.matches) planet.pulse?.(speed > 0, speed > 0 ? delta : -delta)
+            }
         },
         turnSolid,
         setPose: (next) => {
-            const tiltChanged = next.tilt !== tilt
-            const tipChanged = next.tip !== knobs.tip
-            if (!tiltChanged && !tipChanged) return
-            if (tiltChanged) {
-                tilt = next.tilt
-                syncTilt()
-            }
-            // On a star, turnPhase always follows and applies both.
-            if (planet.star) {
-                knobs = { ...knobs, tip: next.tip }
-                return
-            }
-            if (tipChanged) setKnobs({ tip: next.tip }, false)
-            else stageZoom.syncMetrics()
-            syncPose()
-            ringCard.sync()
+            followTurn({ ...poseShown(), ...next })
+            // On a star, turnPhase always follows and draws both
+            if (!planet.star) drawTurn()
+        },
+        loose: () => turning !== null && !stillMotion.matches && (turning.tilt !== tilt || turning.tip !== knobs.tip || turning.pivot !== knobs.pivot),
+        settle: (kept) => {
+            if (!turning) return
+            const near = (from: number, to: number): number => to + (wrapDegrees(from - to + 180) - 180) * kept
+            turning = { tilt: near(turning.tilt, tilt), tip: near(turning.tip, knobs.tip), pivot: near(turning.pivot, knobs.pivot) }
+            drawTurn()
         },
         spun: () => {
             sharedPhase = linkPhase()
@@ -735,11 +761,15 @@ async function init(): Promise<LinkSource> {
         const dt = last < 0 ? 0 : Math.min(t - last, 0.1)
         last = t
         const held = gestures.held()
+        // Eases over a coast, so a throw blends into Rotation
+        freed = held === 'spin' ? 0 : freed > 0.999 ? 1 : 1 - (1 - freed) * Math.exp(-dt / COAST)
         // Negated from Godot's, so a right drag moves the surface right.
-        const rate = planet.phasePerSecond?.() ?? (held === 'spin' ? 0 : -speed / 0.1 * planet.phaseRate)
+        const rate = planet.phasePerSecond?.() ?? -speed / 0.1 * planet.phaseRate * freed
         // Rounded at rest, so a paused planet and its link match.
         phase = rate === 0 && held === null && !gestures.coasting() ? linkPhase() : (phase + dt * rate + PHASE_WRAP) % PHASE_WRAP
         gestures.advance(dt)
+        // The rest of Rotation 0.1's pace, so a pulse neither speeds up nor slows with the turn
+        planet.pulse?.(speed > 0, stillMotion.matches ? 0 : dt * (planet.phaseRate - Math.abs(rate)))
         stageZoom.advance(dt)
         planet.star?.advance(dt, gestures.pace())
         planet.updateTime(phase)
@@ -885,7 +915,15 @@ async function init(): Promise<LinkSource> {
     const ashInputs = ASH_SLIDERS.map((key) => [key, $<HTMLInputElement>(`ash-${key}`)] as const)
     const effectiveAsh = (): AshSettings => ({ ...seededAsh(planetId(planet), seed), ...knobs.ash })
     let heldAsh: Partial<AshSettings> = {}
-    let lockedAsh: AshSettings | null = null
+    // By type, since vents and spore clouds share the controls
+    let lockedAsh: Partial<Record<PlanetTypeId, AshSettings>> = {}
+    const capsInput = $<HTMLInputElement>('caps')
+    const capSizeInput = $<HTMLInputElement>('cap-size')
+    const kindInputs = [1, 2, 3].map((slot) => $<HTMLSelectElement>(`cap-kind-${slot}`))
+    const groundInput = $<HTMLSelectElement>('ground-look')
+    const hazeInput = $<HTMLInputElement>('haze')
+    const thicknessInput = $<HTMLInputElement>('thickness')
+    const growthInput = $('growth')
     const scaleInput = $<HTMLInputElement>('scale')
     const detailInput = $<HTMLInputElement>('detail')
     const coverInput = $<HTMLInputElement>('cover')
@@ -900,7 +938,8 @@ async function init(): Promise<LinkSource> {
     const terrainLock = createSectionLock($('sec-terrain'), (locked) => {
         const type = planetId(planet)
         lockedAtmosphere = locked ? (canHaveAtmosphere(type) ? atmosphereActive(type, knobs) : null) : null
-        lockedAsh = locked && type === 'lavaWorld' ? effectiveAsh() : null
+        lockedAsh = locked && ashName(type) ? { [type]: effectiveAsh() } : {}
+        if (!locked && type !== 'fungal') knobs = { ...knobs, flora: undefined }
         syncKnobs()
     })
     const motionLock = createSectionLock($('sec-motion'), () => {})
@@ -977,6 +1016,7 @@ async function init(): Promise<LinkSource> {
             const first = rings[0]
             const flat = !knobs.rings?.length && first?.equatorial && Math.abs(knobs.tip) < 8 && !poseLock.locked() && planet.solid === undefined
             const cover = planet.cover()
+            if (flat) gestures.stopSpin()
             setKnobs({ rings: rings.length ? rings : undefined, ...(flat && { tip: isDisk(first) ? Math.round(offEdge(knobs.tip)) : first.pitch }) }, settled, syncBody)
             // Debris scars a White Dwarf
             if (planet.cover() !== cover) {
@@ -995,6 +1035,7 @@ async function init(): Promise<LinkSource> {
         tip: () => knobs.tip,
         setTip: (tip, settled) => {
             if (poseLock.locked()) return ringCard.sync()
+            gestures.stopSpin()
             const [low, high] = tipLimits(planetId(planet))
             setKnobs({ tip: Math.min(high, Math.max(low, tip)) }, settled)
             syncPose()
@@ -1217,6 +1258,11 @@ async function init(): Promise<LinkSource> {
         for (const [key, input] of ashInputs) {
             showReadout(input, key === 'count' ? String(ash[key]) : ash[key].toFixed(2))
         }
+        const { caps, size, thickness, haze } = floraOf(seed, knobs)
+        showReadout(capsInput, amount(caps))
+        showReadout(capSizeInput, amount(size))
+        showReadout(hazeInput, amount(haze))
+        showReadout(thicknessInput, `${thickness.toFixed(2)}×`)
     }
 
     const syncPose = (): void => {
@@ -1242,6 +1288,22 @@ async function init(): Promise<LinkSource> {
         moveSlider(detailInput, knobs.detail)
         if (cover !== null) moveSlider(coverInput, cover)
     }
+    const syncAsh = (): void => {
+        const type = planetId(planet)
+        const [fungal, ash] = [type === 'fungal', effectiveAsh()]
+        const has = canPuff(type, seed, knobs)
+        ashInput.checked = has && ash.on
+        setAvailable(ashInput, $('ash-hint'), has)
+        $('ash-hint').textContent = fungal ? 'Needs some Caps to puff' : 'Only Lava World has vents'
+        $('ash-tip').dataset['tip'] = fungal ? 'spores' : has ? 'ash' : 'ashUnavailable'
+        for (const part of document.querySelectorAll<HTMLElement>('[data-spores]')) part.hidden = (part.dataset['spores'] === 'yes') !== fungal
+        $('ash-sliders').hidden = !ashInput.checked
+        for (const [key, input] of ashInputs) {
+            $(`ash-${key}-tip`).dataset['tip'] = `${fungal ? 'spores' : 'ash'}-${key}`
+            input.parentElement!.dataset['planet'] = fungal ? 'spores' : 'lava'
+            moveSlider(input, ash[key])
+        }
+    }
     // A drag skips this so its thumb never snaps under the pointer.
     const syncKnobs = (): void => {
         const { layers } = planet.metadata
@@ -1251,13 +1313,17 @@ async function init(): Promise<LinkSource> {
         atmosphereInput.checked = atmosphereActive(type, knobs)
         setAvailable(atmosphereInput, $('atmosphere-hint'), hasAtmo)
         atmosphereTip.dataset['tip'] = hasAtmo ? 'atmosphere' : 'atmosphereUnavailable'
-        const hasAsh = type === 'lavaWorld'
-        const ash = effectiveAsh()
-        ashInput.checked = hasAsh && ash.on
-        setAvailable(ashInput, $('ash-hint'), hasAsh)
-        $('ash-tip').dataset['tip'] = hasAsh ? 'ash' : 'ashUnavailable'
-        $('ash-sliders').hidden = !ashInput.checked
-        for (const [key, input] of ashInputs) moveSlider(input, ash[key])
+        syncAsh()
+        const flora = floraOf(seed, knobs)
+        for (const id of ['haze', 'caps', 'cap-size', 'cap-kinds', 'growth', 'ground', 'thickness']) $(`${id}-field`).hidden = type !== 'fungal'
+        moveSlider(hazeInput, 100 * flora.haze)
+        setAvailable(hazeInput, $('haze-hint'), atmosphereInput.checked)
+        moveSlider(capsInput, 100 * flora.caps)
+        moveSlider(capSizeInput, 100 * flora.size)
+        kindInputs.forEach((input, i) => { input.value = flora.kinds[i] ?? '' })
+        groundInput.value = flora.ground
+        moveSlider(thicknessInput, 100 * Math.log2(flora.thickness))
+        pressSegment(growthInput, flora.growth)
         moveKnobs()
         moveSlider(ringRollInput, knobs.ringRoll)
         moveSlider(ringPitchInput, knobs.ringPitch)
@@ -1277,16 +1343,22 @@ async function init(): Promise<LinkSource> {
         syncKnobReadouts()
     }
 
-    const setKnobs = (change: Partial<PlanetKnobs>, settled = true, refresh = stageZoom.syncMetrics): void => {
-        knobs = { ...knobs, ...change }
-        if (settled && planet.star) knobs = { ...knobs, pivot: Math.round(knobs.pivot) }
-        planet.setKnobs(knobs, settled)
+    const applyKnobs = (settled: boolean): void => {
+        planet.setKnobs(turning ? { ...knobs, tip: turning.tip, pivot: turning.pivot } : knobs, settled)
         const shift = planet.star?.takeShift() ?? null
         if (shift !== null) {
             phase = (phase + shift + PHASE_WRAP) % PHASE_WRAP
             // On the new loop, the old phase shows another surface.
             sharedPhase = linkPhase()
         }
+    }
+    const setKnobs = (change: Partial<PlanetKnobs>, settled = true, refresh = stageZoom.syncMetrics): void => {
+        knobs = { ...knobs, ...change }
+        if (turning && gestures.held() !== 'spin' && !gestures.coasting()) {
+            turning = null
+            syncTilt()
+        }
+        applyKnobs(settled)
         syncKnobReadouts()
         refresh()
     }
@@ -1390,8 +1462,9 @@ async function init(): Promise<LinkSource> {
             change.detail = rolled.detail
             if (isStarType(type)) change.cover = null
             if (!atmosphereHeld) change.atmosphere = atmosphereKnob(type, rolled.atmosphere)
+            change.flora = undefined
         }
-        change.ash = type === 'lavaWorld' ? ashOverrides(lockedAsh ?? heldAsh, rolled.ash) : undefined
+        change.ash = ashName(type) ? ashOverrides(lockedAsh[type] ?? heldAsh, rolled.ash) : undefined
         return { change, left, tilt: rolledTilt, speed: motionLock.locked() || stillMotion.matches || isStarType(type) ? null : rolled.speed }
     }
 
@@ -1423,7 +1496,7 @@ async function init(): Promise<LinkSource> {
             }, () => {
                 if (!wanted()) return
                 typeSelect.value = planet.metadata.name
-                showLinkNote(STAR_OFFLINE)
+                showLinkNote(offlineNote(type))
             })
             return
         }
@@ -1432,8 +1505,8 @@ async function init(): Promise<LinkSource> {
         atmosphereHeld = false
         heldAsh = {}
         const toSeed = seedFor(type)
-        if (terrainLock.locked() && type === 'lavaWorld') lockedAsh ??= seededAsh(type, toSeed)
-        knobs = { ...knobs, cover: terrainLock.locked() ? knobs.cover ?? outgoing.cover() : null }
+        if (terrainLock.locked() && ashName(type)) lockedAsh[type] ??= seededAsh(type, toSeed)
+        knobs = { ...knobs, cover: terrainLock.locked() ? knobs.cover ?? outgoing.cover() : null, ...(terrainLock.locked() && leaving === 'fungal' && { flora: floraOf(seed, knobs) }) }
         paletteLock.set(paletteLocked.has(type))
         const { change, left, tilt: rolledTilt, speed: rolledSpeed, held } = rollDestination(type, toSeed)
         const lockedAtmo = lockedAtmosphereFor(type, toSeed)
@@ -1443,8 +1516,8 @@ async function init(): Promise<LinkSource> {
         if (toSeed !== seed) moveSeed(toSeed)
         left.forEach(ringCard.removeAt)
         knobs = { ...knobs, ...change, ...lockedAtmo }
+        cancelTurn()
         if (rolledTilt !== null) tilt = rolledTilt
-        gestures.cancel()
         pendingStyle = undefined
         planet = cache.take(typeSelect.value, seed, knobs)
         if (held || planet.star) paint(planet, held)
@@ -1486,7 +1559,7 @@ async function init(): Promise<LinkSource> {
     }
     const reseed = (next: number): void => {
         picker.close()
-        gestures.cancel()
+        cancelTurn()
         planet.reseed(next)
         moveSeed(next)
         layerList.showColors()
@@ -1502,6 +1575,7 @@ async function init(): Promise<LinkSource> {
         knobs.rings ?? null,
         planet.metadata === PLANETS.pulsar ? knobs.pulsar : null,
         planet.star ? bodyFrameCells(planet.metadata, planet.pixels.value, knobs, seed) : null,
+        overhangOf(planet.metadata, knobs, seed),
         atmosphereActive(planetId(planet), knobs),
     ])
     /* Gas presets and pulsar looks call reseed instead, since they bring their values. */
@@ -1514,7 +1588,7 @@ async function init(): Promise<LinkSource> {
         const keepAtmo = !held && type === 'gasGiant1' && !rimFollows(type)
             ? planet.palette.colors().slice(surfaceCount(type))
             : null
-        if (terrainLock.locked() && knobs.cover === null) setKnobs({ cover: planet.cover() })
+        if (terrainLock.locked()) setKnobs({ cover: knobs.cover ?? planet.cover(), ...(type === 'fungal' && { flora: floraOf(seed, knobs) }) })
         ringCard.clearCustom()
         const previousSeed = seed
         const previousPalette = paletteHex()
@@ -1584,12 +1658,15 @@ async function init(): Promise<LinkSource> {
         syncSpeed()
     }
     speedInput.addEventListener('input', () => {
+        const fell = speed > 0
         syncSpeed()
+        // A change of direction reverses how the pulse reads the phase; this holds it in place
+        if (speed > 0 !== fell) planet.pulse?.(!fell, fell ? -2 * phase : 2 * phase)
         if (speed === 0) sharedPhase = linkPhase()
     })
 
     const syncTilt = (): void => {
-        planet.rotation.value = tiltRadians(tilt)
+        planet.rotation.value = tiltRadians(poseShown().tilt)
     }
     const tiltFrom = (input: HTMLInputElement): void => {
         // A stopped coast needs settling, and a solid body drops the turn a drag left it holding.
@@ -1621,17 +1698,28 @@ async function init(): Promise<LinkSource> {
         atmosphereHeld = true
         const framed = framing()
         setKnobs({ atmosphere: atmosphereKnob(type, atmosphereInput.checked) })
+        setAvailable(hazeInput, $('haze-hint'), atmosphereInput.checked)
         layerList.rebuild()
         if (framing() !== framed) refitScene()
         syncBody()
         onEdit(true)
     })
 
+    /* For knobs that can move the body's outline */
+    const setGrowth = (change: Partial<PlanetKnobs>): void => {
+        const framed = framing()
+        setKnobs(change)
+        if (framing() === framed) return
+        refitScene()
+        syncBody()
+    }
     const editAsh = (change: Partial<AshSettings>): void => {
-        if (planetId(planet) !== 'lavaWorld') return
+        const type = planetId(planet)
+        if (!ashName(type)) return
         heldAsh = { ...heldAsh, ...change }
-        if (lockedAsh) lockedAsh = { ...lockedAsh, ...change }
-        setKnobs({ ash: ashOverrides({ ...effectiveAsh(), ...change }, seededAsh('lavaWorld', seed)) })
+        const locked = lockedAsh[type]
+        if (locked) lockedAsh[type] = { ...locked, ...change }
+        setGrowth({ ash: ashOverrides({ ...effectiveAsh(), ...change }, seededAsh(type, seed)) })
     }
     ashInput.addEventListener('change', () => {
         editAsh({ on: ashInput.checked, hidden: false })
@@ -1643,6 +1731,36 @@ async function init(): Promise<LinkSource> {
         input.addEventListener('input', () => { editAsh({ [key]: input.valueAsNumber }) })
     }
 
+    const editFlora = (change: Partial<Flora>): void => {
+        const puffed = planet.ashLayer() !== null
+        setGrowth({ flora: floraKnob(seed, { ...floraOf(seed, knobs), ...change }) })
+        syncAsh()
+        if ((planet.ashLayer() !== null) !== puffed) layerList.rebuild()
+    }
+    capsInput.addEventListener('input', () => { editFlora({ caps: hundredths(Number(capsInput.value) / 100) }) })
+    capSizeInput.addEventListener('input', () => { editFlora({ size: hundredths(Number(capSizeInput.value) / 100) }) })
+    hazeInput.addEventListener('input', () => { editFlora({ haze: hundredths(Number(hazeInput.value) / 100) }) })
+    kindInputs.forEach((input, slot) => {
+        input.addEventListener('change', () => {
+            const old = floraOf(seed, knobs).kinds
+            const picked = input.value as CapKind | ''
+            // A kind from another menu trades places
+            const kinds = picked === '' ? old.filter((_, i) => i !== slot) : old.map((kind) => kind === picked ? old[slot] ?? kind : kind)
+            if (picked !== '') kinds[slot] = picked
+            editFlora({ kinds: [...new Set(kinds)].filter(Boolean) })
+            syncKnobs()
+            onEdit(true)
+        })
+    })
+    groundInput.addEventListener('change', () => {
+        editFlora({ ground: groundInput.value as GroundLook })
+        onEdit(true)
+    })
+    thicknessInput.addEventListener('input', () => { editFlora({ thickness: hundredths(2 ** (Number(thicknessInput.value) / 100)) }) })
+    setupSegments(growthInput, (growth) => {
+        editFlora({ growth: growth as Growth })
+        onEdit(true)
+    })
     scaleInput.addEventListener('input', () => { setKnobs({ scale: scaleFromSlider() }, false) })
     detailInput.addEventListener('input', () => { setKnobs({ detail: Number(detailInput.value) }, false) })
     // The slider is finer than a hundredth, so a native single key press changes nothing.
@@ -1743,7 +1861,7 @@ async function init(): Promise<LinkSource> {
         },
         applySeeded: () => {
             picker.close()
-            gestures.cancel()
+            cancelTurn()
             const framed = framing()
             const { change, tilt: rolledTilt, speed: rolledSpeed } = rollKnobs('gasGiant1', planet.palette.defaults().map((color) => color.toHex()), 'seeded')
             if (rolledTilt !== null) moveTilt(rolledTilt)
@@ -2180,7 +2298,7 @@ async function init(): Promise<LinkSource> {
         $('tab-export').addEventListener(type, () => { loadComposer().catch(() => {}) }, { once: true })
     }
 
-    const liveControls = [typeSelect, pixelsInput, pixelsNumber, speedInput, tiltInput, tipInput, pivotInput, scaleInput, detailInput, coverInput, ringRollInput, ringPitchInput, ...Object.values(poseInputs), ditherInput, caToggle, ...Object.values(lookInputs), ...ashInputs.map(([, input]) => input), backgroundSelect, seedInput]
+    const liveControls = [typeSelect, pixelsInput, pixelsNumber, speedInput, tiltInput, tipInput, pivotInput, scaleInput, detailInput, coverInput, ringRollInput, ringPitchInput, ...Object.values(poseInputs), ditherInput, caToggle, ...Object.values(lookInputs), ...ashInputs.map(([, input]) => input), capsInput, capSizeInput, hazeInput, thicknessInput, backgroundSelect, seedInput]
     for (const control of liveControls) {
         control.addEventListener('input', () => { onEdit(false) })
         control.addEventListener('change', () => { onEdit(true) })
@@ -2196,11 +2314,11 @@ async function init(): Promise<LinkSource> {
         paletteDialog.close()
         if (tabs.current === 'export') tabs.select(tabBeforeExport)
         addressHeld = false
-        gestures.cancel()
+        cancelTurn()
         atmosphereHeld = false
         lockedAtmosphere = null
         heldAsh = {}
-        lockedAsh = null
+        lockedAsh = {}
         gasControls.unlock()
         pulsarControls.unlock()
         for (const cards of Object.values(starCards)) cards.unlock()

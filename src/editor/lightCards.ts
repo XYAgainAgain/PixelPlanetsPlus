@@ -1,6 +1,6 @@
 import { MAX_LIGHTS, hundredths, type LightSource } from '../tsl/settings'
 import type { ColorPicker } from '../ui/colorPicker'
-import { part, setDescribed } from '../ui/dom'
+import { part, setDescribed, setText } from '../ui/dom'
 import { setAvailable } from '../ui/hint'
 import { setupCard } from '../ui/sections'
 import { setupSliders } from '../ui/slider'
@@ -120,7 +120,7 @@ export const createLightCards = ({ picker, lights, setLights, onStage, quickPick
             const lock = part(card, 'lock', HTMLButtonElement)
             const remove = part(card, 'remove', HTMLButtonElement)
             const move = part(card, 'move', HTMLButtonElement)
-            part(card, 'name', HTMLElement).textContent = name
+            setText(part(card, 'name', HTMLElement), name)
             on.ariaLabel = `${name} power`
             lock.ariaLabel = `Lock ${name}`
             move.ariaLabel = `Move ${name}`

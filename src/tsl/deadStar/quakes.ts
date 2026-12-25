@@ -17,7 +17,7 @@ const GAP = 16
 /* Slow to rise, so nothing strobes */
 export const powerAt = (age: number, seconds = ERUPTION): number => ease(0, RISE, age * seconds) * ease(0, 0.75, 1 - age)
 
-export const randomPlace = (next: () => number): Direction => {
+const randomPlace = (next: () => number): Direction => {
     const [y, turn] = [next() * 1.7 - 0.85, next() * 2 * Math.PI]
     const flat = Math.sqrt(1 - y * y)
     return [Math.cos(turn) * flat, y, Math.sin(turn) * flat]

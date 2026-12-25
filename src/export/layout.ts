@@ -1,4 +1,6 @@
-import { ATMOSPHERE_OVERHANG, atmosphereActive } from '../tsl/atmosphereSpec'
+import { seededAsh } from '../tsl/ashSpec'
+import { airOverhang, atmosphereActive } from '../tsl/atmosphereSpec'
+import { floraOf, sproutReach } from '../tsl/planets/fungalSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { FRAME_MARGIN, HOST_RADIUS, PLANET_BODY, farthest, isDisk, isRocky, outerEdge, ringFrameCells, type HostBody, type RingSpec } from '../tsl/ring/spec'
 import { NO_BUDDY, buddyRoom, placeBuddy, type BuddyPlace } from '../tsl/star/buddy'
@@ -76,10 +78,15 @@ const ringSpan = (ring: RingSpec, pixels: number): number =>
 const typeOf = (metadata: PlanetValues): PlanetTypeId | undefined =>
     (Object.keys(PLANETS) as PlanetTypeId[]).find((type) => PLANETS[type] === metadata)
 
-export const atmosphereOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): boolean => {
+/* Planet widths of air past the disc, 0 without an atmosphere */
+export const atmosphereOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): number => {
     const type = typeOf(metadata)
-    return type !== undefined && atmosphereActive(type, knobs)
+    return type !== undefined && atmosphereActive(type, knobs) ? airOverhang(type) : 0
 }
+
+/* Planet widths past the largest layer's quad */
+export const overhangOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined, seed: number): number =>
+    metadata === PLANETS.fungal ? sproutReach(floraOf(seed, knobs), { ...seededAsh('fungal', seed), ...knobs?.ash }) : metadata.frameOverhang ?? 0
 
 /* `span` in planet widths, result in world units */
 const scaleFor = (metadata: PlanetValues, stageAspect: number, span: number): number => {
@@ -90,7 +97,8 @@ const scaleFor = (metadata: PlanetValues, stageAspect: number, span: number): nu
 
 /* The default `pixels` is the smallest link grid, for a conservative ring fit. */
 export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels = 12, seed: number): number => {
-    const atmoSpan = atmosphereOf(metadata, knobs) ? 1 + 2 * ATMOSPHERE_OVERHANG : 0
+    const air = atmosphereOf(metadata, knobs)
+    const atmoSpan = air ? 1 + 2 * air : 0
     return scaleFor(metadata, stageAspect, metadata.reachFrame === 'beams' ? 2 * reach(knobs) : metadata.starType ? bodyFrameExtent(metadata, pixels, knobs, seed)
         : Math.max(Math.max(...metadata.layers.map((layer) => layer.quadScale)) + 2 * (metadata.frameOverhang ?? 0), atmoSpan, ...ringsOf(metadata, knobs).map((ring) => ringSpan(ring, pixels))))
 }
@@ -129,8 +137,10 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs: Pl
     // Even count, so the pulsar sits between the two middle cells
     if (metadata.reachFrame === 'beams') return 2 * Math.ceil(pixels * reach(knobs))
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
-    const margin = metadata.frameOverhang ? Math.ceil(metadata.frameOverhang * pixels) + 1 : 0
-    const atmoCells = atmosphereOf(metadata, knobs) ? Math.round(pixels) + 2 * (Math.ceil(ATMOSPHERE_OVERHANG * pixels) + 1) : 0
+    const overhang = overhangOf(metadata, knobs, seed)
+    const margin = overhang ? Math.ceil(overhang * pixels) + 1 : 0
+    const air = atmosphereOf(metadata, knobs)
+    const atmoCells = air ? Math.round(pixels) + 2 * (Math.ceil(air * pixels) + 1) : 0
     const rings = ringsOf(metadata, knobs)
     return Math.max(1, Math.round(pixels * largest) + 2 * margin, atmoCells, ...rings.map((ring) => ringFrameCells(ring, pixels)))
 }

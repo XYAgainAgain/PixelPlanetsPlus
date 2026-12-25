@@ -1,4 +1,5 @@
 import { evaporitePalette } from './planets/evaporitePalette'
+import { SLOT_NAMES, fungalPalette } from './planets/fungalPalette'
 import { COLOR_SETS } from './pulsar/spec'
 import { SEEDED_STAR, standingStar } from './star/choice'
 import { GAS_PALETTES } from './planets/gasGiantSpec'
@@ -101,6 +102,8 @@ export interface PlanetValues {
     // Passes sort by depth, so each is drawn cut by the ones below it
     cutPasses?: boolean
     legacy?: boolean
+    // Color names by palette slot
+    slotNames?: readonly string[]
     layers: readonly LayerValues[]
 }
 
@@ -116,6 +119,7 @@ const STAR_COLORS = standingStar(1, SEEDED_STAR).colors.map(tupleOf)
 // Only their count matters: the model colors every seed
 const DEAD_COLORS = Array.from({ length: 14 }, (): Vec4Tuple => [1, 1, 1, 1])
 const EVAPORITE_COLORS = evaporitePalette(1).map(({ r, g, b, a }): Vec4Tuple => [r, g, b, a])
+const FUNGAL_COLORS = fungalPalette(1).map(tupleOf)
 const GAS_COLORS = GAS_PALETTES.sand.map(tupleOf)
 // The four layers read one elevation field
 const PLAYA = {
@@ -616,6 +620,24 @@ export const PLANETS = {
             { ...PLAYA, node: 'Terraces', colors: EVAPORITE_COLORS.slice(9, 17) },
             // 1 − cover
             { ...PLAYA, node: 'Brine', cloudCoverRange: [0.54, 0.75], colors: EVAPORITE_COLORS.slice(17, 25) },
+        ],
+    },
+    fungal: {
+        name: 'Fungal World',
+        ringHost: true,
+        scene: 'none',
+        relativeScale: 1.0,
+        guiZoom: 1.0,
+        depthBuffer: true,
+        cutPasses: true,
+        slotNames: SLOT_NAMES,
+        layers: [
+            // Seed 1's colors; fungalPalette.ts recolors each seed. Size and octaves only mark Scale and Detail as live.
+            { node: 'Ground', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], size: 5, octaves: 3, colors: [...FUNGAL_COLORS.slice(0, 12), FUNGAL_COLORS[22]!], slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 22] },
+            { node: 'Pools', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], colors: FUNGAL_COLORS.slice(12, 16), slots: [12, 13, 14, 21] },
+            { node: 'Mycelia', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], colors: FUNGAL_COLORS.slice(16, 22), slots: [15, 16, 17, 18, 19, 20] },
+            // After the ring system's depth reset at 1000, and before its rings
+            { node: 'Caps', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], order: 500.5, colors: FUNGAL_COLORS.slice(23), slots: [23, 24, 25, 26, 27] },
         ],
     },
     pulsar: {

@@ -954,6 +954,11 @@ select.ui-select[data-enhanced] {
   filter: drop-shadow(0 2px rgb(0 0 0 / 0.75));
   pointer-events: none;
 
+  /* WebKit only: on Linux, repainting this filter outside a layer can blank the WebGL stage */
+  @supports (hanging-punctuation: first) {
+    will-change: transform;
+  }
+
   > canvas {
     display: block;
     inline-size: 100%;

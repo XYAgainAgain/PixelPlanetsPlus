@@ -27,6 +27,7 @@ import { loadModel } from '../tsl/star/family'
 import { STAR_MODEL } from '../tsl/star/model'
 import { layOutRocks, wrapRockPhase } from '../tsl/ring/rocks'
 import { FRAME_MARGIN, MATCH_PLANET_SPEED, PLANET_BODY, STYLE_IDS, farthest, outerEdge, ringsFit, standingRing } from '../tsl/ring/spec'
+import { seededFlora, type Growth } from '../tsl/planets/fungalSpec'
 import { DEFAULT_KNOBS } from '../tsl/settings'
 import { SEEDED_STAR, starOf, type StarChoice } from '../tsl/star/choice'
 import { cellsFor, starReach } from '../tsl/star/frame'
@@ -69,6 +70,15 @@ describe('export layout', () => {
         expect(grid.height).toBe(22)
         expect(grid.frames).toHaveLength(5)
         expect(grid.frames.at(-1)).toEqual({ index: 4, x: 14, y: 12, width: 10, height: 8 })
+    })
+
+    it('gives a Fungal World room for its caps, by the slider or the seed', () => {
+        const flora = (caps: number, growth: Growth = 'mixed') => ({ ...DEFAULT_KNOBS, flora: { caps, growth }, ash: { on: false } })
+        const cells = (...grown: Parameters<typeof flora>) => canonicalFrameSize('fungal', 100, flora(...grown), 3)
+        expect([cells(0), cells(0.01), cells(1), cells(1, 'meadow'), cells(1, 'groves')]).toEqual([100, 142, 142, 134, 144])
+        const seeded = [6, 3].map((seed) => canonicalFrameSize('fungal', 100, { ...DEFAULT_KNOBS, ash: { on: false } }, seed) > 100)
+        expect(seeded).toEqual([6, 3].map((seed) => seededFlora(seed).caps > 0))
+        expect(liveFramingScale(PLANETS.fungal, 1.5, flora(1), 3)).toBe(liveFramingScale(PLANETS.fungal, 1.5, flora(0), 3))
     })
 
     it('keeps frame count independent of columns', () => {

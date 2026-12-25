@@ -17,7 +17,7 @@ const countMeshes = (planet: PlanetRuntime): number => {
 }
 
 const previewKeyOf = (seed: number, knobs: PlanetKnobs): string =>
-    JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null, knobs.star ?? null, knobs.dead ?? null, knobs.rings ?? null])
+    JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null, knobs.flora ?? null, knobs.star ?? null, knobs.dead ?? null, knobs.rings ?? null])
 
 export const createPlanetCache = () => {
     const saved = new Map<string, { planet: PlanetRuntime, meshes: number, previewKey: string | null, visited: boolean }>()

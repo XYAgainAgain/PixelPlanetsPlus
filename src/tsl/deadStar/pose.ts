@@ -27,6 +27,12 @@ export const starToView = ({ tilt, tip, turn }: Angles, [x, y, z]: Direction): D
     return [across * Math.cos(tilt) + down * Math.sin(tilt), across * Math.sin(tilt) - down * Math.cos(tilt), back * Math.cos(tip) - y * Math.sin(tip)]
 }
 
+/* Near the middle of the disc: a patch at its edge can miss every pixel */
+export const placeInView = (star: DeadStar, phase: number, next: () => number): Direction => {
+    const [out, turn] = [Math.sqrt(next()) * 0.7, next() * 2 * Math.PI]
+    return levelToStar(anglesOf(star, phase), [Math.cos(turn) * out, Math.sin(turn) * out, Math.sqrt(1 - out * out)])
+}
+
 /* `x` and `y` in disc radii from the center, y down; null off the disc */
 export const pointOnDead = (x: number, y: number, star: DeadStar, pixels: number, phase: number): Direction | null => {
     const ball = ballOf(star.knobs.size, pixels)

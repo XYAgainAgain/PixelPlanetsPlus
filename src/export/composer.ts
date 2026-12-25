@@ -45,7 +45,7 @@ import type { ExportFile, ExportRunner } from './contract'
 import type { GpuHost } from '../gpu'
 import { inkOn, parseHex } from '../ui/color'
 import type { PickRequest } from '../ui/colorPicker'
-import { setDescribed } from '../ui/dom'
+import { setDescribed, setText } from '../ui/dom'
 import { setAvailable } from '../ui/hint'
 import { refreshSlider } from '../ui/slider'
 import { paintSwatch } from '../ui/swatch'
@@ -533,7 +533,7 @@ export const createSceneComposer = (options: ComposerOptions): SceneComposer => 
     const requestKey = ({ id: _id, ...request }: RenderRequest): string => JSON.stringify(request)
 
     const labelDownload = (): void => {
-        download.textContent = vector ? preparedSvg ? 'Save SVG' : 'Download SVG' : format === 'png' ? 'Download PNG' : format === 'gif' ? 'Download GIF' : 'Download Spritesheet'
+        setText(download, vector ? preparedSvg ? 'Save SVG' : 'Download SVG' : format === 'png' ? 'Download PNG' : format === 'gif' ? 'Download GIF' : 'Download Spritesheet')
     }
 
     const syncPreparedSvg = (): void => {

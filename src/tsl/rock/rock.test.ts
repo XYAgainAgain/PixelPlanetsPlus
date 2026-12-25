@@ -5,7 +5,7 @@ declare const expect: typeof expectFunction
 declare const it: typeof itFunction
 import type { RockSpec } from './field'
 import { buildRock, type BuiltRock } from './mesh'
-import { dragTurn, poseToTurn, roundPose, turnBy, turnToPose } from './pose'
+import { dragTurn, poseToTurn, turnBy, turnToPose } from './pose'
 
 const DEFAULTS = { scale: 1, detail: 0 }
 
@@ -72,7 +72,6 @@ describe('3D asteroid', () => {
                 pose = turnToPose(turn, pose)
                 expect(poseToTurn(pose).angleTo(turn)).toBeLessThan(0.03)
             }
-            for (const degrees of Object.values(roundPose(pose))) expect(degrees).toBeLessThan(360)
         }
     })
 

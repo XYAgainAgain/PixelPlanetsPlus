@@ -1,5 +1,5 @@
 import type { GpuBackend, GpuHost } from '../gpu'
-import { seededAsh } from '../tsl/ashSpec'
+import { ashName, canPuff, seededAsh } from '../tsl/ashSpec'
 import { atmosphereActive } from '../tsl/atmosphereSpec'
 import { SCALE_BUDDY } from '../tsl/star/buddy'
 import { isBodysDisk } from '../tsl/star/family'
@@ -39,7 +39,7 @@ export const SCENE_PACKAGE_BASE_PASSES = [
 export const DISK_FAR = 'Disk Far'
 /* Names match the planet's group. Preflight counts all, and the session draws the visible ones. */
 export const extraPasses = ({ celestialType, seed, knobs }: SceneRecipeV3): readonly string[] => [
-    ...(celestialType === 'lavaWorld' && { ...seededAsh(celestialType, seed), ...knobs?.ash }.on ? ['Ash & Smoke'] : []),
+    ...(canPuff(celestialType, seed, knobs) && { ...seededAsh(celestialType, seed), ...knobs?.ash }.on ? [ashName(celestialType)!] : []),
     ...(atmosphereActive(celestialType, knobs) ? ['Atmosphere'] : []),
     ...(knobs?.rings?.some((ring) => ring.on && isBodysDisk(celestialType, ring)) ? [DISK_FAR, 'Disk Near'] : []),
     ...(isStarType(celestialType) && knobs?.buddy?.on && knobs.buddy.exported ? [SCALE_BUDDY] : []),

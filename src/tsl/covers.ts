@@ -1,4 +1,5 @@
 import { createRng, deriveSeed } from '../rng'
+import { seededFungal } from './planets/fungalSpec'
 import { seededGiant } from './planets/gasGiantSpec'
 
 /* A seed's starting cover as a Godot threshold, 1 − cover. Free of three.js, so link code can read it. */
@@ -20,6 +21,7 @@ export const SEEDED_COVERS = {
     terranDry: seededCover(33, 0.2, 0.5),
     legacyRingedGasGiant: seededCover(34, 0.35, 0.65),
     gasGiant1: (seed: number): number => 1 - seededGiant(seed).cover,
+    fungal: (seed: number): number => 1 - seededFungal(seed).cover,
     legacyStar: seededCover(35, 0.35, 0.65),
     galaxy: seededCover(36, 0.35, 0.65),
     // Godot's disk is nearly full

@@ -2,6 +2,7 @@ import { Color, generateColorscheme } from './palette'
 import { createRng } from './rng'
 import { atmosphereColorsFor } from './tsl/atmosphereSpec'
 import { randomEvaporitePalette } from './tsl/planets/evaporitePalette'
+import { fungalPalette } from './tsl/planets/fungalPalette'
 import { randomScheme } from './tsl/pulsar/spec'
 import { randomGasColors } from './tsl/planets/gasGiantSpec'
 import { impossibleColors, seededScheme, type StarColors } from './tsl/star/palettes'
@@ -108,6 +109,8 @@ const generateForType = (type: string, rng: () => number, base: readonly Color[]
         }
         case 'Evaporite World':
             return withAtmosphere('evaporite', randomEvaporitePalette(rng))
+        case 'Fungal World':
+            return withAtmosphere('fungal', fungalPalette(Math.floor(rng() * 2 ** 32)).map(Color.fromHex))
         case 'Pulsar':
             return randomScheme(rng).map((hex) => Color.fromHex(hex))
         case 'Asteroid':

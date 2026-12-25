@@ -1,5 +1,4 @@
-import { STAGE_HEIGHT, atmosphereOf, buddyOf, hostBody, ringsOf, starOn } from '../export/layout'
-import { ATMOSPHERE_OVERHANG } from '../tsl/atmosphereSpec'
+import { STAGE_HEIGHT, atmosphereOf, buddyOf, hostBody, overhangOf, ringsOf, starOn } from '../export/layout'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
 import type { PlanetKnobs } from '../tsl/settings'
@@ -100,18 +99,16 @@ export const visibleSceneHalfExtents = (
     layerVisible: (index: number) => boolean = () => true,
     seed: number,
 ): SceneHalfExtents => {
-    let layerHalf = metadata.layers.reduce(
-        (largest, layer, index) => layerVisible(index) ? Math.max(largest, layer.quadScale / 2) : largest,
-        0,
-    )
-    if (layerHalf > 0) {
-        layerHalf = metadata.reachFrame === 'beams'
-            ? pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
-            : layerHalf + (metadata.frameOverhang ?? 0)
-    }
+    const overhang = overhangOf(metadata, knobs, seed)
+    let layerHalf = metadata.layers.reduce((largest, { node, quadScale }, index) => {
+        const past = node === 'Caps' ? overhang : 0
+        return layerVisible(index) && (node !== 'Caps' || past > 0) ? Math.max(largest, quadScale / 2 + past) : largest
+    }, 0)
+    if (layerHalf > 0 && metadata.reachFrame === 'beams') layerHalf = pulsarReach(knobs?.pulsar ?? DEFAULT_PULSAR)
     const on = starOn(metadata, knobs, seed)
     if (on) layerHalf = HOST_RADIUS * on.model.reach(on.star, pixels, (node) => layerVisible(metadata.layers.findIndex((layer) => layer.node === node)))
-    const atmosphereHalf = atmosphereOf(metadata, knobs) ? HOST_RADIUS + ATMOSPHERE_OVERHANG : 0
+    const air = atmosphereOf(metadata, knobs)
+    const atmosphereHalf = air ? HOST_RADIUS + air : 0
     const baseHalf = Math.max(layerHalf, atmosphereHalf)
     const host = {
         ...hostBody(metadata, pixels, knobs, seed),

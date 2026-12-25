@@ -1,8 +1,8 @@
 import { wornLooks, type DeadChoice } from '../deadStar/choice'
 import { deadReach } from '../deadStar/frame'
 import { LOOK_FUNCTIONS } from '../deadStar/looks'
-import { pointOnDead } from '../deadStar/pose'
-import { CLICKED, powerAt, randomPlace, type Direction, type Quake } from '../deadStar/quakes'
+import { placeInView, pointOnDead } from '../deadStar/pose'
+import { CLICKED, powerAt, type Direction, type Quake } from '../deadStar/quakes'
 import { createDeadScene, type Draw } from '../deadStar/scene'
 import type { DeadStar } from '../deadStar/spec'
 import { createEruptions } from '../star/eruptions'
@@ -17,10 +17,6 @@ const SETTLE = 1.5
 const createDeadStarScene = (free: Free): StarScene<DeadStar, DeadChoice> => {
     const { u, layers, disk, wear, prepare } = createDeadScene(LOOK_FUNCTIONS, free)
     const places: Direction[] = []
-    const towardViewer = (place: Direction): Direction => {
-        const { x, y, z } = u.viewer.value
-        return place[0] * x + place[1] * y + place[2] * z < 0 ? [-place[0], -place[1], -place[2]] : place
-    }
     const eruptions = createEruptions<Direction>(CLICKED, (at, slot) => { places[slot] = at })
     const clicked = (): Quake[] => {
         const fades = eruptions.fades()
@@ -44,7 +40,7 @@ const createDeadStarScene = (free: Free): StarScene<DeadStar, DeadChoice> => {
         liveReach: deadReach,
         erupt: (at, { star, pixels, phase }) => {
             const size = ballOf(star.knobs.size, pixels) / pixels
-            const place = at ? pointOnDead((at.x * 2 - 1) / size, (at.y * 2 - 1) / size, star, pixels, phase) : towardViewer(randomPlace(Math.random))
+            const place = at ? pointOnDead((at.x * 2 - 1) / size, (at.y * 2 - 1) / size, star, pixels, phase) : placeInView(star, phase, Math.random)
             if (place) eruptions.erupt(place)
         },
         advance: (seconds) => {

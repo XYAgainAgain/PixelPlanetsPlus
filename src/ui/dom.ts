@@ -4,6 +4,11 @@ export const part = <T extends Element>(root: ParentNode, name: string, type: ne
     return element
 }
 
+// WebKit drops a click whose text node is replaced mid-press
+export const setText = (node: Node, text: string): void => {
+    if (node.textContent !== text) node.textContent = text
+}
+
 const PREFIX = 'ppp-'
 
 // Storage throws in private windows and on some file:// pages.

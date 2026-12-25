@@ -9,6 +9,7 @@ export type AtmosphereSwatches = readonly [string, string, string]
 export const ATMOSPHERE_ODDS: Readonly<Partial<Record<PlanetTypeId, number>>> = {
     islands: 1,
     terranWet: 0.7,
+    fungal: 0.85,
     iceWorld: 0.5,
     terranDry: 0.4,
     lavaWorld: 0.4,
@@ -20,6 +21,9 @@ export const ATMOSPHERE_ODDS: Readonly<Partial<Record<PlanetTypeId, number>>> = 
 
 // Quad units past the body's 0.5 radius
 export const ATMOSPHERE_OVERHANG = 0.02
+// High enough that most caps stand in the air
+export const FUNGAL_AIR = 0.13
+export const airOverhang = (type: PlanetTypeId): number => type === 'fungal' ? FUNGAL_AIR : ATMOSPHERE_OVERHANG
 export const ATMOSPHERE_ALPHAS = [0.25, 0.35, 0.45] as const
 export const ISLANDS_ATMOSPHERE_COLORS: AtmosphereSwatches = ['#add8e6', '#007fff', '#000080']
 
@@ -31,6 +35,7 @@ export const ATMOSPHERE_BORDERS: Readonly<Partial<Record<PlanetTypeId, readonly 
     iceWorld: [0.48, 0.632],
     lavaWorld: [0.4, 0.6],
     evaporite: [0.42, 0.62],
+    fungal: [0.34, 0.56],
     gasGiant1: [0.44, 0.68],
     legacyGasGiant: [0.439, 0.746],
     legacyRingedGasGiant: [0.52, 0.62],
@@ -68,6 +73,7 @@ const SUNLIT_LIMB: Readonly<Partial<Record<PlanetTypeId, readonly (readonly [num
     iceWorld: [[0, 5], [1, 2], [6, 2], [3, 1]],
     lavaWorld: [[5, 5], [0, 3], [6, 1], [1, 1]],
     evaporite: [[0, 6], [3, 1], [10, 1], [11, 1], [12, 1]],
+    fungal: [[3, 6], [4, 2], [15, 1], [19, 1]],
     gasGiant1: [[0, 5], [3, 2], [1, 1], [4, 1], [5, 1]],
     legacyGasGiant: [[4, 5], [0, 2], [6, 2], [5, 1]],
     legacyRingedGasGiant: [[0, 5], [1, 2], [5, 2], [4, 1]],

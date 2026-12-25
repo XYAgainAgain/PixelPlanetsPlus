@@ -122,7 +122,7 @@ export const createLayerList = ({
         eye.ariaLabel = `${name} layer`
         eye.ariaPressed = String((layer === 'ash' ? planet().ashLayer()?.visible : planet().group.children[layer]?.visible) ?? true)
         if (layer === 'ash') {
-            ashSwatches = ['Ash', 'Smoke', 'Ember'].map((label) => {
+            ashSwatches = (name === 'Spore Clouds' ? ['Spores', 'Shaded Spores', 'Sparks'] : ['Ash', 'Smoke', 'Ember']).map((label) => {
                 const swatch = document.createElement('span')
                 swatch.className = 'ui-swatch'
                 swatch.setAttribute('role', 'img')
@@ -152,10 +152,11 @@ export const createLayerList = ({
         left = String(star?.unused)
         const rows = rowSlots().map(({ index, slots }) => {
             const { node } = metadata.layers[index]!
-            return createRow(layerName(node), slots, metadata.layerMenu?.includes(index) === false ? null : index, node === 'Pulsar' ? PULSAR_SLOTS : star?.names)
+            return createRow(layerName(node), slots, metadata.layerMenu?.includes(index) === false ? null : index, metadata.slotNames ?? (node === 'Pulsar' ? PULSAR_SLOTS : star?.names))
         })
         const extra = palette.colors().map((_, slot) => slot).slice(swatches.length)
-        if (planet().ashLayer()) rows.push(createRow('Ash & Smoke', [], 'ash'))
+        const ash = planet().ashLayer()
+        if (ash) rows.push(createRow(ash.name, [], 'ash'))
         if (extra.length > 0 && atmosphereShown()) rows.push(createRow('Atmosphere', extra, null))
         list.replaceChildren(...rows)
         showCount()

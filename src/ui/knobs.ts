@@ -191,6 +191,47 @@ const clouds: Painter = ({ at, seeded }) => {
     return sprite
 }
 
+// Cap column and row, half width, and where on the slider it comes up
+const TOADSTOOLS = [[7, 13, 1, 0], [6, 4, 1, 0.14], [9, 9, 1, 0.3], [13, 11, 2, 0.48], [4, 8, 2, 0.66], [11, 4, 2, 0.84]] as const
+
+const veined = (width: number): Sprite => planet((cell) => {
+    const dark = isDark(cell)
+    const vein = Math.abs(fbm(cell.u * 2 + 3.1, cell.v * 2 + 5.4, 2, 23) * 2 - 1) < width
+    return vein ? dark ? 0x7ef0c0 : 0xd8f7dc : dark ? 0x2a1f4d : cell.lit > 0.6 ? 0x9468c9 : 0x7250ad
+})
+const mycelia: Painter = ({ at }) => veined(0.03 + 0.17 * at)
+
+const spores: Painter = ({ at }) => {
+    const sprite = veined(0.03)
+    const puff = 2 + 4.5 * at
+    for (let row = 0; row < SIZE; row += 1) for (let column = 0; column < SIZE; column += 1) {
+        const away = Math.hypot(column - 9, row - 6) / puff
+        if (away < 0.35 + 0.65 * bayer(column, row)) setCell(sprite, column, row, away < 0.4 ? WHITE : 0x7ef0c0)
+    }
+    for (let row = 12; row <= 14; row += 1) setCell(sprite, 9, row, 0xffe9c4)
+    for (let column = 6; column <= 12; column += 1) setCell(sprite, column, 11, column === 12 ? 0xb3283f : 0xf0525a)
+    return sprite
+}
+
+const caps: Painter = ({ at }) => {
+    const sprite = veined(0.07)
+    for (const [x, y, wide, birth] of TOADSTOOLS) {
+        if (at <= birth) continue
+        for (let row = 1; row <= wide + 1; row += 1) setCell(sprite, x, y + row, 0xffe9c4)
+        for (let column = -wide; column <= wide; column += 1) setCell(sprite, x + column, y, column === wide ? 0xb3283f : 0xf0525a)
+        for (let column = 1 - wide; column < wide; column += 1) setCell(sprite, x + column, y - 1, column === 0 ? WHITE : 0xf0525a)
+    }
+    return sprite
+}
+
+const capSize: Painter = ({ at }) => {
+    const sprite = veined(0.07)
+    const wide = 1 + Math.round(3 * at)
+    for (let row = 1; row <= wide + 1; row += 1) for (let column = 0; column <= wide >> 2; column += 1) setCell(sprite, 8 + column, 9 + row, 0xffe9c4)
+    for (let up = 0; up < wide; up += 1) for (let column = up - wide; column <= wide - up; column += 1) setCell(sprite, 8 + column, 9 - up, column === wide - up ? 0xb3283f : up > 0 && column === 0 ? WHITE : 0xf0525a)
+    return sprite
+}
+
 type Ramp = readonly [number, number, number, number]
 const WORLDS_BY_LIGHT: readonly [Ramp, Ramp, Ramp] = [
     [0xe8f6ff, 0x8bc8f0, 0x3f6899, 0x1c2b4a],
@@ -423,7 +464,7 @@ export const knobPicture = (name: KnobName, { at, value, light, variant, seeded 
 }
 
 export const KNOBS = {
-    moon, gas, tilt, tip, pivot, islands, lava, clouds,
+    moon, gas, tilt, tip, pivot, islands, lava, clouds, caps, 'cap-size': capSize, mycelia, spores,
     'ring-roll': ringRoll, 'ring-pitch': ringPitch,
     roll: rock('roll', SLATE), pitch: rock('pitch', RUST), yaw: rock('yaw', MOSS),
     intensity, focus, falloff, drama, highlight, tint: tintStrength,

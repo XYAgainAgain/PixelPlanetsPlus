@@ -4,7 +4,7 @@ import {
 } from 'three/webgpu'
 import { Fn, If, depth, dot, float, floor, length, max, screenCoordinate, select, sqrt, uniform, vec4 } from 'three/tsl'
 import { MAX_RINGS } from '../settings'
-import type { NF, NV2, NV3 } from '../common'
+import type { NF, NV2, NV3, UF } from '../common'
 import { buildFailed } from '../../gpu'
 import { DEFAULT_DITHER, DEFAULT_LOOK, defaultLight, effectiveLights, writeLightRig, type DitherMode, type LightRig, type LightSource, type PlanetLook } from '../lightRig'
 import { createScene, gridPoint, starHeight, writeLightPlaces, type PeerShadow, type StarHost } from './common'
@@ -34,6 +34,8 @@ export interface RingSystemOptions {
     // For a planet; a star passes `star`
     readonly rig?: LightRig
     readonly star?: StarHost
+    // For a planet whose meshes sort against its rings; the rings write it
+    readonly depth?: UF
     // Live units in one host loop
     readonly span: number
     readonly pixels: () => number
@@ -85,8 +87,8 @@ const crosses = (a: RingSpec, b: RingSpec, host: Host): boolean => {
 // Rubble and Broken share their shaders, and each look of a Disk has separate ones
 const kindOf = (ring: RingSpec): string => isRocky(ring.style) ? 'rock' : isDisk(ring) ? ring.disk.look : ring.style
 
-export const createRingSystem = ({ rig, star, span, pixels, rotation, frameCells, afterBuilds, hold, tip }: RingSystemOptions): RingSystem => {
-    const scene = createScene(star)
+export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, rotation, frameCells, afterBuilds, hold, tip }: RingSystemOptions): RingSystem => {
+    const scene = createScene(star ?? { depth: hostDepth })
     const shadowTarget = createShadowTarget()
     if (rig?.ringShadow) rig.ringShadow.value = shadowTarget.texture
 

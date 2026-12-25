@@ -1,4 +1,4 @@
-import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector3, Vector4 } from 'three/webgpu'
+import { Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector3, Vector4, type Object3D } from 'three/webgpu'
 import { Fn, If, Loop, cos, dot, float, fract, length, select, sin, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { Color } from '../../palette'
 import { createRng, deriveSeed } from '../../rng'
@@ -9,7 +9,7 @@ import {
 } from '../common'
 import { createLighting } from '../lighting'
 import type { LavaWorldUniforms } from '../planets/lavaWorld'
-import type { LayerValues } from '../values'
+import { PLANETS, type LayerValues } from '../values'
 import { RIVER_BEND, RIVER_SCALE } from './lavaRivers'
 
 export const projectVent = (
@@ -40,7 +40,18 @@ const seedVents = (seed: number) => {
     }))
 }
 
-export const createVentAsh = (planet: LavaWorldUniforms, seed: number) => {
+export interface AshLayer {
+    readonly object: Object3D
+    readonly colors: readonly [string, string, string]
+    readonly set: (settings: AshSettings) => void
+    readonly reseed: (seed: number) => void
+    readonly recolor: () => void
+    /* Runs before every draw, with Tip in degrees */
+    readonly update: (tip: number) => void
+    readonly dispose: () => void
+}
+
+export const createVentAsh = (planet: LavaWorldUniforms, seed: number): AshLayer => {
     const amount = uniform(0)
     const count = uniform(0)
     const height = uniform(0)
@@ -120,6 +131,8 @@ export const createVentAsh = (planet: LavaWorldUniforms, seed: number) => {
     material.fragmentNode = fragment()
     const mesh = new Mesh(new PlaneGeometry(1, 1), material)
     mesh.name = 'Ash & Smoke'
+    // Over the surface, under the atmosphere
+    mesh.renderOrder = PLANETS.lavaWorld.layers.length * 2 - 1
 
     const update = (degrees: number): void => {
         const live = planet.tuning.layers[2]
@@ -141,7 +154,7 @@ export const createVentAsh = (planet: LavaWorldUniforms, seed: number) => {
     }
     recolor()
     return {
-        mesh,
+        object: mesh,
         get colors() { return swatches },
         set(settings: AshSettings): void {
             amount.value = settings.amount
@@ -152,6 +165,10 @@ export const createVentAsh = (planet: LavaWorldUniforms, seed: number) => {
         reseed(next: number): void { sites = seedVents(next) },
         recolor,
         update,
+        dispose: () => {
+            mesh.geometry.dispose()
+            material.dispose()
+        },
     }
 }
 

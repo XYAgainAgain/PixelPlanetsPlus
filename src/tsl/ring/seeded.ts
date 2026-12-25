@@ -45,8 +45,9 @@ const STYLE_ODDS: Partial<Record<PlanetTypeId, Odds>> = {
 const TWO_RINGS = 1 / 4
 const THREE_RINGS = 1 / 12
 const CROSSED = 1 / 6
-// Share of any other host's seeds
+// Share of ringed seeds on any host but the Gas Giant
 const RINGED = 1 / 8
+const RINGED_FUNGAL = 3 / 16
 
 export const SEEDED_FIT = { pixels: 2048, cells: 8192 } as const
 // Slider positions a value may stray from its template's
@@ -103,7 +104,7 @@ const ringCount = (type: PlanetTypeId, seed: number): number => {
     const { ringHost = false, legacy = false }: PlanetValues = PLANETS[type]
     if (!ringHost || legacy) return 0
     const roll = createRng(deriveSeed(seed, 85)).next()
-    if (type !== 'gasGiant1') return roll < RINGED ? 1 : 0
+    if (type !== 'gasGiant1') return roll < (type === 'fungal' ? RINGED_FUNGAL : RINGED) ? 1 : 0
     if (!seededGiant(seed).ringed) return 0
     return Math.min(MAX_RINGS, roll < THREE_RINGS ? 3 : roll < THREE_RINGS + TWO_RINGS ? 2 : 1)
 }

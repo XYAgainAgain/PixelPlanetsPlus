@@ -12,7 +12,7 @@ import { PRESETS } from '../tsl/star/presets'
 import { resolveStar } from '../tsl/star/spec'
 import { FACTS, SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
 
-beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar')]) })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar'), loadPlanet('fungal')]) })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
@@ -47,6 +47,8 @@ const FROZEN: [PlanetTypeId, [number, number] | null, string, string][] = [
         '#f0f2f2#f0f2f2#85ac78#88ab8a#7d888c#85ac78#f0f2f2'],
     ['evaporite', [-1600, -1800], '#ffeee6#e0b8b4#75587a#fae49a#c8b67b#c8ebd6#a0bcab#d7b1ad#b89794#f5d283#cc9549#a87339#654230#33263a#e5b084#a0b3ae#ab8897#ffeee6#ffe45a#eea12c#a9531f#86ead0#2aa9a4#17596f#2b2031',
         '#ffeee6#e0b8b4#75587a#9aa2fa#7b82c8#e6ebc8#b8bca0#d7b1ad#b89794#f58385#cc495a#a8394e#653044#26273a#a198c8#adb384#ab8897#ffeee6#5a5dff#2c5dee#1f61a9#b9ea86#4ea92a#176f17#202131'],
+    ['fungal', [-1800, -1600], '#4d4281#282b64#12163b#7f497c#552c62#261238#a35961#763449#371025#b3722b#894307#401101#145276#012439#010e18#a7dddc#65a8a8#013c4d#b5fefd#20dfdf#0d8392#10b3c3#fde1fa#edb413#3dbd4c#0bb0fb#feecd3#f5d5b0',
+        '#442f84#211a6b#101044#0e539d#182e7b#121347#0e7381#024c5f#022231#af4a93#792679#340643#035a52#002824#010f0d#bfdab8#84a67d#063f30#cefec4#7fe06a#1e8a50#58b575#dfedff#f3549c#ed7e0c#0fd4b7#feecd3#f5d5b0'],
 ]
 
 // Layers, then the cover seed 42 gives
@@ -68,6 +70,7 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     legacyStar: ['Blobs Star StarFlares', 61],
     deadStar: ['Surface Glow Field', 0],
     evaporite: ['SaltFlats Cracks Terraces Brine', 26],
+    fungal: ['Ground Pools Mycelia Caps', 51],
     pulsar: ['Pulsar', null],
 }
 
@@ -80,7 +83,7 @@ describe('share tables', () => {
     it('keeps the type order that links number', () => {
         expect(SHARE_TYPES).toEqual([
             'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'legacyRingedGasGiant', 'iceWorld', 'lavaWorld',
-            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar',
+            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar', 'fungal',
         ])
         expect(new Set(SHARE_TYPES).size).toBe(SHARE_TYPES.length)
     })

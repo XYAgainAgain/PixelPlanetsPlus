@@ -95,6 +95,10 @@ type LoopRecipe = Pick<SceneRecipeV3, 'celestialType' | 'seed' | 'knobs' | 'expo
 const closesOneWay = ({ startPhase, endPhase, direction, frameCount }: SceneRecipeV3['export']): boolean =>
     direction !== 'ping-pong' && frameCount > 1 && loopsSeamlessly(startPhase, endPhase, direction)
 
+/* A rising phase turns the planet clockwise, so a counterclockwise recipe runs end to start */
+export const phaseFalls = ({ startPhase, endPhase, direction, counterclockwise }: SceneRecipeV3['export']): boolean =>
+    (direction === 'reverse') === (counterclockwise ? startPhase > endPhase : endPhase > startPhase)
+
 /* Over 1 only for a ring too slow to move within one body loop */
 export const ringLoops = (recipe: LoopRecipe): number => {
     const metadata = PLANETS[recipe.celestialType]

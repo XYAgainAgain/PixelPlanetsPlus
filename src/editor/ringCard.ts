@@ -5,6 +5,7 @@ import { BROWSER_STILL_LIMIT } from '../export/preflight'
 import { DISK_KNOBS, DISK_KNOB_IDS, DISK_LOOKS, DISK_LOOK_IDS, diskKnobs, followDisk, withDiskKnobs, type DiskKnobId, type DiskLookId } from '../tsl/disk/spec'
 import { snap } from '../tsl/star/follow'
 import { MAX_RINGS, RING_LIMITS } from '../tsl/settings'
+import { setText } from '../ui/dom'
 import { setupSelects } from '../ui/select'
 import { setupSliders } from '../ui/slider'
 import type { ColorPicker } from '../ui/colorPicker'
@@ -174,7 +175,7 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         if (!current || !body) return
         const label = 'Ring ' + number()
         card.setAttribute('aria-label', label)
-        card.querySelector('[data-part="toggle"] span')!.textContent = label
+        setText(card.querySelector('[data-part="toggle"] span')!, label)
         on.setAttribute('aria-label', 'Show ' + label)
         card.querySelector('.ui-swatches')!.setAttribute('aria-label', label + ' colors')
         field('ring-remove').setAttribute('aria-label', 'Remove ' + label)
