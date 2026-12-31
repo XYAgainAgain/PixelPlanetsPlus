@@ -1,8 +1,12 @@
 import type { Texture, Vector3, WebGPURenderer } from 'three/webgpu'
 import type { CoronaShape } from '../star/corona/types.js'
 import type { Parts } from './looks.js'
+import type { Saved } from './saved.js'
 import type { AnyStar, ThreeModule } from './star.js'
 
+/* Texels of a corona's picture: around the star, and from its lowest height to its highest */
+export declare const AROUND: number
+export declare const UP: number
 /* Radians between two texels of a corona's picture */
 export declare const RIM_TEXEL: number
 /* Star radii from the edge to the bottom of the picture behind a star */
@@ -18,6 +22,15 @@ export interface Baker {
     /* Two layers per star, behind and in front: once around the edge, and from the lowest height to the highest */
     rims: Texture
     prepare: (parts: Parts) => Promise<Baked>
+    /* From a saved picture, or null for a star that isn't in it. That corona holds still, so liveRim() should replace it.
+       A corona with big arms is built live at once, and `whole` is false when the saved one had to stand in for it. */
+    prepareSaved: (saved: Saved | null, entry: AnyStar, parts: Parts, layer: number) => Promise<Baked | null>
+    /* The corona's shaders alone. Null for a star without a corona or a glow, and when they fail, and then the error is in `lost`. */
+    liveRim: (parts: Parts, lost: unknown[]) => Promise<Baked['rim']>
+    /* Frees what only the grounds needed, and with `last` the saved picture too. Anything asked for later is built again. */
+    tidy: (last: boolean) => void
+    /* Builds nothing more from here on */
+    stop: () => void
     drawGround: (baked: Baked, entry: AnyStar, layer: number) => void
     /* Call it after any drawGround(), for the smaller copies */
     finishGrounds: () => void
@@ -25,4 +38,5 @@ export interface Baker {
     drawRim: (baked: Baked, entry: AnyStar, layer: number, at: Vector3, turning: number, across: number) => void
     dispose: () => void
 }
-export declare const createBaker: (THREE: ThreeModule, renderer: WebGPURenderer, count: number) => Baker
+/* `palette` is a row of 7 colors per star, which only saved pictures need */
+export declare const createBaker: (THREE: ThreeModule, renderer: WebGPURenderer, count: number, palette?: Texture | null) => Baker

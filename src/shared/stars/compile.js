@@ -1,10 +1,30 @@
+// A three.js upgrade has to check this file, because it reads private parts of r188. Where one is missing, three.js's plain way goes on.
 const watched = new WeakMap()
 
+/* On WebGL, three.js r188 waits for a build with requestAnimationFrame(), which stops in a hidden tab, and it waits forever for a program that was disposed */
+const waitWithTimers = (backend) => {
+    if (typeof backend.createRenderPipeline !== 'function' || typeof backend._completeCompile !== 'function' || typeof backend.has !== 'function') return
+    const create = backend.createRenderPipeline.bind(backend)
+    const complete = backend._completeCompile.bind(backend)
+    const linked = async ({ programGPU }, pipeline, done) => {
+        const waits = () => backend.has(pipeline) && !backend.gl.isContextLost()
+        while (waits() && !backend.gl.getProgramParameter(programGPU, done)) await new Promise((resolve) => { setTimeout(resolve, 8) })
+        return waits()
+    }
+    backend.createRenderPipeline = (object, promises) => {
+        const { parallel } = backend
+        if (!promises || !parallel) return create(object, promises)
+        const { pipeline } = object
+        Object.assign(backend, { parallel: null, _completeCompile: () => {} })
+        try { create(object, null) } finally { Object.assign(backend, { parallel, _completeCompile: complete }) }
+        promises.push(linked(backend.get(pipeline), pipeline, parallel.COMPLETION_STATUS_KHR).then((done) => { if (done) complete(object, pipeline) }))
+        return undefined
+    }
+}
+
 /* three.js r188 only logs a shader that the GPU refuses, and one draw with it loses the whole frame. So this keeps each material's pipeline. */
-const watch = (renderer) => {
-    if (watched.has(renderer)) return watched.get(renderer)
+const keepPipelines = (renderer) => {
     const pipelines = renderer._pipelines
-    // Without these parts of three.js, a refused shader goes unnoticed
     if (typeof pipelines?.getForRender !== 'function' || typeof renderer.backend?.get !== 'function') return null
     const [made, building] = [new WeakMap(), new WeakMap()]
     const getForRender = pipelines.getForRender.bind(pipelines)
@@ -19,8 +39,14 @@ const watch = (renderer) => {
         }
         return pipeline
     }
-    watched.set(renderer, made)
     return made
+}
+const watch = (renderer) => {
+    if (!watched.has(renderer)) {
+        if (renderer.backend?.gl) waitWithTimers(renderer.backend)
+        watched.set(renderer, keepPipelines(renderer))
+    }
+    return watched.get(renderer)
 }
 const refused = ({ backend }, pipeline) => {
     const { error, programGPU } = backend.get(pipeline)
@@ -28,6 +54,7 @@ const refused = ({ backend }, pipeline) => {
 }
 
 export const checked = async (renderer, object, target, start) => {
+    if (renderer.hasInitialized?.() === false) await renderer.init()
     const made = watch(renderer)
     const { depth, stencil } = renderer
     // compileAsync() goes by the renderer's settings, and render() by the target's, so r188 would build everything twice
@@ -42,7 +69,6 @@ export const checked = async (renderer, object, target, start) => {
 }
 
 export const compileFor = async ({ renderer, camera, scene, target = null }, object) => {
-    if (renderer.hasInitialized?.() === false) await renderer.init()
     await checked(renderer, object, target, () => {
         const [before, face, mip] = [renderer.getRenderTarget(), renderer.getActiveCubeFace(), renderer.getActiveMipmapLevel()]
         // A mesh that is hidden or out of view would be left out

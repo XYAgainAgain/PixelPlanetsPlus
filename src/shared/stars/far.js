@@ -131,48 +131,96 @@ const paint = (baker, palette, count) => {
     return { vertexNode, fragmentNode }
 }
 
-export const createFarStars = (THREE, renderer, entries) => {
+export const createFarStars = (THREE, renderer, entries, saved = null) => {
     const count = entries.length
-    const baker = createBaker(THREE, renderer, count)
     const palette = new THREE.DataTexture(new Uint8Array(entries.flatMap((entry) => (entry.colors ? rowOf(entry) : Array(COLORS).fill([0, 0, 0])).flatMap((color) => [...color, 255]))), COLORS, count)
     Object.assign(palette, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, needsUpdate: true })
-    const material = new THREE.MeshBasicNodeMaterial({ name: 'far stars', transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor })
+    const baker = createBaker(THREE, renderer, count, palette)
+    const material = new THREE.MeshBasicNodeMaterial({ name: 'far stars', transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor })
     Object.assign(material, paint(baker, palette, count))
     const runs = Array.from({ length: RUNS }, () => createCards(THREE, count, material))
     const group = new THREE.Group().add(...runs.map(({ mesh }) => mesh))
     const { track, after } = createPending()
 
-    const stars = entries.map((entry, layer) => ({ entry, layer, made: null, light: 0, row: new Float32Array(WIDTH * 4), at: new THREE.Vector3(), baked: null, across: 0, turning: 0 }))
+    const stars = entries.map((entry, layer) => ({ entry, layer, made: null, tried: false, light: 0, row: new Float32Array(WIDTH * 4), at: new THREE.Vector3(), baked: null, across: 0, turning: 0 }))
     /* Pixels by which a star's corona is out of date */
     const stale = ({ at, across, baked, made, light }) => {
         if (!made?.rim || across < LEAST || !light) return 0
-        if (!baked) return across
-        const [one, two] = [at.length(), baked.at.length()]
-        return across * (Math.acos(Math.min(1, at.dot(baked.at) / one / two)) + 0.3 * Math.abs(Math.log2(across / baked.across)))
+        if (!baked) return Infinity
+        // A saved corona looks the same from every side, and only its blur goes by its size
+        const turned = made.rim.saved ? 0 : Math.acos(Math.min(1, at.dot(baked.at) / at.length() / baked.at.length()))
+        return across * (turned + 0.3 * Math.abs(Math.log2(across / baked.across)))
     }
     const refresh = (star) => {
         const { entry, layer, at, turning, across } = star
         baker.drawRim(star.made, entry, layer, at, turning, across)
         star.baked = { at: at.clone(), across }
     }
+    let closed = false
+    // Asked for once, and a file that is missing only means that every star gets baked here
+    let known = Promise.resolve(saved).catch((error) => { if (!closed) console.error(error); return null })
+    /* Also for a picture that is still loading */
+    const release = () => {
+        known?.then((kept) => { after(() => { kept?.image.close() }) })
+        known = null
+    }
+    const letGo = () => {
+        if (!known || stars.some(({ made }) => made?.rim?.saved)) return
+        baker.tidy(true)
+        release()
+    }
+    const picture = async ({ entry, layer }) => {
+        const parts = partsOf(entry)
+        const kept = await known
+        return await baker.prepareSaved(kept, entry, parts, layer).catch((error) => { if (!closed) console.error(error); return null }) ?? baker.prepare(parts)
+    }
 
     return {
         group,
-        load: async (shown, stopped) => {
-            const lost = []
-            for (const star of stars) {
-                if (stopped()) break
-                if (star.entry.type !== 'pulsar' && !star.made?.whole) {
-                    const made = await baker.prepare(partsOf(star.entry))
-                    if (stopped()) break
+        palette,
+        load: async (order, ready, shown, stopped) => {
+            const [lost, drawn] = [[], []]
+            for (const star of stars) star.tried = false
+            // All at once, because most drivers build several shaders at a time
+            const jobs = order.map((i) => {
+                const job = { star: stars[i], made: null, done: stars[i].entry.type === 'pulsar' || Boolean(stars[i].made?.whole) }
+                job.ready = job.done ? null : picture(job.star).then((made) => { Object.assign(job, { made, done: true }) })
+                return job
+            })
+            await ready
+            for (const [n, { star, ready: built }] of jobs.entries()) {
+                await built
+                if (stopped()) return lost
+                const { made } = jobs[n]
+                if (made) {
                     baker.drawGround(made, star.entry, star.layer)
-                    baker.finishGrounds()
-                    Object.assign(star, { made, baked: null })
+                    // Keeps only whether there is a ground, because tidy() disposes of what draws it
+                    Object.assign(star, { made: { ...made, ground: Boolean(made.ground) }, baked: null })
                     if (!made.whole) lost.push(star.layer)
                 }
-                await shown(star.layer)
+                drawn.push(star.layer)
+                // The smaller copies are made for all layers together
+                if (jobs[n + 1]?.done) continue
+                baker.finishGrounds()
+                for (const i of drawn.splice(0)) {
+                    shown(i)
+                    // The host may dispose of the field right there
+                    if (stopped()) return lost
+                }
             }
+            baker.tidy(false)
+            letGo()
             return lost
+        },
+        still: () => stars.filter(({ made, tried }) => made?.rim?.saved && !tried).map(({ layer }) => layer),
+        enliven: async (i, stopped) => {
+            const star = stars[i]
+            const rim = await baker.liveRim(partsOf(star.entry), [])
+            if (stopped()) return true
+            star.tried = true
+            if (rim) Object.assign(star, { made: { ...star.made, rim }, baked: null })
+            letGo()
+            return Boolean(rim)
         },
         place: (i, matrix, eye, across, { light = 1, swell = 1, turning = 0 } = {}) => {
             const star = stars[i]
@@ -193,12 +241,12 @@ export const createFarStars = (THREE, renderer, entries) => {
                 limb, made?.ground ? floor : HIDDEN, i, reach, seed & 65535, seed >>> 16, ...frontSpan(made?.rim?.front ? made.rim : undefined, reach),
             ])
         },
-        /* One star's corona a frame, the most outdated first */
         refresh: () => {
             let [next, most] = [null, 0.5]
             for (const star of stars) {
                 const off = stale(star)
-                if (off > most) [next, most] = [star, off]
+                if (off === Infinity) refresh(star)
+                else if (off > most) [next, most] = [star, off]
             }
             if (next) refresh(next)
         },
@@ -221,15 +269,19 @@ export const createFarStars = (THREE, renderer, entries) => {
             send()
             while (++run < RUNS) runs[run].send()
         },
-        prepare: async (host) => { for (const { mesh } of runs) await track(compileFor(host, mesh)) },
+        prepare: async (host) => { for (const { mesh } of runs) if (!closed) await track(compileFor(host, mesh)) },
         dispose: () => {
+            closed = true
             group.removeFromParent()
+            baker.stop()
+            release()
             after(() => {
                 for (const { mesh } of runs) mesh.geometry.dispose()
                 material.dispose()
                 palette.dispose()
+                // The cards' shader reads its pictures, and one that is still being built would make them again
+                baker.dispose()
             })
-            baker.dispose()
         },
     }
 }

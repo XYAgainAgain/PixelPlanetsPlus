@@ -38,7 +38,7 @@ export const createStarUniforms = () => {
         contrast: uniform(1), warmth: uniform(0), poles: uniform(0), limb: uniform(0), limbFloor: uniform(0),
         colors: Array.from({ length: COLORS }, () => uniform('vec3')),
         spots: { cover, places: vectors(SPOT_GROUPS), sizes: vectors(SPOT_GROUPS), marks: vectors(SPOT_GROUPS * SPOT_MARKS) },
-        worn: null,
+        worn: null, first: null,
     }
 }
 
@@ -58,7 +58,8 @@ const wear = (s, entry) => {
     if (!s.worn || s.worn.seed !== seed || s.worn.marks !== marks) placeSpots(s.spots, seed, marks)
     s.worn = { entry, seed, marks, still: stillNumbers({ cells: settings.cells, knobs: knobsOf(entry) }, look) }
     s.seed.value = spreadSeed(seed)
-    s.blend.value = look.second ? look.mix : 0
+    // A pair of looks shares one shader, whichever of them comes first
+    s.blend.value = !look.second ? 0 : s.first && s.first !== look.first ? 1 - look.mix : look.mix
     s.limbFloor.value = floor
     for (const id of ['outline', 'squash', 'threads', 'patches', 'cover', 'contrast', 'poles', 'limb']) s[id].value = settings[id]
     s.colors.forEach((color, i) => {

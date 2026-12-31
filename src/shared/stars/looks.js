@@ -48,7 +48,9 @@ export const partsOf = (entry) => {
         const ball = !without('Surface')
         return { dead: ball || style ? { parts, ball, key: `dead ${ball} ${JSON.stringify(parts)}` } : null }
     }
-    const { first, second = null } = look
+    // A Cloud Deck that comes first wears no spots, so its order counts
+    const pair = [look.first, look.second ?? null]
+    const [first, second] = pair.includes(null) || pair.includes('cloudDeck') ? pair : pair.sort()
     return {
         ball: without('Surface') ? null : { first, second, key: `ball ${first} ${second}` },
         corona: style && { style, back: !without('CoronaBack'), key: `corona ${style}` },

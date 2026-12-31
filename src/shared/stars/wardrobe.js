@@ -15,7 +15,7 @@ const FLIP = vec3(1, -1, 1)
 const direction = () => normalize(positionGeometry).mul(FLIP).toVar()
 // Ball, corona behind, prominences, and corona in front
 export const PLACES = 4
-// Unworn pieces per key, kept so that the next star doesn't wait for a shader doesn't wait for a shader
+// Unworn pieces per key, kept so that the next star doesn't wait for a shader
 const SPARES = 3
 
 // At 1, a near corona under a far one like it would add up to exactly itself, but one that differs would vanish all at once
@@ -42,8 +42,9 @@ export const createWardrobe = (THREE, { spares = SPARES } = {}) => {
 
     // Transparent, so that a star can fade out, but in depth it is as solid as any ball
     const solidBall = (color, solid, more) => Object.assign(new Mesh(sphere(), Object.assign(new MeshBasicNodeMaterial({ transparent: true }), { colorNode: vec4(color, solid), ...more })), { renderOrder: 0 })
+    // A card's two sides are never both in view, so a second pass would only build every shader twice
     const card = (geometry, position, color, order, more) => {
-        const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, ...more })
+        const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, ...more })
         material.positionNode = position.mul(FLIP)
         material.colorNode = color
         return Object.assign(new Mesh(geometry, material), { renderOrder: order, frustumCulled: false })
@@ -51,7 +52,7 @@ export const createWardrobe = (THREE, { spares = SPARES } = {}) => {
     const make = {
         ball: async (part) => {
             const [first, second] = await loadBall(part)
-            const s = createStarUniforms()
+            const s = Object.assign(createStarUniforms(), { first: part.first })
             const most = uniform(1, 'int')
             const solid = uniform(1)
             const color = Fn(() => starSurface(direction(), s, first, second, most).color)()

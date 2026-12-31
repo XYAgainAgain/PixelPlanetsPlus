@@ -1,0 +1,110 @@
+import * as THREE from 'three/webgpu'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { createStarField } from './field.js'
+import { savedKey } from './saved.js'
+import type { AnyStar } from './star.js'
+
+const entry: AnyStar = {
+    type: 'star', look: { first: 'marble', second: null, mix: 0 },
+    colors: ['#ffffff', '#dbecfc', '#a1c9fd', '#709cfd', '#556df5', '#4347ca', '#2c2781', '#b9dcfd', '#6ea2fd', '#414bd7', '#bbc7fe', '#6670ea'],
+    corona: { style: 'Glow', reach: 0.5, strength: 0.7, activity: 0.5, flares: 1 },
+    settings: { seed: 7, cells: 3, scale: 1, detail: 1, contrast: 0.4, warmth: 0, poles: 0, limb: 0.3, floor: 0.3, cover: 0, patches: 0.4, threads: 0.1, marks: 1, outline: 0, squash: 1, pulse: 0, spin: 0.04, churn: 0.04 },
+    pose: { tilt: 0, tip: 0, pivot: 0 },
+}
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100)
+camera.position.z = 5
+const scene = new THREE.Scene()
+const nextTasks = () => new Promise((resolve) => { setTimeout(resolve, 20) })
+
+const createRenderer = (build: (name: string) => Promise<void>) => ({
+    outputColorSpace: THREE.SRGBColorSpace, depth: true, stencil: false, autoClear: true, backend: { generateMipmaps: () => {} },
+    hasInitialized: () => true, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: () => {},
+    getClearColor: () => {}, getClearAlpha: () => 1, setClearColor: () => {}, render: () => {},
+    compileAsync: vi.fn((object: THREE.Object3D) => {
+        const mesh = (object instanceof THREE.Scene ? object.children[0] : object) as THREE.Mesh<THREE.BufferGeometry, THREE.Material>
+        return build(mesh.material.name)
+    }),
+})
+const createField = (build: (name: string) => Promise<void>, stars = 1, saved?: Parameters<typeof createStarField>[3]) => {
+    const renderer = createRenderer(build)
+    const sources = Array.from({ length: stars }, (_, i) => ({ entry, position: new THREE.Vector3(), radius: 1 + i / 10 }))
+    return { renderer, field: createStarField(THREE, renderer as unknown as THREE.WebGPURenderer, sources, saved) }
+}
+const picture = () => ({ image: { width: 256, height: 160, close: vi.fn() } as unknown as ImageBitmap, stars: { [savedKey(entry)]: [0, [-0.12, 0.004]] as const } })
+
+beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+it.each(['arrives', 'fails'])('starts nothing for a saved picture that %s after a dispose', async (how) => {
+    const saved = picture()
+    let settle = { resolve: (_: typeof saved) => {}, reject: (_: Error) => {} }
+    const { field, renderer } = createField(async () => {}, 2, { saved: new Promise((resolve, reject) => { settle = { resolve, reject } }) })
+    const shown = vi.fn()
+    const load = field.load(camera, scene, shown)
+    field.dispose()
+    await expect(load).resolves.toEqual([])
+    await nextTasks()
+    const built = renderer.compileAsync.mock.calls.length
+    if (how === 'arrives') settle.resolve(saved)
+    else settle.reject(new Error('No picture'))
+    await nextTasks()
+    expect(renderer.compileAsync).toHaveBeenCalledTimes(built)
+    expect(saved.image.close).toHaveBeenCalledTimes(how === 'arrives' ? 1 : 0)
+    expect(shown).not.toHaveBeenCalled()
+    expect(console.error).not.toHaveBeenCalled()
+})
+
+it('stops at once when a star that lights up disposes of the field', async () => {
+    const saved = picture()
+    const { field } = createField(async () => {}, 3, { saved })
+    const shown = vi.fn(() => { field.dispose() })
+    await expect(field.load(camera, scene, shown)).resolves.toEqual([])
+    await nextTasks()
+    expect(shown).toHaveBeenCalledTimes(1)
+    expect(saved.image.close).toHaveBeenCalledTimes(1)
+})
+
+it('waits for a star that is already building, and reports its prominences', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const { field } = createField(async (name) => {
+        if (name === 'ball marble null') await held
+        if (name === 'fire') throw new Error('Refused')
+    })
+    await field.load(camera, scene)
+    field.update(0, camera, 900, scene, { delta: 1 })
+    field.update(1, camera, 900, scene, { delta: 1 })
+    expect(field.stars[0]?.state).toBe('building')
+    const done = vi.fn()
+    const load = field.load(camera, scene, undefined, { first: 0 }).then((lost) => { done(lost) })
+    await nextTasks()
+    expect(done).not.toHaveBeenCalled()
+    release()
+    await load
+    expect(field.stars[0]?.state).toBe('ready')
+    expect(done).toHaveBeenCalledWith([0])
+})
+
+it('builds ahead only while the camera holds still: the prominences, and then saved coronas, the biggest first', async () => {
+    const { field, renderer } = createField(async () => {}, 2, { saved: picture() })
+    const enliven = vi.spyOn(field.far, 'enliven')
+    const away = new THREE.PerspectiveCamera(60, 1, 0.1, 100)
+    away.position.z = 60
+    await field.load(away, scene)
+    renderer.compileAsync.mockClear()
+    const built = () => renderer.compileAsync.mock.calls.map(([object]) => ((object instanceof THREE.Scene ? object.children[0] : object) as THREE.Mesh<THREE.BufferGeometry, THREE.Material>).material.name)
+    const run = async (frames: number, move = 0) => {
+        for (let i = 0; i < frames; i += 1) {
+            away.position.x += move
+            field.update(i, away, 900, scene, { delta: 0.1 })
+            await nextTasks()
+        }
+    }
+    await run(10, 0.1)
+    expect(built()).toEqual([])
+    await run(4)
+    expect(new Set(built())).toEqual(new Set(['fire']))
+    expect(enliven).not.toHaveBeenCalled()
+    await run(8)
+    expect(enliven.mock.calls.map(([i]) => i)).toEqual([1, 0])
+    expect(new Set(built())).toEqual(new Set(['fire', 'far corona glow']))
+})

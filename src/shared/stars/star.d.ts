@@ -26,8 +26,12 @@ export interface Star {
     /* Settles once its shaders' files are in */
     ready: Promise<unknown>
     /* Builds its shaders before the star shows, so that no frame waits for them. Call it at once, and add the group when it resolves.
-       It rejects when a shader fails, and then the star is only good for dispose(). A pulsar goes on without failed layers, unless all fail. */
-    prepare: (host: Host) => Promise<unknown>
+       It rejects when a shader fails, and then the star is only good for dispose(). A pulsar goes on without failed layers, unless all fail, and any star goes on
+       without its prominences. It gives back false when such a part failed. */
+    prepare: (host: Host, options?: {
+        /* Builds the prominences too, which otherwise start at 66 pixels across */
+        readonly flames?: boolean
+    }) => Promise<boolean>
     /* Call it every frame, after the camera's matrixWorld is up to date, but not while the camera is inside the ball, where nothing shows.
        `height` is the picture's height in device pixels. */
     update: (seconds: number, camera: Three.PerspectiveCamera, height: number, options?: {
@@ -54,7 +58,7 @@ export interface Star {
     order: (from: number, width: number, layer: number) => void
     dispose: () => void
 }
-/* A finished star from one entry. It loads only the look and the corona that it wears, and prominences only from 66 pixels up.
+/* A finished star from one entry. It loads only the look and the corona that it wears, and prominences from 66 pixels up, or when prepare() asks for `flames`.
    Stars that share a wardrobe pass their shaders on. */
 export declare const createStar: (THREE: ThreeModule, entry: AnyStar, options?: { readonly wardrobe?: Wardrobe | null }) => Star
 

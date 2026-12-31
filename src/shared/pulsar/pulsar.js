@@ -3,7 +3,7 @@ import {
     PlaneGeometry, SRGBColorSpace, SphereGeometry, Vector2, Vector3, Vector4,
 } from 'three/webgpu'
 import {
-    Fn, Loop, cos, dot, exp, float, int, length, max, mix, normalize, positionGeometry, sRGBTransferEOTF, sin, smoothstep, sqrt, uniform, varying, vec2, vec3, vec4,
+    Fn, Loop, acos, asin, cos, cross, dot, exp, float, int, length, max, mix, normalize, positionGeometry, sRGBTransferEOTF, sin, smoothstep, sqrt, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { ballValue } from './ball.js'
 import { nearDim } from './beams.js'
@@ -137,7 +137,12 @@ export const createPulsar = (entry, { dimming = 1, fade = [60, 110], order = 0 }
         return sRGBTransferEOTF(mix(spark, core, light.clamp(0.0, 1.0))).mul(thin.mul(light)).add(sRGBTransferEOTF(field).mul(glow.mul(light).mul(1.1)))
     })
 
-    const facing = (size) => u.right.mul(positionGeometry.x).add(u.up.mul(positionGeometry.y)).mul(size)
+    // Off-center, perspective stretches a round glow away from the middle of the view, so its card reaches to the glow's far end
+    const aside = acos(dot(toEye, cross(u.right, u.up)).clamp(-1.0, 1.0))
+    const facing = (size) => {
+        const end = aside.add(asin(size.mul(0.5).div(length(u.eye)).min(1.0)))
+        return u.right.mul(positionGeometry.x).add(u.up.mul(positionGeometry.y)).mul(size.div(cos(end).max(0.1)))
+    }
     const card = (size, paint) => {
         const placed = facing(size)
         const material = glowing({ positionNode: placed })

@@ -1,14 +1,21 @@
-import type { Group, Matrix4, Vector3, WebGPURenderer } from 'three/webgpu'
+import type { DataTexture, Group, Matrix4, Vector3, WebGPURenderer } from 'three/webgpu'
 import type { Host } from './compile.js'
+import type { Saved } from './saved.js'
 import type { AnyStar, ThreeModule } from './star.js'
 
 export interface FarStars {
     group: Group
+    /* A row of 7 colors per star */
+    palette: DataTexture
     /* Builds the cards' shader */
     prepare: (host: Host) => Promise<unknown>
-    /* Bakes the stars one after another, and waits for `shown` with each one's place in the list. It ends early once `stopped` says so.
-       Gives back the places of stars whose shaders failed; calling it again retries those. */
-    load: (shown: (index: number) => unknown, stopped: () => boolean) => Promise<number[]>
+    /* Takes the saved pictures, and bakes the other stars all at once. It calls `shown` with each place of `order`, in that order, as they get ready, but not before `ready` resolves.
+       It ends early once `stopped` says so. Gives back the places of stars whose shaders failed; calling it again retries those. */
+    load: (order: readonly number[], ready: Promise<unknown>, shown: (index: number) => void, stopped: () => boolean) => Promise<number[]>
+    /* The stars whose corona is a saved picture, which holds still. One that failed counts again after another load(). */
+    still: () => number[]
+    /* Builds that star's live corona. It gives back false when that fails, and then the saved one stays. */
+    enliven: (index: number, stopped: () => boolean) => Promise<boolean>
     place: (
         index: number,
         /* From the star's frame to the world, with its rotation */
@@ -26,7 +33,8 @@ export interface FarStars {
             readonly turning?: number
         },
     ) => void
-    /* Redraws the most outdated corona picture. Once a frame is enough. */
+    /* Draws the missing corona pictures, and redraws the most outdated one if it is more than half a pixel off. A saved one is only outdated by a new size.
+       It skips a star that place() gave no light or less than 2 pixels across. Once a frame is enough. */
     refresh: () => void
     /* `ranked` holds the places in the list from the farthest star to the nearest. Where `splits` says so, a near star draws between two runs of cards.
        `orderAfter` gives the renderOrder of the cards that follow that rank, or follow none at −1. */
@@ -35,4 +43,4 @@ export interface FarStars {
 }
 /* All stars as cards, each with its ball and its corona at the star's first moment. Good up to about 80 pixels across. Skips pulsars.
    They take one draw call, and up to six when near stars stand between them. */
-export declare const createFarStars: (THREE: ThreeModule, renderer: WebGPURenderer, entries: readonly AnyStar[]) => FarStars
+export declare const createFarStars: (THREE: ThreeModule, renderer: WebGPURenderer, entries: readonly AnyStar[], saved?: Saved | Promise<Saved | null> | null) => FarStars

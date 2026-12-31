@@ -43,7 +43,7 @@ const createPulsarHost = (THREE, entry) => {
     const group = new THREE.Group()
     const shine = uniform(1)
     const parts = partsOf(entry)
-    let [pulsar, gone] = [null, false]
+    let [pulsar, gone, prepared] = [null, false, null]
     const meshes = []
     const { track, after } = createPending()
     const ready = Promise.resolve(parts.pulsar && import('../pulsar/pulsar.js')).then((file) => {
@@ -58,17 +58,18 @@ const createPulsarHost = (THREE, entry) => {
     })
     return {
         group, ready,
-        prepare: async (host) => {
+        prepare: (host) => prepared ??= (async () => {
             await ready
             const lost = []
             for (const mesh of meshes) {
-                if (gone) return
+                if (gone) return false
                 // Without one of its layers it still looks like a pulsar, and it has no far picture to fall back on
                 await track(compileFor(host, mesh)).catch((error) => { lost.push(error); mesh.removeFromParent() })
             }
             if (lost.length && lost.length === meshes.length) throw lost[0]
             for (const error of lost) console.error(error)
-        },
+            return lost.length === 0
+        })(),
         order: (...range) => { arrange(group, ...range) },
         restart: () => {},
         fade: (share, light = 1) => { shine.value = light },
@@ -101,6 +102,7 @@ export const createStar = (THREE, entry, { wardrobe = null } = {}) => {
     let range = [0, PLACES, 0]
 
     const dress = async (kind) => {
+        if (gone) return
         const piece = await closet.take(kind, parts[kind])
         // Built while hidden, so that the first picture of it doesn't wait for a shader
         if (host && !gone) await closet.compile(piece, host)
@@ -115,15 +117,26 @@ export const createStar = (THREE, entry, { wardrobe = null } = {}) => {
         worn[kind] ??= { piece: null, done: dress(kind) }
         return worn[kind].done
     }
+    /* Without its prominences, a star is still whole enough, so a failure here only gives back false */
+    const kindle = async () => {
+        if (worn.fire?.failed) delete worn.fire
+        try { await wear('fire') } catch (error) {
+            worn.fire.failed = true
+            if (!gone) console.error(error)
+            return false
+        }
+        return true
+    }
     // Later in this turn, so that prepare() can come first
     const ready = Promise.resolve().then(() => Promise.all(['ball', 'corona', 'dead'].map(wear)))
 
     return {
         group,
         ready,
-        prepare: (next) => {
+        prepare: async (next, { flames = false } = {}) => {
             host = next
-            return ready
+            const [whole] = await Promise.all([!flames || kindle(), ready])
+            return whole
         },
         order: (...next) => {
             range = next
@@ -162,8 +175,7 @@ export const createStar = (THREE, entry, { wardrobe = null } = {}) => {
                 corona.hiding.value = hidingOf(light)
             }
             const lit = share * light * fireShare(across)
-            // Without its flames, a star is still whole enough
-            if (lit > 0 && parts.fire && !worn.fire) wear('fire').catch((error) => { console.error(error) })
+            if (lit > 0 && parts.fire && !worn.fire) kindle()
             if (fire) {
                 for (const mesh of fire.meshes) mesh.visible = lit > 0
                 fire.share.value = lit

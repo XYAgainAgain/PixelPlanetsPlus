@@ -12,6 +12,8 @@ export declare const mapPlace: (direction: Node<'vec3'>) => Node<'vec2'>
 /* The mip level for a star `samples` pixels across. Pass it, because the seam breaks the automatic one. */
 export declare const mapLevel: (samples: Node<'float'>) => Node<'float'>
 
+/* The map's color from its heat alone, for a map that was saved without colors. Where a texel straddles two colors, it is a little off. */
+export declare const heatColor: (heat: Node<'float'>, colorAt: (place: Node<'float'>) => Node<'vec3'>) => Node<'vec3'>
 /* The map's color with the darker and cooler edge back on, as in starSurface()'s `screen` */
 export declare const farColor: (
     /* From starMap() */

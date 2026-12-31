@@ -60,6 +60,8 @@ export interface StarUniforms extends StarShape, HeatKnobs, CloudKnobs, CurlsKno
     eye: UniformNode<'vec3', Vector3>
     colors: readonly Node<'vec3'>[]
     spots: Spots
+    /* The name of the look that the shader got as `first`. Set it when an entry may hold the same two looks the other way around. */
+    first?: string | null
 }
 /* One set per star. Stars that wear the same looks can share a shader. */
 export declare const createStarUniforms: () => StarUniforms
