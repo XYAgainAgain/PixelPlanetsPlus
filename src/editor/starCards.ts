@@ -1,4 +1,5 @@
 import type { PaletteController } from '../paletteSystem'
+import type { RealId } from '../tsl/group/system'
 import type { StarTypeId } from '../tsl/settings'
 import { BUDDIES, BUDDY_IDS, type BuddyId, type BuddyKnobs, type BuddyPlace } from '../tsl/star/buddy'
 import { namedPreset } from '../tsl/star/choice'
@@ -42,11 +43,15 @@ export interface StarCardsOptions<Choice> {
     readonly locked: StarLocks
     readonly palette: () => PaletteController
     readonly cover: () => number
+    // Null on a lone star, whose Rotation reads as time
+    readonly rotation: () => string | null
+    readonly system: () => RealId | null
     readonly set: (part: Partial<Choice>, settled: boolean, colors?: Repaint) => void
     readonly applyPreset: (id: string | null) => void
+    readonly applySystem: (id: RealId, seed: number) => void
     readonly erupt: () => void
     /* `away` means it runs off the stage */
-    readonly buddy: () => { readonly knobs: BuddyKnobs, readonly place: BuddyPlace | null, readonly away: boolean }
+    readonly buddy: () => { readonly able: boolean, readonly knobs: BuddyKnobs, readonly place: BuddyPlace | null, readonly away: boolean }
     readonly setBuddy: (part: Partial<BuddyKnobs>) => void
     readonly onLock: () => void
 }
@@ -55,7 +60,7 @@ export interface StarCards {
     readonly applyLocks: () => void
     /* false for the cards that every type shares */
     readonly locked: (card: StarCard) => boolean
-    readonly unlock: () => void
+    readonly setLocks: (locked: StarLocks) => void
     readonly drawings: () => Promise<StarWear['knobs']>
 }
 
@@ -76,11 +81,15 @@ interface BaseChoice<Kind> {
 export interface Family<Star, Choice extends BaseChoice<Kind>, Kind extends string, Preset extends AnyPreset<Kind>> {
     readonly prefix: string
     readonly presets: readonly Preset[]
+    readonly systems?: readonly (readonly [id: RealId, name: { readonly label: string, readonly seed: number, readonly fact: string }])[]
     readonly kinds: Readonly<Record<Kind, { readonly label: string }>>
     readonly starOf: (seed: number, choice: Choice) => Star
     readonly kelvinRange: (seed: number, choice: Choice) => Range
     readonly readout: (star: Star, preset: Preset | null) => { readonly line: string, readonly about: string }
 }
+
+/* Apart from the solo presets, which share names with four of the systems */
+const systemPreset = (id: RealId): string => `system-${id}`
 
 const resetButton = (label: string, reset: () => void, control: HTMLElement): HTMLButtonElement => {
     const button = document.createElement('button')
@@ -96,7 +105,7 @@ const resetButton = (label: string, reset: () => void, control: HTMLElement): HT
 const offer = (button: HTMLElement, moved: boolean): void => { button.classList.toggle('invisible', !moved) }
 
 export const createStarCards = <Star extends { readonly kelvin: number, readonly knobs: object }, Choice extends BaseChoice<Kind>, Kind extends string, Preset extends AnyPreset<Kind>>(
-    options: StarCardsOptions<Choice>, { prefix, presets, kinds, starOf, kelvinRange, readout }: Family<Star, Choice, Kind, Preset>,
+    options: StarCardsOptions<Choice>, { prefix, presets, systems = [], kinds, starOf, kelvinRange, readout }: Family<Star, Choice, Kind, Preset>,
 ) => {
     const { choice } = options
     const shows: ((star: Star, choice: Choice) => void)[] = []
@@ -175,7 +184,7 @@ export const createStarCards = <Star extends { readonly kelvin: number, readonly
         const valueOf = (from: object): number | undefined => (from as Readonly<Record<string, number>>)[id]
         return slider(into, id, label, {
             range, wears: id, tip,
-            read: ({ knobs }, { held }) => ({ value: valueOf(knobs)!, text: read(valueOf(knobs)!), held: valueOf(held) !== undefined }),
+            read: ({ knobs }, { held }) => ({ value: valueOf(knobs)!, text: (id === 'rotation' && options.rotation()) || read(valueOf(knobs)!), held: valueOf(held) !== undefined }),
             input: (value) => { set({ held: { ...choice().held, [id]: value } }, false) },
             reset: () => { set({ held: Object.fromEntries(Object.entries(choice().held).filter(([each]) => each !== id)) }, true) },
         })
@@ -185,8 +194,17 @@ export const createStarCards = <Star extends { readonly kelvin: number, readonly
     const presetOf = (now: Choice): Preset | null => namedPreset(presets, now)
 
     const top = `${prefix}-class`
-    select(top, 'preset', 'Preset', [['', 'None'], ...presets.map(({ id, label, group }) => [id, label, group] as const)],
-        (id) => { options.applyPreset(id || null) }, (_, now) => ({ value: presetOf(now)?.id ?? '' }), undefined, 'star-preset')
+    const items: Item[] = presets.map(({ id, label, group }) => [id, label, group])
+    items.splice(presets.filter(({ group }) => group === 'Real Stars').length, 0, ...systems.map(([id, { label }]): Item => [systemPreset(id), label, 'Real Systems']))
+    select(top, 'preset', 'Preset', [['', 'None'], ...items],
+        (value) => {
+            const system = systems.find(([id]) => systemPreset(id) === value)
+            if (system) options.applySystem(system[0], system[1].seed)
+            else options.applyPreset(value || null)
+        }, (_, now) => {
+            const system = options.system()
+            return { value: system ? systemPreset(system) : presetOf(now)?.id ?? '' }
+        }, undefined, 'star-preset')
     select(top, 'kind', 'Kind', [['seeded', 'Seeded'], ...(Object.keys(kinds) as Kind[]).map((id) => [id, kinds[id].label] as const)],
         (kind) => { set({ kind, preset: null }, true) },
         (_, now) => ({ value: now.kind === 'seeded' ? layerOf(now)?.settings.kind ?? 'seeded' : now.kind }), undefined, 'star-kind')
@@ -217,9 +235,10 @@ export const createStarCards = <Star extends { readonly kelvin: number, readonly
         const hint = $(`${prefix}-buddy-pick-hint`)
         hint.classList.add('ui-hint--plain')
         shows.push(() => {
-            const { knobs, place, away } = options.buddy()
-            on.checked = knobs.on
-            $(fields).hidden = !knobs.on
+            const { able, knobs, place, away } = options.buddy()
+            on.disabled = !able
+            on.checked = able && knobs.on
+            $(fields).hidden = !on.checked
             const text = !place ? '' : [
                 place.fit === 'edge' ? 'Too big for the picture, so only its near edge shows.' : place.across < 1 ? 'Smaller than one pixel here, so a dot marks the spot.' : '',
                 away ? 'It runs past the edge of the stage. Press Fit to see it all.' : '',
@@ -243,7 +262,7 @@ export const createStarCards = <Star extends { readonly kelvin: number, readonly
             const star = starOf(options.seed(), now)
             const read = readout(star, presetOf(now))
             line.textContent = read.line
-            about.textContent = read.about
+            about.textContent = systems.find(([id]) => id === options.system())?.[1].fact ?? read.about
             trueColor.checked = now.trueColor
             for (const show of shows) show(star, now)
         }
@@ -251,7 +270,7 @@ export const createStarCards = <Star extends { readonly kelvin: number, readonly
             refresh, drawings,
             applyLocks: () => { for (const [, lock] of locks) lock.apply() },
             locked: (card) => locks.some(([name, lock]) => name === card && lock.locked()),
-            unlock: () => { for (const [, lock] of locks) lock.set(false) },
+            setLocks: (wanted) => { for (const [card, lock] of locks) lock.set(wanted(card)) },
         }
     }
     return { slider, select, knob, set, layerOf, colorAndBuddy, onShow: (show: (star: Star, choice: Choice) => void) => { shows.push(show) }, finish }

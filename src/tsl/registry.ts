@@ -21,8 +21,12 @@ import type { RingClock, StarHost } from './ring/common'
 import { isDisk, type RingSpec } from './ring/spec'
 import { createRingSystem, loadDisks, type RingSystem } from './ring/system'
 import type { BuddyPlace } from './star/buddy'
+import type { Place } from './star/motion'
 import { loadModel } from './star/family'
 import { isStarType, type StarTypeId } from './settings'
+import { disposeMeshes } from './dispose'
+import { loadSystems } from './group/systems'
+import type { Pose, System } from './group/system'
 import { createAsteroid, asteroidMetadata } from './planets/asteroid'
 import { createBlackHole, blackHoleMetadata, reseedBlackHole, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { FUNGAL_SPAN } from './planets/fungalSpec'
@@ -123,20 +127,49 @@ export interface PlanetRuntime {
 
 export interface StarLive {
     size: () => number
-    /* Phase to add once after setKnobs, so a changed loop shows the same surface; null when the loop held */
-    takeShift: () => number | null
-    /* Degrees on top of Pivot, left over from such a change */
-    spin: () => number
-    /* The rings' live clocks at phase 0, which such a change moves too */
+    /* On top of the page's phase and Pivot; a new object each time a changed loop moves it. Its spin runs against the slider's. */
+    place: () => Place
+    /* The rings' live clocks where the star's phase is 0 */
     ringClock: () => RingClock
     setRingClock: (clock?: RingClock) => void
-    /* null erupts where the star is active; a place off the star does nothing */
-    erupt: (at: QuadPoint | null) => void
+    /* null erupts where the star is active; a place off the star does nothing. In a group, `id` picks the star where `at` is null. */
+    erupt: (at: QuadPoint | null, id?: string) => void
     /* Call before each updateTime. `pace` is how fast a hand or coast moves the surface: star radii a second, y down. */
     advance: (seconds: number, pace: readonly [number, number]) => void
-    /* Art pixels a side, with room for clicked eruptions and the scale buddy */
-    frameCells: () => number
+    /* Art pixels a side, with room for clicked eruptions and the scale buddy. `pixels` is for a group, which can draw at fewer than its Pixels. */
+    frameCells: (pixels?: number) => number
     buddy: () => BuddyPlace | null
+    /* A group with each star's place, for a link */
+    saved?: () => System
+    /* A group's rings, each with its clock's place, for a link */
+    savedRings?: () => readonly RingSpec[]
+    /* For a group's export passes: one ring by its place in the list, null for none, or undefined for all */
+    showRings?: (only: number | null | undefined) => void
+    stars?: GroupStars
+    /* A group never draws finer than the screen: takes the art pixels that fit across the widest star, and gives the Pixels it draws at */
+    fit?: (most: number) => number
+    /* A group's stage calls it before it looks for unbuilt shaders, since the orbit decides what shows. Extras that aren't `ready` stay hidden, so they never hold a picture back. */
+    arrange?: (ready?: (mesh: Mesh) => boolean) => void
+    /* Hidden meshes that a group can still show, to build behind its first picture */
+    hidden?: () => readonly Mesh[]
+}
+
+/* The stars of a group, by ID */
+export interface GroupStars {
+    /* The front star at a place, or else one within `slack` widths of it */
+    at: (point: QuadPoint, slack: number) => string | null
+    /* null for the first star, whose colors are the planet's palette */
+    palette: (id: string) => PaletteController | null
+    /* Whole turns in a loop, or null while its partner locks it */
+    turns: (id: string) => number | null
+    /* As drawn. `yields` runs from 0 to 1, where its partner holds its Tilt and Tip. */
+    pose: (id: string) => Tilted & { readonly yields: number }
+    /* What the next drag turns; null for the whole orbit */
+    hold: (id: string | null) => void
+    /* Shows the held star in a pose that its knobs don't hold yet; null goes back to the knobs */
+    turn: (pose: Pose | null) => void
+    /* Where it was last drawn: widths from the picture's middle, y down */
+    spot: (id: string) => { readonly x: number, readonly y: number, readonly radius: number } | null
 }
 
 /* One phase unit plays in loopSeconds */
@@ -185,9 +218,14 @@ interface CreatedPlanet<U> {
     prepareFrame?: PlanetRuntime['prepareFrame']
     // Grows when the picture changes for a reason no setter sees
     revision?: () => number
+    // Runs before the meshes to free are listed: nothing may join them later
+    close?: () => void
     dispose?: () => void
     settle?: () => void
     ringStar?: StarHost
+    ringless?: boolean
+    // A group draws its rings itself, but they keep the page's two clocks
+    rings?: Pick<RingSystem, 'setLiveTime' | 'setLoopPhase'>
     // Custom time takes live units and skips live-only extras
     stillOnCustomTime?: boolean
 }
@@ -338,7 +376,7 @@ const runtime = <U extends CommonUniforms>(
         ash.set(settings)
         ash.update(knobsSet.tip)
     }
-    const ring = metadata.ringHost ? createRingSystem({
+    const ring = metadata.ringHost && !created.ringless ? createRingSystem({
         rig, star: created.ringStar, depth: created.ringDepth,
         span: stillSpan(type),
         pixels: () => created.uniforms.pixels.value,
@@ -353,6 +391,7 @@ const runtime = <U extends CommonUniforms>(
         ring.object.renderOrder = layers.length * 2 + 1000
         group.add(ring.object)
     }
+    const timed = created.rings ?? ring
     const pivot = (): number => knobsSet.pivot % 360 / 360
     let lights: readonly LightSource[] = [standingLight(metadata)]
     let look = DEFAULT_LOOK
@@ -412,18 +451,18 @@ const runtime = <U extends CommonUniforms>(
         updateTime: (time) => {
             updateTime(created.uniforms, time, pivot())
             ash?.update(knobsSet.tip)
-            ring?.setLiveTime(time)
+            timed?.setLiveTime(time)
         },
         setExportPhase: (phase, loops = 1) => {
             setExportPhase(created.uniforms, loops > 1 || ash?.object.visible ? phase - Math.floor(phase) : phase, pivot())
             ash?.update(knobsSet.tip)
-            ring?.setLoopPhase(phase, loops)
+            timed?.setLoopPhase(phase, loops)
         },
         setStillPhase: (phase) => {
             (created.stillOnCustomTime ? setExportPhase : updateTime)(created.uniforms, phase, pivot())
             ash?.update(knobsSet.tip)
             // A ring has no live-only extras, so a still always takes the live clock.
-            ring?.setLiveTime(phase)
+            timed?.setLiveTime(phase)
         },
         setDither: revises((mode: DitherMode) => {
             dither = mode
@@ -498,12 +537,12 @@ const runtime = <U extends CommonUniforms>(
         knobs: () => knobsSet,
         seed: () => currentSeed,
         dispose: () => {
+            created.close?.()
             group.removeFromParent()
             // Covers meshes a type adds after it is made; the ring disposes itself
             const own = new Set([...meshes, ...group.children.filter((child) => child !== ring?.object).flatMap(meshesOf)])
             afterBuilds([...own, ...(ring ? meshesOf(ring.object) : [])], () => {
-                const parts = new Set([...own].flatMap(({ geometry, material }) => [geometry, material as Material]))
-                for (const part of parts) part.dispose()
+                disposeMeshes(own)
                 ring?.dispose()
                 created.dispose?.()
             })
@@ -523,17 +562,44 @@ const arrayTargets = (array: readonly unknown[] | null): PaletteTarget[] => vect
 
 // Few visits open a star, so its shaders stay out of the first download.
 const STAR_CODE = {
-    star: () => import('./planets/star').then(({ createStar }) => createStar),
-    deadStar: () => import('./planets/deadStar').then(({ createDeadStar }) => createDeadStar),
+    star: () => import('./planets/star').then(({ createStar, createStarScene }) => ({ create: createStar, scene: createStarScene })),
+    deadStar: () => import('./planets/deadStar').then(({ createDeadStar, createDeadStarScene }) => ({ create: createDeadStar, scene: createDeadStarScene })),
 } satisfies Record<StarTypeId, unknown>
 const starMakers: Partial<Record<StarTypeId, Awaited<ReturnType<typeof STAR_CODE[StarTypeId]>>>> = {}
 const starsLoading: Partial<Record<StarTypeId, Promise<void>>> = {}
-const starFactory = (type: StarTypeId) => ({ metadata: PLANETS[type], create: (seed: number) => {
+const makerOf = (type: StarTypeId) => {
     const make = starMakers[type]
     if (!make) throw new Error(`loadPlanet comes before a ${type}.`)
-    const p = make(seed, afterBuilds)
+    return make
+}
+const starFactory = (type: StarTypeId) => ({ metadata: PLANETS[type], create: (seed: number) => {
+    const p = makerOf(type).create(seed, afterBuilds)
     return runtime(PLANETS[type], { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
 } })
+const loadStar = (type: StarTypeId): Promise<void> | null => starMakers[type] ? null
+    // A star's rings can move on to a planet, so the Disk's code comes along.
+    : starsLoading[type] ??= Promise.all([STAR_CODE[type](), loadModel(type), loadDisks()]).then(([make]) => { starMakers[type] = make as never }).finally(() => { delete starsLoading[type] })
+
+let groupCode: Pick<typeof import('./group/body') & typeof import('./group/looks'), 'createGroup' | 'loadGas'> | null = null
+let groupLoading: Promise<void> | null = null
+const loadGroupCode = (): Promise<void> | null => {
+    if (groupCode) return null
+    groupLoading ??= Promise.all([import('./group/body'), import('./group/looks'), loadSystems()]).then(([{ createGroup }, { loadGas }]) => {
+        groupCode = { createGroup, loadGas }
+    }).finally(() => { groupLoading = null })
+    return groupLoading
+}
+const loadGroup = (group: System): Promise<void> | null => loadGroupCode()?.then(() => groupCode!.loadGas(group) ?? undefined) ?? groupCode!.loadGas(group)
+/* What any group of a type's star needs, before its system is known; null when it is here */
+export const loadGroups = (type: StarTypeId): Promise<unknown> | null => {
+    const coming = [loadStar(type), loadGroupCode()].filter((each) => each !== null)
+    return coming.length ? Promise.all(coming) : null
+}
+const createStarGroup = (type: StarTypeId, seed: number, group: System): PlanetRuntime => {
+    if (!groupCode) throw new Error('loadPlanet comes before a group of stars.')
+    const p = groupCode.createGroup(type, (each, free, lit) => each === 'star' ? makerOf('star').scene(free, lit) : makerOf('deadStar').scene(free, lit), group, afterBuilds)
+    return runtime(PLANETS[type], { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
+}
 
 type PulsarMaker = typeof import('./planets/pulsar').createPulsar
 let makePulsar: PulsarMaker | null = null
@@ -697,21 +763,22 @@ export const stillPhaseAt = (turn: number, position: number, span: number): numb
 }
 
 /* null when the planet can be made at once */
-export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = []): Promise<void> | null => {
+export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = [], group?: System): Promise<void> | null => {
     if (!isStarType(type)) {
         const disks = rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
         const body = type === 'fungal' ? loadFungal() : type === 'pulsar' ? loadPulsar() : null
         return disks && body ? Promise.all([disks, body]).then(() => {}) : disks ?? body
     }
-    if (starMakers[type]) return null
-    // A star's rings can move on to a planet, so the Disk's code comes along.
-    return starsLoading[type] ??= Promise.all([STAR_CODE[type](), loadModel(type), loadDisks()]).then(([make]) => { starMakers[type] = make }).finally(() => { delete starsLoading[type] })
+    if (!group) return loadStar(type)
+    const coming = [...new Set(group.bodies.map((body) => body.type))].map(loadStar).concat(loadGroup(group)).filter((each) => each !== null)
+    return coming.length ? Promise.all(coming).then(() => {}) : null
 }
 
 export const createPlanet = (name: string, seed: number, knobs: PlanetKnobs = DEFAULT_KNOBS): PlanetRuntime => {
     const factory = PLANET_FACTORIES.find((candidate) => candidate.metadata.name === name)
     if (!factory) throw new Error(`unknown celestial body: ${name}`)
-    const planet = factory.create(seed)
+    const type = typeOf(factory.metadata)
+    const planet = knobs.group && isStarType(type) ? createStarGroup(type, seed, knobs.group) : factory.create(seed)
     planet.reseed(seed)
     planet.setKnobs(knobs)
     return planet

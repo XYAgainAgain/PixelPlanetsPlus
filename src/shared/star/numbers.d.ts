@@ -1,4 +1,6 @@
-export interface StarSettings {
+/* Seconds of a loop that several bodies share; absent on a lone star */
+export interface SharedLoop { readonly loop?: number }
+export interface StarSettings extends SharedLoop {
     /* Feature size, above 0; divides the cells */
     readonly scale: number
     /* Octaves to add */
@@ -22,18 +24,18 @@ export declare const fraction: (value: number) => number
 
 /* Everything in a star repeats whole within one loop, which is phase 0–1 */
 export interface Loop {
-    // One turn, or one churn cycle on a star that only churns, or 24 on a star that does neither
+    // One turn, or one churn cycle on a star that only churns, or 24 on a star that does neither, unless the loop is shared
     readonly seconds: number
     readonly churns: number
     readonly pulses: number
-    // 1, −1, or 0
+    // Negative runs backward; past ±1 only in a shared loop
     readonly turns: number
 }
-export declare const loopOf: (knobs: Pick<StarSettings, 'rotation' | 'churn'>) => Loop
+export declare const loopOf: (knobs: Pick<StarSettings, 'rotation' | 'churn' | 'loop'>) => Loop
 /* Radians, 0 to 2π, around the poles */
-export declare const turnOf: (star: { /* Degrees */ readonly pivot: number, readonly knobs: Pick<StarSettings, 'rotation' | 'churn'> }, phase: number) => number
+export declare const turnOf: (star: { /* Degrees */ readonly pivot: number, readonly knobs: Pick<StarSettings, 'rotation' | 'churn' | 'loop'> }, phase: number) => number
 /* −`pulse` to `pulse` */
-export declare const beatOf: (star: { readonly knobs: Pick<StarSettings, 'pulse' | 'rotation' | 'churn'> }, phase: number) => number
+export declare const beatOf: (star: { readonly knobs: Pick<StarSettings, 'pulse' | 'rotation' | 'churn' | 'loop'> }, phase: number) => number
 
 /* 1–7. `cells`, `scale`, and `pixels` must be above 0. `pixels` is the star's width; a smooth star passes half, because no pixel grid hides its finest noise. */
 export declare const octavesFor: (cells: number, scale: number, detail: number, pixels: number) => number

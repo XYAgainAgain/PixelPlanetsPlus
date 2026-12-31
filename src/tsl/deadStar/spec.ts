@@ -3,7 +3,7 @@ import { offEdge } from '../disk/spec'
 import { hundredths, wholeDegrees } from '../settings'
 import { SUN_KM } from '../star/buddy'
 import type { StarCard } from '../star/follow'
-import { calmed } from '../star/spec'
+import { calmed, type SharedLoop } from '../star/spec'
 import { deadColors, type DeadColors } from './palettes'
 
 export type KindId = 'whiteDwarf' | 'neutronStar' | 'magnetar'
@@ -181,7 +181,7 @@ export interface DeadStar {
     readonly seed: number
     readonly kind: KindId
     readonly kelvin: number
-    readonly knobs: DeadKnobs
+    readonly knobs: DeadKnobs & SharedLoop
     readonly standing: DeadKnobs
     readonly impossible: boolean
     readonly colors: DeadColors

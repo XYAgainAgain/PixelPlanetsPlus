@@ -8,6 +8,7 @@ import type { Flora } from './planets/fungalSpec'
 import type { StarChoice } from './star/choice'
 import type { DeadChoice } from './deadStar/choice'
 import type { BuddyKnobs } from './star/buddy'
+import type { System } from './group/system'
 
 export const MAX_RINGS = 3
 
@@ -40,6 +41,8 @@ export interface PlanetKnobs {
     readonly dead?: DeadChoice
     // Absent means NO_BUDDY
     readonly buddy?: BuddyKnobs
+    // Two or three stars, the first of the planet's type. It says everything about them, so `star`, `dead`, and `buddy` don't count.
+    readonly group?: System
 }
 
 export const STAR_TYPES = ['star', 'deadStar'] as const
@@ -69,7 +72,7 @@ export const RING_LIMITS = {
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
     && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
-    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.flora === undefined && knobs.star === undefined && knobs.dead === undefined && knobs.buddy === undefined
+    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.flora === undefined && knobs.star === undefined && knobs.dead === undefined && knobs.buddy === undefined && knobs.group === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0

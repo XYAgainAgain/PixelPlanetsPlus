@@ -3,6 +3,9 @@ import type { Loop } from './spec'
 
 export { fraction }
 
+/* Turns, rounded so that phase 1 lands on phase 0 to the bit */
+export const wrap = (turns: number): number => fraction(Math.round(turns * 2 ** 30) / 2 ** 30)
+
 type Pair = readonly [number, number]
 
 const SHOVE = 9

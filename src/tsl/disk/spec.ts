@@ -153,16 +153,18 @@ export const seededDisk = (seed: number, { kind = 'normal', look: wanted, colors
 /* Turns per loop */
 export const standingSpeed = (gas: boolean): number => (gas ? 2 : 1)
 
+/* Star radii at rest, past the widest that the star gets */
+export const dustRim = (widest: number): number => widest + 0.08
 /* Dust clears the star's widest, and gas starts inside its deepest dent. `swell` is the share the pulse adds. */
 export const diskRims = (kelvin: number, outline: number, swell: number): NonNullable<HostBody['rims']> =>
-    ({ dust: Math.max(burnRadius(kelvin), (1 + outline) * (1 + swell) + 0.08), gas: (1 - outline) * (1 - swell) * 0.9 })
+    ({ dust: Math.max(burnRadius(kelvin), dustRim((1 + outline) * (1 + swell))), gas: (1 - outline) * (1 - swell) * 0.9 })
 
 /* At least one for any rate but 0, so nothing that should move stands still */
 const wholeSteps = (rate: number): number => (rate === 0 ? 0 : Math.max(1, Math.round(rate)))
 
-export const diskOf = (ring: DiskRing, host: Pick<HostBody, 'rims'>): Disk => {
+export const diskOf = (ring: DiskRing, host: Pick<HostBody, 'rims' | 'pace'>): Disk => {
     const stream = (salt: number) => createRng(deriveSeed(ring.seed, salt)).next
-    const knobs = diskKnobs(ring)
+    const knobs = diskKnobs(host.pace === undefined ? ring : { ...ring, speed: ring.speed * host.pace })
     const { inner, outer } = diskSpan(ring, host)
     const middle = (inner + outer) / 2
     const place = stream(62)

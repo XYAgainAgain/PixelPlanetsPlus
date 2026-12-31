@@ -13,9 +13,11 @@ import { storeZip, type ArchiveEntry } from './archive'
 import { effectiveChromaticAberration } from './effects'
 import { exportFilename, exportStem, sequenceFrameFilename } from './filenames'
 import { createPngWorker } from './raster'
+import { loadWorld } from './runtime'
 
 export const exportPngSequence: ExportRunner = async (request, options): Promise<ExportRunOutput> => {
     if (request.format !== 'png-sequence') throw new Error(`PNG sequence export received ${request.format}.`)
+    await loadWorld(request.recipe, options.signal)
     const phases = playbackPhases(request)
     const scale = request.recipe.export.scale
     const size = animatedFrameSize(request)

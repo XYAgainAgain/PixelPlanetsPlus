@@ -4,6 +4,7 @@ import { floraOf, sproutReach } from '../tsl/planets/fungalSpec'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { FRAME_MARGIN, HOST_RADIUS, PLANET_BODY, farthest, isDisk, isRocky, outerEdge, ringFrameCells, type HostBody, type RingSpec } from '../tsl/ring/spec'
 import { NO_BUDDY, buddyRoom, placeBuddy, type BuddyPlace } from '../tsl/star/buddy'
+import { groupCells, groupFrame } from '../tsl/group/systems'
 import { modelOf } from '../tsl/star/family'
 import { cellsFor } from '../tsl/star/frame'
 import { SCENE_RANGES, type PlanetKnobs } from '../tsl/settings'
@@ -95,8 +96,12 @@ const scaleFor = (metadata: PlanetValues, stageAspect: number, span: number): nu
     return Math.min(requestedScale, STAGE_HEIGHT / span) * Math.min(1, stageAspect)
 }
 
-/* The default `pixels` is the smallest link grid, for a conservative ring fit. */
-export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels = 12, seed: number): number => {
+// The smallest link grid
+const SMALLEST = 12
+// Fine enough that no star of a group is wider than it asks
+const FINE = 1024
+/* The default `pixels` gives a conservative ring fit. */
+export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels = SMALLEST, seed: number): number => {
     const air = atmosphereOf(metadata, knobs)
     const atmoSpan = air ? 1 + 2 * air : 0
     return scaleFor(metadata, stageAspect, metadata.reachFrame === 'beams' ? 2 * reach(knobs) : metadata.starType ? bodyFrameExtent(metadata, pixels, knobs, seed)
@@ -106,9 +111,11 @@ export const framingScale = (metadata: PlanetValues, stageAspect: number, knobs:
 export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, pixels: number | undefined, seed: number): number =>
     framingScale(metadata, stageAspect, knobs, pixels, seed) / STAGE_HEIGHT
 
-/* World units, without rings or corona, which spread outward instead of shrinking the body */
+/* Widths of the widest star that the stage frames */
+export const starSpan = (knobs: PlanetKnobs | undefined): number => knobs?.group ? groupFrame(knobs.group, FINE).span : 1
+/* World units, without rings or corona, which spread outward instead of shrinking the body. A group shows its whole orbit. */
 export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, seed: number): number =>
-    metadata.starType ? scaleFor(metadata, stageAspect, 1)
+    metadata.starType ? scaleFor(metadata, stageAspect, starSpan(knobs))
         : framingScale(metadata, stageAspect, knobs ? { ...knobs, rings: undefined } : undefined, undefined, seed)
 
 /* Steps of 16 cells, so a wider frame never shifts the star's dither */
@@ -116,7 +123,7 @@ export const widenFrame = (cells: number, wanted: number): number => cells + 16 
 
 export const buddyOf = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): BuddyPlace | null => {
     const { on, pick } = knobs?.buddy ?? NO_BUDDY
-    const worn = on ? starOn(metadata, knobs, seed) : null
+    const worn = on && !knobs?.group ? starOn(metadata, knobs, seed) : null
     if (!worn) return null
     const { model, star } = worn
     const { size = 1 } = model.body(star, pixels)
@@ -125,6 +132,7 @@ export const buddyOf = (metadata: PlanetValues, pixels: number, knobs: PlanetKno
 
 /* Art pixels a side, with a spare cell for pixelize's floor */
 export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number => {
+    if (knobs?.group) return knobs.rings?.length ? groupCells(knobs.group, knobs.rings, pixels) : groupFrame(knobs.group, pixels).cells
     const on = starOn(metadata, knobs, seed)
     if (on) {
         const [host, rings] = [on.model.body(on.star, pixels), ringsOf(metadata, knobs)]

@@ -201,7 +201,27 @@ export const TIPS: Readonly<Record<string, string>> = {
     overexposure: "Raises the exposure by up to 4 stops, so light past full strength brightens and washes toward white. The default leaves one normal light unchanged.",
     colorCast: "How much each light's color tints the surface. Zero keeps the light neutral.",
 
+    // Orbit Tab: Companions
+    addCompanion: "Gives this star a partner to orbit with.",
+    addCompanionLimit: "Three stars is the most a group can hold.",
+    companionReroll: "Rolls a new star in this one's place. The others stay.",
+    companionRemove: "Takes this star out of the group.",
+    companionKind: "What kind of star this is. Any star or dead star can join.",
+    companionSize: "How wide this star is next to the widest one.",
+    orbitArrangement: "A close pair with a third star farther out, or three stars that chase each other through a figure-eight.",
+    orbitDistance: "How far apart the pair is, in widths of the widest star. Close stars stretch each other and can spill gas.",
+    orbitThird: "How far out the third star circles.",
+    orbitEightSize: "How big all three stars are next to their path.",
+    orbitShape: "From a circle to a stretched oval, where the stars swing close and then far apart.",
+    orbitStream: "How much gas the bigger star spills onto its partner.",
+    orbitStreamLook: "How the falling gas is drawn.",
+    orbitNovaLook: "How a nova is drawn when a white dwarf bursts.",
+    'orbit-tilt': "Turns the whole orbit like a steering wheel.",
+    'orbit-tip': "Leans the whole orbit toward you or away.",
+    'orbit-pivot': "Turns the whole orbit about its axis, so the stars start somewhere else.",
+
     // Orbit Tab: Rings
+    ringCircles: "Which star wears this ring, or all of them together.",
     addRing: "Adds a ring outside the last one.",
     addRingLimit: "Three rings is the most it can wear, sorry! You try wearing more than 3. It's weird!",
     addRingFit: "Lower Pixels or make the outer ring smaller to add another.",

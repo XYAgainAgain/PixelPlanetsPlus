@@ -3,6 +3,7 @@ import { Fn, If, clamp, float, floor, int, max, select, vec4 } from 'three/tsl'
 import { seenPoint } from '../../shared/deadStar/bending.js'
 import { dwarfHeat, neutronHeat } from '../../shared/deadStar/heat.js'
 import { RIM_CUT, artPixel, artRank, createDisc, toLevel, toStar } from '../star/shape'
+import type { NV4 } from '../common'
 import type { Crust, Crystal, Neutron, Ripples } from './looks/contract'
 import { RAMP } from './palettes'
 import { createTables } from './tables'
@@ -30,8 +31,10 @@ export const createSurface = (u: DeadShared, k: LookKnobs, h: HostKnobs, look: S
             const rank = artRank(u, raw).toVar()
             const star = { direction: seen.xyz.toVar(), facing: seen.w, samples: u.pixels }
             const dwarf = white ? dwarfHeat({ ...star, seed: u.salt, knobs: { ...h, grown: k.grown }, ...white, quakes: u }) : null
-            const { heat, dark, line } = dwarf ?? neutronHeat({ ...star, knobs: h, look: hot!, quakes: look.kind === 'neutronStar' ? u : null })
+            const { heat: bare, dark, line } = dwarf ?? neutronHeat({ ...star, knobs: h, look: hot!, quakes: look.kind === 'neutronStar' ? u : null })
             const [soot, face] = [dwarf?.soot ?? float(0.0), dwarf?.face ?? float(0.0)]
+            const lit = u.lit?.read(star.direction, rank, bare)
+            const heat = lit ? bare.add(lit.heat) : bare
             const cut = rank.sub(0.5).mul(h.hatch).toVar()
             const step = clamp(floor(float(1.0).sub(heat).mul(RAMP).add(dark.mul(2.0)).add(cut)), 0.0, RAMP - 1).add(face.mul(RAMP)).toVar()
             const grime = soot.add(cut.mul(0.8)).toVar()
@@ -39,7 +42,8 @@ export const createSurface = (u: DeadShared, k: LookKnobs, h: HostKnobs, look: S
             // Dither breaks a white dwarf's pixel-wide facet edges into dashes
             const glow = floor(line.mul(2.0).add(0.5).add(white ? select(line.lessThan(0.5), float(0.0), cut) : cut)).toVar()
             If(glow.greaterThanEqual(1.0).and(grime.lessThanEqual(0.5)), () => { step.assign(select(glow.greaterThanEqual(2.0), float(0.0), float(2 * RAMP + 1))) })
-            out.assign(h.tones.element(int(step)))
+            const plain = h.tones.element(int(step))
+            out.assign(lit ? u.lit!.paint(plain as unknown as NV4, step, lit.tint) : plain)
         })
         return out
     })()

@@ -78,7 +78,7 @@ export const createField = (u: DeadShared) => {
     const colors = p.colors.slice(0, 5)
     // Mirrors depthAt in ../disk/view.ts
     const half = u.depth
-    const strokes = createStrokes({ ...p, strokeColors: colors }, MOST, false, (height) => half.sub(height).div(half.mul(2.0)))
+    const strokes = createStrokes({ ...p, strokeColors: colors, ditherCropOffset: u.ditherCropOffset }, MOST, false, (height) => half.sub(height).div(half.mul(2.0)))
     const mesh = strokes.meshes[0]!
 
     const [starts, ends, looks] = ['strokeStart', 'strokeEnd', 'strokeLook'].map((name) => mesh.geometry.getAttribute(name) as InstancedBufferAttribute) as [InstancedBufferAttribute, InstancedBufferAttribute, InstancedBufferAttribute]
@@ -117,7 +117,6 @@ export const createField = (u: DeadShared) => {
             p.frame.value = cells / pixels
             p.star.value = u.size.value / 2
             p.ditherMode.value = u.ditherMode.value
-            p.ditherCropOffset.value = u.ditherCropOffset.value
             writePalette(colors, strokeColors(star.colors))
             const angles = anglesOf(star, phase)
             const views = AXES.map((axis) => starToView(angles, axis)) as unknown as readonly [Direction, Direction, Direction]

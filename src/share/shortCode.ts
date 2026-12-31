@@ -1,4 +1,6 @@
-import { isPayload } from './stream'
+import { MAX_STORED, isPayload } from './stream'
+
+const isStored = (text: string): boolean => text.length <= MAX_STORED && isPayload(text)
 
 // No 0 or 1, which read as O and I
 const ALPHABET = '23456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
@@ -125,12 +127,12 @@ export const createShortCodes = ({
         if (answer?.status !== 200) return fail(failureOf(answer?.status))
         const payload = payloadIn(answer.body)
         if (typeof payload !== 'string') return fail('unreachable')
-        return isPayload(payload) ? { ok: true, payload } : fail('mismatch')
+        return isStored(payload) ? { ok: true, payload } : fail('mismatch')
     }
 
     const lookupOne = async (code: string): Promise<ShortCodeResult<{ code: string, payload: string }>> => {
         const known = recall(codeEntry + code)
-        if (known !== null && isPayload(known) && await opens(known) && (await tryFullCode(known))?.startsWith(code)) return { ok: true, code, payload: known }
+        if (known !== null && isStored(known) && await opens(known) && (await tryFullCode(known))?.startsWith(code)) return { ok: true, code, payload: known }
         const found = await read(code)
         if (!found.ok) return found
         const full = await tryFullCode(found.payload)
@@ -229,7 +231,7 @@ export const createShortCodes = ({
 
     /* Writes to the public database and may create an account, so call it only when the user asks for a short link. */
     const shorten = async (payload: string): Promise<ShortCodeResult<{ code: string }>> => {
-        if (!isPayload(payload) || !await opens(payload)) return fail('invalid-payload')
+        if (!isStored(payload) || !await opens(payload)) return fail('invalid-payload')
         const full = await tryFullCode(payload)
         if (full === null) return fail('no-hashing')
         const known = recall(payloadEntry + payload)

@@ -16,10 +16,12 @@ import { storeZip, type ArchiveEntry } from './archive'
 import { effectiveChromaticAberration } from './effects'
 import { exportFilename, exportStem, sequenceFrameFilename } from './filenames'
 import { createPngWorker } from './raster'
+import { loadWorld } from './runtime'
 
 export const exportSpritesheet: ExportRunner = async (request, options): Promise<ExportRunOutput> => {
     if (request.format !== 'spritesheet') throw new Error(`Spritesheet export received ${request.format}.`)
     const scale = request.recipe.export.scale
+    await loadWorld(request.recipe, options.signal)
     const size = animatedFrameSize(request)
     const chromaticOffset = effectiveChromaticAberration(request.recipe, size)
     const plan = animationPlan(request, size, size)

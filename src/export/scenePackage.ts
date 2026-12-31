@@ -31,7 +31,7 @@ export const exportScenePackage: ExportRunner = async (request, options) => {
     if (request.format !== 'scene-package') throw new Error(`exportScenePackage cannot run ${request.format} requests.`)
     throwIfAborted(options.signal)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 0, total: 1 })
-    assertPngAdmission(request, options)
+    await assertPngAdmission(request, options)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 1, total: 1 })
     const session = await createExportSession(request.recipe, options.gpu, { signal: options.signal })
     try {

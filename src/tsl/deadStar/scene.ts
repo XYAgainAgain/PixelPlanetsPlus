@@ -9,9 +9,10 @@ import { ballOf } from '../star/frame'
 import { createKept, type Free } from '../star/kept'
 import type { StarColors } from '../star/palettes'
 import { saltOf } from '../star/pose'
-import type { Picture } from '../star/runtime'
+import type { Picture } from '../star/core'
 import { starFace } from '../star/shape'
 import { loopOf, octavesFor } from '../star/spec'
+import type { Lit } from '../star/uniforms'
 import { createField } from './field'
 import type { LookPart } from './looks/spec'
 import type { Looks } from './looks/contract'
@@ -37,8 +38,8 @@ export interface Draw extends Pick<Picture<DeadStar>, 'star' | 'disk' | 'pixels'
 const GLOW_HATCH = 0.65
 const DWARF_GLOW = 0.6
 
-export const createDeadScene = (looks: { readonly [Part in LookPart]: Readonly<Record<string, Looks[Part]>> }, free?: Free) => {
-    const u = createDeadShared()
+export const createDeadScene = (looks: { readonly [Part in LookPart]: Readonly<Record<string, Looks[Part]>> }, free?: Free, lit: Lit | null = null) => {
+    const u = createDeadShared(lit)
     const k = createLookKnobs()
     const h = createHostKnobs()
     const g = createCoronaKnobs()
@@ -86,7 +87,7 @@ export const createDeadScene = (looks: { readonly [Part in LookPart]: Readonly<R
         writePalette(tones, [...colors.slice(0, 6), ...faceRamp(colors), colors[slot('Scar')]!, colors[slot('Crack')]!])
         disk.paint(diskColors(colors.slice(0, 12) as unknown as StarColors))
     }
-    const prepare = (draw: Draw, cells: number, cropOffset = 0): void => {
+    const prepare = (draw: Draw, cells: number, cropOffset: readonly [number, number] = [0, 0]): void => {
         const { star, phase, pixels } = draw
         const { knobs } = star
         const ball = ballOf(knobs.size, pixels)
@@ -106,7 +107,7 @@ export const createDeadScene = (looks: { readonly [Part in LookPart]: Readonly<R
         u.seconds.value = draw.seconds ?? loop.seconds
         u.salt.value = saltOf(star)
         u.ditherMode.value = DITHER_MODES.indexOf(draw.dither)
-        u.ditherCropOffset.value = cropOffset
+        u.ditherCropOffset.value.set(...cropOffset)
         u.viewer.value.set(...levelToStar(angles, [0, 0, 1]))
 
         const cellCount = CELLS[star.kind]

@@ -2,7 +2,7 @@
 import type { ChoiceFields } from '../../share/fields'
 import type { DeadChoice } from '../deadStar/choice'
 import type { DiskLookId } from '../disk/spec'
-import { isDisk, type DiskRing, type HostBody, type RingSpec } from '../ring/spec'
+import { EVERYONE, isDisk, type DiskRing, type HostBody, type RingSpec } from '../ring/spec'
 import { isStarType, type PlanetKnobs, type StarTypeId } from '../settings'
 import type { PlanetTypeId } from '../values'
 import { standingFrom, type AnyStar, type StandingStar, type StarChoice } from './choice'
@@ -68,6 +68,8 @@ export const choiceKnob = (type: PlanetTypeId, choice: AnyChoice | undefined): P
     isStarType(type) && choice && !isSeeded(type, choice) ? { [CHOICE_KEYS[type]]: choice } : null
 
 export const standingOf = (type: StarTypeId, seed: number, choice?: AnyChoice): StandingStar => standingFrom(modelOf(type).rest(seed, choice))
+/* Before any paint */
+export const restingColors = ({ type, seed, choice }: { readonly type: StarTypeId, readonly seed: number, readonly choice?: AnyChoice | undefined }): readonly string[] => modelOf(type).rest(seed, choice).colors
 
 /* The star's scene draws its Disk, so the ring system must not */
-export const isBodysDisk = (type: PlanetTypeId, ring: RingSpec): ring is DiskRing => isStarType(type) && isDisk(ring)
+export const isBodysDisk = (type: PlanetTypeId, ring: RingSpec): ring is DiskRing => isStarType(type) && isDisk(ring) && ring.circles !== EVERYONE

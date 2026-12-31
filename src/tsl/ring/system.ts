@@ -113,11 +113,14 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
     const object = new Group()
     // Ahead of a star's Disk, which draws ahead of the rings; three.js sorts by the innermost group's order
     const reset = Object.assign(new Group(), { renderOrder: 1000 })
-    reset.add(globe)
-    object.add(reset)
+    const share = star?.share
+    if (!share) {
+        reset.add(globe)
+        object.add(reset)
+    }
 
     const slots = Array.from({ length: MAX_RINGS }, (_, index) => {
-        const local = { ...createScene(star), pixels: scene.pixels, origin: scene.origin, radius: scene.radius, depth: scene.depth, step: scene.step }
+        const local = { ...createScene(star), slot: index, pixels: scene.pixels, origin: scene.origin, radius: scene.radius, depth: scene.depth, step: scene.step }
         if (star) for (const { value } of [local.lights[0]!, local.handles[0]!]) value.set(0, 0, 0)
         const rubble = createRubble(local, index, afterBuilds)
         object.add(rubble.view)
@@ -289,8 +292,8 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
 
     const currentHost = (): Host => ({
         ...star?.body() ?? PLANET_BODY, tilt: -rotation() * 180 / Math.PI, pixels: pixels(), tip: tip(),
-        // A matching ring's live clock already runs in the star's turns
-        ...(star && clock.live && { turns: 1 }),
+        // A star's live clocks already carry its turns and, in a group, its pace
+        ...(star && clock.live && { turns: 1, pace: undefined }),
     })
     let shine = ''
     let shineDither: DitherMode = DEFAULT_DITHER
@@ -307,7 +310,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
             hostDisk = star ? next.find((ring) => isDisk(ring) && ring.on) : undefined
             for (const slot of slots) {
                 const given = next[slot.index]
-                const ring = star && given && isDisk(given) ? undefined : given
+                const ring = star && !share?.suns && given && isDisk(given) ? undefined : given
                 if (ring?.on && isDisk(ring) && disks) slot.disk ??= disks.createPlanetDisk(slot.scene, slot.index, afterBuilds)
                 if (!ring?.on || !slot.ring || kindOf(ring) !== kindOf(slot.ring)) slot.peered = false
                 slot.ring = ring
@@ -378,6 +381,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
             const cells = frameCells()
             const fragments = windowCells === undefined ? art * side / cells : art * (side / windowCells)
             const origin = (side - fragments) / 2
+            const [aside, below] = share?.spot().map((cells) => cells * fragments / art) ?? [0, 0]
             const view = !live && camera instanceof PerspectiveCamera && camera.view?.enabled ? camera.view : null
             const host = currentHost()
             if (star) lightFrom(star.color(), shineDither)
@@ -385,10 +389,10 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
             scene.step.value = art / fragments
             scene.radius.value = host.radius
             scene.origin.value.set(
-                view ? (view.fullWidth - fragments) / 2 - view.offsetX : origin,
-                view ? (view.fullHeight - fragments) / 2 - view.offsetY : origin,
+                (view ? (view.fullWidth - fragments) / 2 - view.offsetX : origin) + aside!,
+                (view ? (view.fullHeight - fragments) / 2 - view.offsetY : origin) + below!,
             )
-            scene.depth.value = Math.max(1, ...[...active.map(({ spec }) => spec), ...hostDisk ? [hostDisk] : []].map((spec) => {
+            scene.depth.value = share?.depth() ?? Math.max(1, ...[...active.map(({ spec }) => spec), ...hostDisk ? [hostDisk] : []].map((spec) => {
                 const height = isRocky(spec.style) || isDisk(spec) ? halfHeight(spec, host) : spec.width * spec.thickness + spec.scale
                 return outerEdge(spec, host) + height
             })) + 1
@@ -410,7 +414,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
                     rocks.write(spec, host, stretch, fragments)
                     rocks.setPhase(phase)
                 } else if (isDisk(spec)) {
-                    disk?.write(spec, host, fragments, clock.live ? clock.time / span : clock.phase)
+                    disk?.write(spec, host, fragments, clock.live ? loop / span : clock.phase)
                 } else {
                     shader.write(spec, host, stretch, fragments, view !== null)
                     shader.setPhase(phase - Math.floor(phase))

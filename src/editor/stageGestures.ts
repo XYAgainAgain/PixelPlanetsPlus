@@ -25,6 +25,8 @@ export interface StageGestureHost {
     readonly uvAt: (point: ClientPoint) => Uv | null
     /* False while the canvas shows the previous planet */
     readonly canDrag?: () => boolean
+    /* Runs at each press that can turn the body, and says how many CSS px a mouse has to move first */
+    readonly grab?: (uv: Uv, touch: boolean) => number
     /* Degrees, as on screen */
     readonly pose: () => { tilt: number, tip: number }
     /* While true, a drag only spins the planet */
@@ -35,6 +37,8 @@ export interface StageGestureHost {
     readonly turnSolid: (dx: number, dy: number) => void
     readonly setPose: (pose: { tilt: number, tip: number }) => void
     readonly spun: () => void
+    /* false stops a thrown body at once */
+    readonly coasts?: () => boolean
     /* True between whole degrees, unless motion is reduced */
     readonly loose: () => boolean
     /* Keeps this share of the body's distance from whole degrees */
@@ -45,7 +49,8 @@ export interface StageGestureHost {
     readonly moveLight: (id: number, uv: Uv) => void
     readonly showDragged: (id: number | null) => void
     readonly commit: () => void
-    /* On a star, the taps may miss the disc */
+    /* On a star, the taps may miss the disc. Each first tap runs `tap`. */
+    readonly tap?: (uv: Uv, touch: boolean) => void
     readonly doubleTap?: (uv: Uv) => void
     readonly pinchZoom?: (factor: number) => void
     readonly pinchEnd?: () => void
@@ -155,6 +160,8 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     let parked = 0
     // Where the press began, until it moves past the slop
     let pressed: ScreenPoint | null = null
+    // CSS px that a mouse still has to move before it turns anything
+    let sticky = 0
     let tapped: (ScreenPoint & { readonly time: number }) | null = null
     const touches = new Map<number, { x: number, y: number }>()
     let pendingTouch: PendingTouch | null = null
@@ -184,8 +191,9 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     const tap = (e: PointerEvent): void => {
         const pair = tapped !== null && e.timeStamp - tapped.time <= TAP_MS && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) <= TAP_PX
         tapped = pair ? null : { x: e.clientX, y: e.clientY, time: e.timeStamp }
-        const uv = pair ? host.uvAt(e) : null
-        if (uv) host.doubleTap?.(uv)
+        const uv = host.uvAt(e)
+        if (uv && pair) host.doubleTap?.(uv)
+        else if (uv) host.tap?.(uv, e.pointerType === 'touch')
     }
 
     const spinsOnly = (): boolean => host.turnsAsDisc() || host.poseHeld()
@@ -229,6 +237,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
 
     const clearDrag = (): void => {
         mode = null
+        sticky = 0
         pointerId = -1
         if (draggedLight === null) return
         draggedLight = null
@@ -376,6 +385,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (!uv) return
             const planet = host.planet()
             if (grabs(planet, uv)) {
+                host.grab?.(uv, true)
                 pendingTouch = {
                     pointerId: e.pointerId, x: e.clientX, y: e.clientY, timeStamp: e.timeStamp,
                     kind: 'spin', lightId: null, moved: false, path: [],
@@ -398,6 +408,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         pointerId = e.pointerId
         const planet = host.planet()
         if (grabs(planet, uv)) {
+            sticky = host.grab?.(uv, false) ?? 0
             mode = 'spin'
             startSpin({ x: e.clientX, y: e.clientY }, e.timeStamp)
             return
@@ -468,13 +479,17 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (uv) host.moveLight(draggedLight!, uv)
             return
         }
+        if (sticky && Math.hypot(e.clientX - lastScreen.x, e.clientY - lastScreen.y) < sticky) return
+        // Past the slop it is a turn, so its release is no tap
+        if (sticky) pressed = tapped = null
+        sticky = 0
         applySpinStep(lastScreen, { x: e.clientX, y: e.clientY }, e.timeStamp / 1000)
     })
 
     const endDrag = (e: PointerEvent, keepMomentum: boolean): void => {
         if (e.pointerId !== pointerId) return
         const wasSpin = mode === 'spin'
-        if (wasSpin && keepMomentum) throwBody(e.timeStamp / 1000)
+        if (wasSpin && keepMomentum && (host.coasts?.() ?? true)) throwBody(e.timeStamp / 1000)
         release()
         if (wasSpin) endSpin()
         else host.commit()
@@ -518,7 +533,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
                 if (pending.moved) {
                     replaySpin(pending)
                     applySpinStep(lastScreen, { x: e.clientX, y: e.clientY }, e.timeStamp / 1000)
-                    throwBody(e.timeStamp / 1000)
+                    if (host.coasts?.() ?? true) throwBody(e.timeStamp / 1000)
                     clearDrag()
                     endSpin()
                 } else {

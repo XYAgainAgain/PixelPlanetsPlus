@@ -12,6 +12,8 @@ export interface BandPoint {
     /* The edge's bulge, 1 on a round star */
     edge: Node<'float'>
     lap: Node<'float'>
+    /* From Band.thin(). visit() needs it on a star with a `tide`. */
+    thin?: Node<'vec2'>
 }
 /* `Place` is what the painter takes: a CoronaPlace, or more that the host adds */
 export interface Band<Out = CoronaTone, Place = CoronaPlace> {
@@ -19,8 +21,10 @@ export interface Band<Out = CoronaTone, Place = CoronaPlace> {
     refresh: () => void
     /* x: cosine, y: sine; null without the star's `tilt` */
     tilt: UniformNode<'vec2', Vector2> | null
-    /* A corner of the mesh, inside the host's vertex Fn. Pass all three values on to the fragment stage as varyings. */
+    /* A corner of the mesh, inside the host's vertex Fn. Pass its values on to the fragment stage as varyings. */
     corner: () => BandPoint
+    /* The same for BandPoint.thin, only on a star with a `tide` */
+    thin: () => Node<'vec2'>
     /* Inside the host's fragment Fn: calls `draw` in a branch, where the band is. `fade` is 0–1, or null for none. */
     visit: (point: BandPoint, draw: (place: CoronaPlace, paint: (place: Place) => Out, fade: Node<'float'> | null) => void) => void
 }

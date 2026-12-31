@@ -2,6 +2,7 @@ import { Mesh, MeshBasicNodeMaterial, type InstancedBufferGeometry } from 'three
 import { Discard, Fn, If, clamp, depth, dot, float, floor, length, max, min, mix, positionGeometry, select, smoothstep, sqrt, vec3, vec4 } from 'three/tsl'
 import { headOn } from '../../../shared/star/prominences/parts.js'
 import { drawRope, readRope } from '../../../shared/star/prominences/ropes.js'
+import { edgeBound } from '../../../shared/star/tide.js'
 import type { NF, NV2, NV3, NV4 } from '../../common'
 import { discDepth, edgeColor, facingOf, flat, levelToArt, placeCorner, starToLevel, toDisc } from './parts'
 import type { FireKnobs } from '.'
@@ -61,7 +62,7 @@ export const createRopes = (u: StarShared, knobs: FireKnobs, geometry: Instanced
         // Nested, because a discarded pixel still runs the rest of its shader
         If(mine.and(away.lessThanEqual(wide)), () => {
             const { disc, swell } = toDisc(u, texel)
-            If(u.outline.greaterThan(0.0), () => { disc.divAssign(swell()) })
+            If(edgeBound(u).greaterThan(0.0), () => { disc.divAssign(swell()) })
             const deep = discDepth(disc).toVar()
             const inside = deep.greaterThan(RIM_CUT).toVar()
             // By the rope's middle; the ground under this pixel slices a wide rope lengthwise

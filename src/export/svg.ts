@@ -29,7 +29,7 @@ export const exportCompositeSvg = async (
     if (request.format !== 'svg') throw new Error(`exportCompositeSvg cannot run ${request.format} requests.`)
     throwIfAborted(options.signal)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 0, total: 1 })
-    const estimate = assertPngAdmission(request, options)
+    const estimate = await assertPngAdmission(request, options)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 1, total: 1 })
     const { recipe } = request
     const { width, height } = recipe.canvas

@@ -1,9 +1,12 @@
 import {
+    CustomBlending,
     LinearSRGBColorSpace,
     Mesh,
+    OneMinusSrcAlphaFactor,
     PerspectiveCamera,
     RenderTarget,
     Scene,
+    ZeroFactor,
     type Material,
     type Object3D,
     type WebGPURenderer,
@@ -141,14 +144,19 @@ const nudgeWhilePending = (renderer: WebGPURenderer, pending: Promise<unknown>, 
     if (device) submitWhilePending(() => { device.queue.submit([]) }, pending, lost, 5)
 }
 
+/* A world's sizes need its code, as its shaders do */
+export const loadWorld = async ({ celestialType, knobs }: SceneRecipeV3, signal?: AbortSignal): Promise<void> => {
+    throwIfAborted(signal)
+    await loadPlanet(celestialType, knobs?.rings, knobs?.group)
+    throwIfAborted(signal)
+}
+
 export const createExportSession = async (
     recipe: SceneRecipeV3,
     gpu: GpuHost,
     options: CreateExportSessionOptions = {},
 ): Promise<ExportSession> => {
-    throwIfAborted(options.signal)
-    await loadPlanet(recipe.celestialType, recipe.knobs?.rings)
-    throwIfAborted(options.signal)
+    await loadWorld(recipe, options.signal)
     const planetName = PLANETS[recipe.celestialType].name
     const factory = PLANET_FACTORIES.find((entry) => entry.metadata.name === planetName)
     if (!factory) throw new Error(`unknown celestial body: ${recipe.celestialType}`)
@@ -210,9 +218,23 @@ export const createExportSession = async (
             return found
         }
 
+        const painted = new Map<Material, Pick<Material, 'blending' | 'blendSrc' | 'blendDst'>>()
+        /* Stars behind a pass erase what they cover, so a glow that a partner interrupts stays interrupted */
+        const cutOut = (star: Object3D, erases: boolean): void => {
+            star.traverse((mesh) => {
+                if (!(mesh instanceof Mesh)) return
+                const material = mesh.material as Material
+                if (!painted.has(material)) painted.set(material, { blending: material.blending, blendSrc: material.blendSrc, blendDst: material.blendDst })
+                Object.assign(material, erases ? { blending: CustomBlending, blendSrc: ZeroFactor, blendDst: OneMinusSrcAlphaFactor } : painted.get(material))
+            })
+        }
+
         // In drawing order, so stacking the passes as listed rebuilds the body
         const passIds = (): string[] => {
             const { metadata, ring, group, knobs } = runtime!
+            const ringIds = (knobs().rings ?? []).flatMap((spec, index) => spec.on && !isBodysDisk(recipe.celestialType, spec) ? [ringLayerId(index)] : [])
+            // Back to front at the last frame's phase
+            if (recipe.knobs?.group) return [...[...extras].sort((a, b) => a.renderOrder - b.renderOrder).map(({ name }) => name), ...ringIds]
             return [
                 ...metadata.layers.flatMap((layer, index) => {
                     const child = group.children[index]
@@ -220,7 +242,7 @@ export const createExportSession = async (
                 }),
                 // The far half goes under the other passes, bar a Dead Star's Glow
                 ...extras.map(({ name, renderOrder }) => ({ id: name, order: name === DISK_FAR ? -1 : renderOrder })),
-                ...(ring ? (knobs().rings ?? []).flatMap((spec, index) => spec.on && !isBodysDisk(recipe.celestialType, spec) ? [{ id: ringLayerId(index), order: ring.object.renderOrder }] : []) : []),
+                ...(ring ? ringIds.map((id) => ({ id, order: ring.object.renderOrder })) : []),
             ].sort((a, b) => a.order - b.order).map(({ id }) => id)
         }
 
@@ -236,6 +258,17 @@ export const createExportSession = async (
                 const passes = passIds()
                 const place = layerId === null ? -1 : passes.indexOf(layerId)
                 if (layerId !== null && place < 0) throw new Error(`unknown ${metadata.name} layer: ${layerId}`)
+                const selected = Array.from({ length: MAX_RINGS }, (_, index) => ringLayerId(index)).indexOf(layerId ?? '')
+                if (recipe.knobs?.group) {
+                    runtime!.star?.showRings?.(place < 0 ? undefined : selected < 0 ? null : selected)
+                    extras.forEach((star) => {
+                        const rank = passes.indexOf(star.name)
+                        // A ring meets the stars' depth, not their pictures
+                        star.visible = place < 0 || (selected < 0 && rank <= place)
+                        cutOut(star, rank < place)
+                    })
+                    return
+                }
                 // Drawn for their depth alone
                 const below = metadata.cutPasses ? passes.slice(0, Math.max(0, place)) : []
                 const show = (object: Object3D, id: string): void => {
@@ -249,7 +282,6 @@ export const createExportSession = async (
                 }
                 metadata.layers.forEach(({ node }, index) => { show(group.children[index]!, node) })
                 for (const extra of extras) show(extra, extra.name)
-                const selected = Array.from({ length: MAX_RINGS }, (_, index) => ringLayerId(index)).indexOf(layerId ?? '')
                 const cuts = below.some((id) => id.startsWith('Ring '))
                 ring?.setRingHidden(layerId !== null && selected < 0 && !cuts, selected >= 0 ? selected : cuts ? MAX_RINGS : undefined, metadata.cutPasses && layerId !== null)
             },

@@ -1,6 +1,7 @@
 import { STAGE_HEIGHT, atmosphereOf, buddyOf, hostBody, overhangOf, ringsOf, starOn } from '../export/layout'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
+import { groupCells, groupFrame } from '../tsl/group/systems'
 import type { PlanetKnobs } from '../tsl/settings'
 import type { PlanetValues } from '../tsl/values'
 
@@ -54,11 +55,15 @@ export interface ZoomMode {
     readonly atDefault: boolean
     /* False while an ease, a wheel settle, or a pinch is pending. */
     readonly resting: boolean
+    /* The frame moved, not the zoom that was asked for */
+    readonly gliding: boolean
 }
 
 export interface StageZoomOptions {
     readonly metrics: () => StageZoomMetrics
     readonly reducedMotion: () => boolean
+    /* An ease waits while this is true */
+    readonly held?: () => boolean
     readonly onChange: (zoom: number, target: number, bounds: readonly [number, number], mode: ZoomMode) => void
 }
 
@@ -69,6 +74,8 @@ export interface StageZoom {
     readonly bounds: () => readonly [number, number]
     readonly fitZoom: () => number
     readonly syncMetrics: () => void
+    /* After the default frame changed by `ratio`: the picture keeps its size on the stage, then eases to the zoom it had */
+    readonly glide: (ratio: number) => void
     readonly wheel: (deltaY: number, deltaMode: number, ctrlKey: boolean) => void
     readonly pinch: (factor: number) => void
     readonly pinchEnd: () => void
@@ -99,6 +106,10 @@ export const visibleSceneHalfExtents = (
     layerVisible: (index: number) => boolean = () => true,
     seed: number,
 ): SceneHalfExtents => {
+    if (knobs?.group) {
+        const half = Math.max(groupFrame(knobs.group, pixels).span, knobs.rings?.length ? groupCells(knobs.group, knobs.rings, pixels) / Math.max(1, pixels) : 0) / 2
+        return { x: half, y: half }
+    }
     const overhang = overhangOf(metadata, knobs, seed)
     let layerHalf = metadata.layers.reduce((largest, { node, quadScale }, index) => {
         const past = node === 'Caps' ? overhang : 0
@@ -317,6 +328,7 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
     let pinching = false
     let atDefault = true
     let atFit = false
+    let gliding = false
 
     const clearSettle = (): void => {
         if (settleTimer === null) return
@@ -329,7 +341,8 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
     const resting = (): boolean => current === target && settleTimer === null && !pinching
 
     const notify = (): void => {
-        options.onChange(current, target, bounds, { fitZoom, fitted: atFit, atDefault, resting: resting() })
+        if (current === target) gliding = false
+        options.onChange(current, target, bounds, { fitZoom, fitted: atFit, atDefault, resting: resting(), gliding })
     }
 
     const settle = (): void => {
@@ -370,10 +383,16 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
             }
             notify()
         },
+        glide: (ratio) => {
+            if (options.reducedMotion() || !(Number.isFinite(ratio) && ratio > 0) || ratio === 1) return
+            gliding = current === target || gliding
+            current *= ratio
+            notify()
+        },
         wheel: (deltaY, deltaMode, ctrlKey) => {
             const factor = wheelZoomFactor(deltaY, deltaMode, ctrlKey)
             if (factor === 1) return
-            pinching = false
+            pinching = gliding = false
             atDefault = false
             atFit = false
             anchor = clampZoom(target * factor, bounds)
@@ -428,7 +447,7 @@ export const createStageZoom = (options: StageZoomOptions): StageZoom => {
             notify()
         },
         advance: (dt) => {
-            if (current === target) return
+            if (current === target || options.held?.()) return
             const next = easeZoom(current, target, dt, options.reducedMotion())
             if (next === current) return
             current = next

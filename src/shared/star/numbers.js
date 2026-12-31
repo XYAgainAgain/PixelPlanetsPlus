@@ -9,11 +9,11 @@ const FLUSH = 0.12
 
 const STILL_LOOP = 24
 const PULSE_BEAT = 9
-export const loopOf = ({ rotation, churn }) => {
+export const loopOf = ({ rotation, churn, loop }) => {
     const turning = Math.abs(rotation) > 0.001
-    const seconds = turning ? 60 / Math.abs(rotation) : churn > 0 ? 60 / churn : STILL_LOOP
+    const seconds = loop ?? (turning ? 60 / Math.abs(rotation) : churn > 0 ? 60 / churn : STILL_LOOP)
     return {
-        seconds, turns: turning ? Math.sign(rotation) : 0,
+        seconds, turns: turning ? Math.sign(rotation) * Math.max(1, Math.round(Math.abs(rotation) * seconds / 60)) : 0,
         churns: churn > 0 ? Math.max(1, Math.round(churn * seconds / 60)) : 0,
         pulses: Math.max(1, Math.round(seconds / PULSE_BEAT)),
     }

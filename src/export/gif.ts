@@ -3,7 +3,7 @@ import { animatedFrameSize, createAnimatedSession, playbackPhases, throwIfAborte
 import { effectiveChromaticAberration } from './effects'
 import { exportFilename } from './filenames'
 import { gifKeptFrameBytes } from './preflight'
-import type { ExportFrame } from './runtime'
+import { loadWorld, type ExportFrame } from './runtime'
 import { distributeGifDelays } from './timing'
 import type { GifRequest, GifResponse } from './workerProtocol'
 
@@ -50,6 +50,7 @@ const ask = <T extends GifResponse['type']>(
 
 export const exportGif: ExportRunner = async (request, options): Promise<ExportRunOutput> => {
     if (request.format !== 'gif') throw new Error(`GIF export received ${request.format}.`)
+    await loadWorld(request.recipe, options.signal)
     // Runs before the session and worker exist, so a rejection leaks nothing.
     const phases = playbackPhases(request)
     const delays = distributeGifDelays(request.recipe.export.framesPerSecond, phases.length)

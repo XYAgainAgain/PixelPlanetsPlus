@@ -1,12 +1,12 @@
 import { Vector3, Vector4 } from 'three/webgpu'
 import { uniform, uniformArray } from 'three/tsl'
-import { createStarShared } from '../star/uniforms'
+import { createStarShared, type Lit } from '../star/uniforms'
 import { RAMP } from './palettes'
 import { MOST_EVENTS } from './quakes'
 
-export const createDeadShared = () => ({
+export const createDeadShared = (lit: Lit | null = null) => ({
     /* `pixels` is the disc's width in art pixels, and `depth` is in shares of Pixels */
-    ...createStarShared(),
+    ...createStarShared(lit, false),
     // The disc's width over Pixels
     size: uniform(1),
     // Real time per unit of phase; only the CPU reads it

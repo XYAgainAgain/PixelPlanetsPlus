@@ -11,12 +11,15 @@ import { createBand, createCoronaKnobs, flattenTone } from './parts'
 
 const SHAPES: Record<CoronaStyle, CoronaShape> = { Glow: glow, Streamers: streamers, Bubbly: bubbly, Wind: wind, Soot: soot, Envelope: envelope }
 
+// Soot and envelopes hide their stars, and bubbles leave the edge bare, so a bright band would look out of place
+const BARE: readonly CoronaStyle[] = ['Soot', 'Envelope', 'Bubbly']
+
 export const createCorona = (u: StarShared, style: CoronaStyle) => {
     const knobs = createCoronaKnobs()
     const { style: shape, front: [from, to] } = SHAPES[style]
     const ink = flattenTone(u)
     return {
-        behind: createBand(u, knobs, shape, false, null, null, ink),
+        behind: createBand(u, knobs, shape, false, null, null, ink, !BARE.includes(style)),
         front: createBand(u, knobs, shape, true, from, to, ink),
         knobs,
         write: ({ reach, strength }: Pick<StarKnobs, 'reach' | 'strength'>): void => {

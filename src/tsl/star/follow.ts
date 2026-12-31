@@ -3,7 +3,8 @@ import { hundredths } from '../settings'
 import { HELD_IDS, kelvinRange, lookOf, starOf, type StandingStar, type StarChoice } from './choice'
 import { KNOBS } from './spec'
 
-export type StarCard = 'star' | 'surface' | 'corona' | 'motion' | 'pose'
+export const STAR_CARDS = ['star', 'surface', 'corona', 'motion', 'pose'] as const
+export type StarCard = typeof STAR_CARDS[number]
 export type StarLocks = (card: StarCard) => boolean
 
 /* A null Cover follows the class */

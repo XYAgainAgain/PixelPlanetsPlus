@@ -1,14 +1,11 @@
-import type { Group, Material, Mesh } from 'three/webgpu'
+import type { Group, Mesh } from 'three/webgpu'
+import { disposeMeshes } from '../dispose'
 
 /* Calls `drop` once no shader build holds the meshes */
 export type Free = (meshes: readonly Mesh[], drop: () => void) => void
 
 // A star wears 8 at most; the rest wait for their look to come back
 const MOST_MESHES = 16
-
-const drop = (meshes: Iterable<Mesh>): void => {
-    for (const { geometry, material } of meshes) { geometry.dispose(); (material as Material).dispose() }
-}
 
 interface Kept<T = unknown> { readonly part: T, readonly meshes: readonly Mesh[] }
 /* `fixed` meshes count toward the cap but never leave. Without `free`, nothing leaves. */
@@ -38,9 +35,9 @@ export const createKept = (fixed: readonly Mesh[], free?: Free) => {
                 count -= meshes.length
                 kept.delete(key)
                 for (const mesh of meshes) mesh.removeFromParent()
-                free(meshes, () => { drop(meshes) })
+                free(meshes, () => { disposeMeshes(meshes) })
             }
         },
-        dispose: (): void => { drop([...fixed, ...all()]) },
+        dispose: (): void => { disposeMeshes([...fixed, ...all()]) },
     }
 }

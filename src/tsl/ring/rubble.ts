@@ -9,7 +9,7 @@ import {
 import type { NF, NV2, NV3 } from '../common'
 import { createBallLevels, bakeRockNoise, CELLS_PER_RADIUS, NOISE_CELLS, NOISE_SIDE, SLOPE_RANGE } from './ball'
 import { createLighting } from '../lighting'
-import { createPalette, paletteAt, peerCoverage, starlight, writePalette, PALETTE_STEPS, type SceneUniforms } from './common'
+import { createPalette, depthOf, paletteAt, peerCoverage, starlight, writePalette, PALETTE_STEPS, type SceneUniforms } from './common'
 import { createRockShadow } from './rockShadow'
 import { layOutRocks, wrapRockPhase } from './rocks'
 import { LEAST_ROCK, LEAST_SHARD, ROCK_BASE, ROCK_PUSH, tiltOf, type Host, type RingSpec } from './spec'
@@ -91,7 +91,7 @@ export const createRubble = (
             const area = length(face).toVar()
             const flat = face.div(max(area, 1e-10)).mul(select(face.z.lessThan(0), -1, 1))
             const normal = normalize(mix(smooth, select(area.greaterThan(1e-10), flat, smooth), u.sharpness)).toVar()
-            depth.assign(scene.depth.sub(position.z).div(scene.depth.mul(2.0))).toStack()
+            depth.assign(depthOf(scene, position.z)).toStack()
             const cell = floor(screenCoordinate.xy).sub(scene.origin).toVar()
             const raw = cell.add(0.5).div(scene.pixels).toVar()
             const facing = (toLight: NV3): NF => dot(normal, toLight).mul(-0.52).add(0.5)
@@ -209,7 +209,7 @@ export const createRubble = (
             u.least.value = LEAST_ROCK / Math.min(host.pixels, fragments)
             writePalette(u.colors, ring.colors)
             const { style, distance, width, thickness, density, scale, detail, speed, seed } = ring
-            const wanted = JSON.stringify([style, distance, width, thickness, density, scale, detail, speed, seed, host.radius, host.turns, host.pixels, stretch])
+            const wanted = JSON.stringify([style, distance, width, thickness, density, scale, detail, speed, seed, host.radius, host.turns, host.pace, host.pixels, stretch])
             if (wanted === written) return
             build(ring, host, stretch)
             written = wanted

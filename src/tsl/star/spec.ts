@@ -2,6 +2,7 @@
 import { createRng, deriveSeed } from '../../rng'
 import { GIANTS as GIANT_ROWS, KINDS as REAL_KINDS, MAIN_SEQUENCE, classOf, kelvinOf, type LuminosityClass } from './classes'
 import { impossibleColors, seededScheme, trueColors, vividColors, type PaletteId, type StarColors } from './palettes'
+import type { SharedLoop } from '../../shared/star/numbers.js'
 import type { LookId } from './looks/spec'
 import { hundredths, wholeDegrees } from '../settings'
 import { tipWithDisk, type DiskLookId } from '../disk/spec'
@@ -324,7 +325,7 @@ export interface Star {
     readonly cells: number
     readonly floor: number
     readonly marks: number
-    readonly knobs: StarKnobs
+    readonly knobs: StarKnobs & SharedLoop
     readonly standing: StarKnobs
     readonly corona: CoronaStyle
     readonly impossible: boolean
@@ -364,7 +365,7 @@ export const resolveStar = (settings: StarSettings, calm = false): Star => {
     }
 }
 
-export { loopOf, octavesFor, type Loop } from '../../shared/star/numbers.js'
+export { loopOf, octavesFor, type Loop, type SharedLoop } from '../../shared/star/numbers.js'
 
 type Classed = Pick<Star, 'kind' | 'kelvin' | 'luminosity'>
 // Kelvin; the nitrogen-rich Wolf-Rayets are mostly the cooler ones

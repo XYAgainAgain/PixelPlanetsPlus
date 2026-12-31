@@ -22,17 +22,21 @@ import { seededBody } from '../tsl/seededBody'
 import { HELD_IDS, SEEDED_STAR, type StarChoice } from '../tsl/star/choice'
 import { PRESETS } from '../tsl/star/presets'
 import { KNOBS } from '../tsl/star/spec'
-import { ShareLinkError, decodeShare, defaultWorld, encodeShare, typeField, type SharedWorld } from './codec'
+import { ShareLinkError, decodeShare, defaultWorld, encodeShare, sharedNeeds, storedShare, typeField, type SharedWorld } from './codec'
 import { codeLink, readShareLink, worldLink } from './links'
 import { SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
-import { MAX_PAYLOAD, createReader, createWriter } from './stream'
-import { loadModel, modelOf, type AnyChoice } from '../tsl/star/family'
+import { MAX_PAYLOAD, MAX_STORED, createReader, createWriter } from './stream'
+import { modelOf, type AnyChoice } from '../tsl/star/family'
+import { bodyOf, deadChoice, starChoice } from '../tsl/group/cast'
+import { settleLaps } from '../tsl/group/stories'
+import { REAL_IDS, SHAPE_IDS, STORY_IDS, type System } from '../tsl/group/system'
+import { loadSystems, systemCode } from '../tsl/group/systems'
 import { HELD_IDS as DEAD_HELD, SEEDED_DEAD, type DeadChoice } from '../tsl/deadStar/choice'
 import { LOOKS } from '../tsl/deadStar/looks/spec'
 import { PRESETS as DEAD_PRESETS } from '../tsl/deadStar/presets'
 import { KINDS as DEAD_KINDS, KIND_IDS as DEAD_KIND_IDS, KNOBS as DEAD_KNOBS } from '../tsl/deadStar/spec'
 
-beforeAll(async () => { await loadModel('deadStar') })
+beforeAll(async () => { await loadSystems() })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 const aberration = (enabled: boolean): SceneRecipeV3['effects'] => [{ id: 'chromaticAberration', version: 1, enabled, parameters: {} }]
@@ -146,7 +150,7 @@ describe('share payloads', () => {
         ['4 three lights', world('islands', 149804, {}, { light: null, lights: THREE_LIGHTS }), '5NwKfrmu8c4qaFEN61LTezN0UqSVbtulcbvELWdYSGcnkpfhxnQboo'],
         ['5a everything, live', world('islands', 149804, ISLAND_EDITS, { rotation: 23, phase: 0.1234, light: null, lights: THREE_LIGHTS }, { speed: 0, fringes: false }), 'FyMV9QZnAFVdVJlMpwptzvzK06QLISU2oj5IvpembsSlmDpcLM53DAn9vd81WH1OmcLsvKbi9QAqVdPzjCnSvcyjgszpVqucqBF1TBILq0EG3Cs6g3F2Dwbr9VqbTucOChK1UKa9JZJ7C'],
         ['5b everything, composer', world('islands', 149804, { ...ISLAND_EDITS, ...BUSY_EXPORT }, { center: [0.4321, 0.6], rotation: 23, phase: 0.1234, light: null, lights: THREE_LIGHTS }, { speed: 0.35, framed: true, fringes: false }), '1bUzeHmZvB9Dpua46FAoleg0LWR5j0mmvTfdwiRCAnoKb9bsiszP32vx4O8tdOLpGtqhgAS21xCrcECHNpvvAcSGqZK5N1te0QdwSL9mYVzCGTYu556sRQYCJkMePg1YfceR0w0SvAAOZFBvaRiDus3GYWQpUX2FklRoGh5W'],
-        ['6 the last star preset', starWorld(48, { ...SEEDED_STAR, preset: 'The Loopiest Lady' }), 'dy1Wvnvu'],
+        ['6 the last star preset', starWorld(48, { ...SEEDED_STAR, preset: 'The Loopiest Lady' }), '1Hw3CwkPC'],
     ])('keeps %s', (_name, source, payload) => {
         expect(roundTrip(source)).toBe(payload)
     })
@@ -218,11 +222,76 @@ describe('share payloads', () => {
         for (const { id, settings: { seed, kind } } of PRESETS) {
             const star = { ...SEEDED_STAR, preset: id }
             const plain = bits(roundTrip(starWorld(seed, star)))
-            expect(plain, id).toBe(headed + 18)
+            expect(plain, id).toBe(headed + 19)
             roundTrip(starWorld(seed, { ...star, kind }))
             expect(bits(roundTrip(starWorld(seed, star, { palette: [randomPalettes('star', seed, 3, star)[2]!.map(hex)] }))), id).toBeLessThan(plain + 24)
         }
     }, 20_000)
+
+    it('keeps every story, real system, and hand edit of a group, and spends nothing on what its seed gives', () => {
+        const grouped = (type: 'star' | 'deadStar', seed: number, group: System, rest: Partial<SceneRecipeV3> = {}): SharedWorld => {
+            const { recipe, ...world } = defaultWorld(type, seed)
+            const colors = modelOf(type).rest(seed, group.bodies[0]!.choice).colors
+            return { ...world, recipe: { ...recipe, palette: [[...colors]], body: { ...recipe.body, rotation: 350 }, knobs: { ...DEFAULT_KNOBS, tip: 12, pivot: 40, group }, ...rest } }
+        }
+        const kept = (world: SharedWorld): string => {
+            const payload = encodeShare({ ...world, recipe: validateSceneRecipe(structuredClone(world.recipe)) })
+            const { export: _, ...recipe } = decodeShare(payload).recipe
+            expect(world.recipe).toMatchObject(recipe)
+            expect(recipe.knobs).toEqual(world.recipe.knobs)
+            expect(sharedNeeds(payload)).toEqual({ type: world.recipe.celestialType, group: true })
+            return payload
+        }
+        for (const type of ['star', 'deadStar'] as const) for (const story of STORY_IDS) for (const shape of SHAPE_IDS) kept(grouped(type, 1234, systemCode().openingOf(type, 1234, story, shape).system))
+        for (const id of REAL_IDS) {
+            const { system } = systemCode().openingOf('star', 0, id, 'pair')
+            expect(kept(grouped('star', system.bodies[0]!.seed, system)).length).toBeLessThan(20)
+        }
+        // Rolls a group for both types
+        const plain = bits(encodeShare(defaultWorld('star', 7)))
+        expect(bits(kept(defaultWorld('star', 8)))).toBe(plain)
+        const alone = { ...defaultWorld('star', 8), recipe: { ...defaultWorld('star', 8).recipe, knobs: undefined } } as SharedWorld
+        expect(sharedNeeds(encodeShare(alone))).toEqual({ type: 'star', group: false })
+        expect(decodeShare(encodeShare(alone)).recipe.knobs?.group).toBeUndefined()
+
+        const [, close] = systemCode().openingOf('star', 9, 'twins', 'triple').system.centers
+        const bodies = [
+            { ...bodyOf({ id: 'a', type: 'star', seed: 9, circles: 'ab', choice: starChoice({ ...MOVED_STAR }) }), size: 0.5, hand: { scale: 0.33, detail: -2, cover: 0.5, tilt: 360, tip: -90, pivot: 359 }, shift: { spin: 0.25 } },
+            { ...bodyOf({ id: 'b', type: 'deadStar', seed: 2 ** 40, circles: 'ab', choice: deadChoice({ kind: 'magnetar' }) }), radius: 0.000017123, mass: 1.2346, shift: { phase: 0.9999, spin: 0.0001 } },
+            { ...bodyOf({ id: 'c', type: 'star', seed: 77, circles: 'abc' }), colors: custom(12) },
+        ] as const
+        const centers = [{ id: 'abc', circles: null, shape: 'pair', distance: 5.99, eccentricity: 0.6, swing: 359, start: 0.999, laps: 1 }, { ...close!, eccentricity: 0.01 }] as const
+        const loaded = grouped('star', 9, settleLaps({ from: 'spill', bodies, centers, stream: 0.37, streamLook: 'braid', novaLook: 'knots' }), { palette: [custom(12)] })
+        kept(loaded)
+        const disk = { ...standingDisk('star', 9, custom(12)), colors: custom(6) as unknown as RingSpec['colors'], equatorial: false, roll: 359, pitch: -90 }
+        const rings = [{ ...disk, circles: 'a', shift: 19.9999 }, { ...disk, circles: 'b' }, { ...disk, circles: 'all', shift: 0.0001 }]
+        const ringed: SharedWorld = { ...loaded, recipe: { ...loaded.recipe, knobs: { ...loaded.recipe.knobs!, rings } } }
+        kept(ringed)
+        const painted = { ...ringed.recipe.knobs!.group!, bodies: [bodies[0], ...bodies.slice(1).map((body) => ({
+            ...body, colors: modelOf(body.type).slots.map(() => '#123456'), choice: body.type === 'star' ? starChoice(MOVED_STAR) : deadChoice({ held: Object.fromEntries(DEAD_HELD.map((id) => [id, DEAD_KNOBS[id].range[0]])) }),
+            hand: bodies[0].hand, radius: 1.2345, mass: 1.2345,
+        }))] }
+        const moved = Object.fromEntries(CURVED_KEYS.map((key) => [key, CURVES[key].read(777)]))
+        const busy: SharedWorld = { ...ringed, framed: true, livePhase: 0.4321, liveDither: 'off', recipe: { ...ringed.recipe, ...BUSY_EXPORT, knobs: { ...ringed.recipe.knobs!, group: painted, rings: rings.map((ring) => ({ ...ring, ...moved })) } } }
+        const long = encodeShare(busy)
+        expect(long.length).toBeLessThanOrEqual(MAX_PAYLOAD)
+        expect(encodeShare(decodeShare(long))).toBe(long)
+        // A short code rounds colors only where the payload is too long to store
+        const stored = storedShare(long)!
+        expect(long.length).toBeGreaterThan(MAX_STORED)
+        expect(stored.length).toBeLessThanOrEqual(MAX_STORED)
+        expect(decodeShare(stored).recipe.knobs!.rings).toMatchObject(rings.map(({ disk, circles }) => ({ disk, circles })))
+        // Finer than a link's step, so it is no change
+        const worn = defaultWorld('deadStar', 618)
+        const [rubble] = worn.recipe.knobs!.rings!
+        const finer = encodeShare({ ...worn, recipe: { ...worn.recipe, knobs: { ...worn.recipe.knobs!, rings: [{ ...rubble!, shape: rubble!.shape + 1e-5 }] } } })
+        expect(decodeShare(finer).recipe.knobs!.rings).toEqual([rubble])
+        expect(() => validateSceneRecipe({ ...ringed.recipe, knobs: { ...ringed.recipe.knobs, rings: [rings[0], rings[0]] } })).toThrow(SceneRecipeError)
+        for (const past of [{ stream: 1.01 }, { from: 'nobody' }, { from: 'algol' }, { novaLook: 'boom' }, { centers: [{ ...centers[0], eccentricity: 0.61 }, close] }, { bodies: bodies.slice(0, 2) }]) {
+            const outside = { ...loaded.recipe, knobs: { ...loaded.recipe.knobs, group: { ...loaded.recipe.knobs!.group, ...past } } }
+            expect(() => validateSceneRecipe(outside), JSON.stringify(past)).toThrow(SceneRecipeError)
+        }
+    })
 
     it('keeps a star with every control moved, and refuses a value past its slider', () => {
         const { look: _look, knobs: _knobs, ...edits } = ISLAND_EDITS
@@ -259,7 +328,7 @@ describe('share payloads', () => {
             expect(bits(roundTrip(defaultWorld('deadStar', seed)))).toBe(headed)
             for (const kind of DEAD_KIND_IDS) roundTrip(deadWorld(seed, { kind }))
         }
-        for (const { id, settings: { seed } } of DEAD_PRESETS) expect(bits(roundTrip(deadWorld(seed, { preset: id }))), id).toBe(headed + 14)
+        for (const { id, settings: { seed } } of DEAD_PRESETS) expect(bits(roundTrip(deadWorld(seed, { preset: id }))), id).toBe(headed + 15)
     }, 60_000)
 
     it('keeps a dead star with every control moved, and refuses a value past its slider', () => {

@@ -5,17 +5,20 @@ import { placeInView, pointOnDead } from '../deadStar/pose'
 import { CLICKED, powerAt, type Direction, type Quake } from '../deadStar/quakes'
 import { createDeadScene, type Draw } from '../deadStar/scene'
 import type { DeadStar } from '../deadStar/spec'
+import type { Picture } from '../star/core'
 import { createEruptions } from '../star/eruptions'
 import { ballOf } from '../star/frame'
 import type { Free } from '../star/kept'
-import { createStarBody, type Picture, type StarScene } from '../star/runtime'
+import { createStarBody, type StarScene } from '../star/runtime'
 import { loopOf } from '../star/spec'
+import type { Lit } from '../star/uniforms'
 
 // Seconds
 const SETTLE = 1.5
 
-const createDeadStarScene = (free: Free): StarScene<DeadStar, DeadChoice> => {
-    const { u, layers, disk, wear, prepare } = createDeadScene(LOOK_FUNCTIONS, free)
+/* `lit` is for a star in a group */
+export const createDeadStarScene = (free: Free, lit: Lit | null = null): StarScene<DeadStar, DeadChoice> => {
+    const { u, layers, disk, wear, prepare } = createDeadScene(LOOK_FUNCTIONS, free, lit)
     const places: Direction[] = []
     const eruptions = createEruptions<Direction>(CLICKED, (at, slot) => { places[slot] = at })
     const clicked = (): Quake[] => {
@@ -42,7 +45,9 @@ const createDeadStarScene = (free: Free): StarScene<DeadStar, DeadChoice> => {
             const size = ballOf(star.knobs.size, pixels) / pixels
             const place = at ? pointOnDead((at.x * 2 - 1) / size, (at.y * 2 - 1) / size, star, pixels, phase) : placeInView(star, phase, Math.random)
             if (place) eruptions.erupt(place)
+            return place !== null
         },
+        erupting: eruptions.running,
         advance: (seconds) => {
             eruptions.advance(seconds)
             settled = Math.min(1, settled + seconds / SETTLE)

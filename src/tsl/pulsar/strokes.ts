@@ -9,7 +9,8 @@ import { EYE, RANK, type PulsarUniforms } from './body'
 const FARTHEST = 0.92
 
 export interface StrokeHost extends Pick<PulsarUniforms,
-    'pixels' | 'frame' | 'texelArt' | 'samples' | 'ditherMode' | 'ditherCropOffset' | 'star' | 'ring' | 'tube' | 'magneticX' | 'magneticY' | 'magneticZ'> {
+    'pixels' | 'frame' | 'texelArt' | 'samples' | 'ditherMode' | 'star' | 'ring' | 'tube' | 'magneticX' | 'magneticY' | 'magneticZ'> {
+    readonly ditherCropOffset: NF | NV2
     // Core, field, middle, deep, and spark
     readonly strokeColors: PulsarUniforms['colors']
 }

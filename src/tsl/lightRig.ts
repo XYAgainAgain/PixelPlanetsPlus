@@ -84,6 +84,10 @@ export const effectiveLights = (lights: readonly LightSource[]): EffectiveLight[
     return power > 0 ? [{ light, color: color.multiplyScalar(1 / peak), power, at }] : []
 })
 
+/* Linear, with a peak of 1 */
+export const hueOf = (hex: string): Color => { const color = new Color(hex); return color.multiplyScalar(1 / Math.max(color.r, color.g, color.b, 1e-6)) }
+
+// `sunlight` in ring/common.ts mirrors it
 const encodedTint = (channel: number, strength: number): number => (1 + (channel - 1) * strength) ** (1 / 2.2)
 
 export const writeLightRig = (rig: LightRig, lights: readonly LightSource[], look: PlanetLook, dither: DitherMode): void => {

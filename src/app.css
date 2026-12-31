@@ -136,7 +136,20 @@ body {
   display: none;
 }
 
-.editor-stage:has(#export-workspace:not([hidden])) :is(.stage-zoom, .buddy-label) {
+.star-mark {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 1;
+  image-rendering: pixelated;
+  pointer-events: none;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.editor-stage:has(#export-workspace:not([hidden])) :is(.stage-zoom, .buddy-label, .star-mark) {
   display: none;
 }
 
@@ -212,6 +225,94 @@ body.ca-off h1 {
 .panel-head {
   container-type: inline-size;
   border-block-end: 2px solid var(--color-line);
+}
+
+.star-picker {
+  display: grid;
+  grid-auto-flow: column;
+  border-block-start: 2px solid var(--color-line);
+  background: var(--color-well);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.star-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-inline-size: 0;
+  min-block-size: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  appearance: none;
+  background: transparent;
+  color: var(--color-ink-muted);
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  text-align: start;
+  cursor: pointer;
+
+  &[hidden] {
+    display: none;
+  }
+
+  & + & {
+    border-inline-start: 2px solid var(--color-line);
+  }
+
+  &:hover {
+    background: var(--color-control);
+    color: var(--color-ink);
+  }
+
+  &[aria-checked='true'] {
+    background: var(--color-panel);
+    box-shadow: inset 0 3px var(--star);
+    color: var(--color-ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent-bright);
+    outline-offset: -4px;
+  }
+
+  @media (pointer: coarse) {
+    min-block-size: 2.75rem;
+  }
+
+  @media (forced-colors: active) {
+    &[aria-checked='true'] {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+}
+
+.star-pick-letter {
+  flex: none;
+  inline-size: 1.375rem;
+  background: var(--star);
+  box-shadow: 0 0 0 2px var(--color-line-strong);
+  color: #0b0a18;
+  font-size: 0.8125rem;
+  line-height: 1.375rem;
+  text-align: center;
+}
+
+.star-pick-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (width >= 58rem) {
+  .star-pick-name,
+  #companion-cards .ui-card-toggle {
+    white-space: normal;
+  }
 }
 
 .panel-brand {

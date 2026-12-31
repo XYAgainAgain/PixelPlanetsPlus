@@ -2,6 +2,7 @@ import { Mesh, MeshBasicNodeMaterial, type InstancedBufferGeometry } from 'three
 import { Discard, Fn, If, abs, clamp, cross, depth, dot, float, floor, max, mix, normalize, positionGeometry, select, sign, vec2, vec3, vec4 } from 'three/tsl'
 import { burstRoom, drawBurst, readBurst } from '../../../shared/star/prominences/bursts.js'
 import { headOn } from '../../../shared/star/prominences/parts.js'
+import { edgeBound } from '../../../shared/star/tide.js'
 import type { NF, NV2, NV3 } from '../../common'
 import { discTall, edgeColor, facingOf, flat, levelToArt, placeCorner, starToLevel, toDisc } from './parts'
 import type { FireKnobs } from '.'
@@ -25,7 +26,7 @@ export const createBursts = (u: StarShared, knobs: FireKnobs, geometry: Instance
         const size = burst.size
         const scale = burst.at.w
         const middle = base.xy.add(base.zw.mul(size.w).mul(scale).mul(0.65))
-        const margin = burstRoom(burst).mul(scale).mul(u.outline.add(1.0)).add(u.outline.mul(size.w.mul(scale).add(1.0))).mul(u.pixels).mul(0.5).add(2.0).add(knobs.slack).toVar()
+        const margin = burstRoom(burst).mul(scale).mul(edgeBound(u).add(1.0)).add(edgeBound(u).mul(size.w.mul(scale).add(1.0))).mul(u.pixels).mul(0.5).add(2.0).add(knobs.slack).toVar()
         const art = levelToArt(u, middle).toVar()
         return select(turned.greaterThan(0.01), mix(floor(art.sub(margin)), floor(art.add(margin)).add(1.0), positionGeometry.xy), vec2(0.0))
     })()

@@ -91,7 +91,8 @@ interface Builds {
     batch: Promise<void> | null
 }
 
-export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetRuntime) => old.dispose()): LiveView => {
+/* `onPicture` runs before the planet's picture shows, so a zoom that it sets counts at once */
+export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetRuntime) => old.dispose(), onPicture = (_planet: PlanetRuntime) => {}): LiveView => {
     const scene = new Scene()
     const bodyCamera = new PerspectiveCamera(75, 1, 0.1, 100000)
     bodyCamera.position.z = 1
@@ -161,6 +162,8 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
     let destination = 1
     let resting = true
     let aberration = false
+    // A zoom in keeps the art of the last rest, because each step would resize a group's whole picture
+    let restingZoom = 1
     // Stops duplicate revision bumps while a picture waits to draw
     let requestedWindow: LiveWindow | null = null
     let wasScreenResolution = false
@@ -209,6 +212,15 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
         return build
     }
 
+    const arrange = ({ ready, failed, attempted, building }: Builds): void => {
+        if (!planet?.star?.arrange) return
+        drawnPixels(planet)
+        // The first picture waits for all that it shows
+        const first = picture?.planet !== planet
+        planet.star.arrange(({ material: layer }) => first || ready.has(layer as Material)
+            // A failed speculative build gets a foreground attempt
+            || (attempted.has(layer as Material) && !building.has(layer as Material) && !failed.has(layer as Material)))
+    }
     const visibleMeshes = (): Mesh[] => {
         const meshes: Mesh[] = []
         scene.traverseVisible((object) => {
@@ -223,6 +235,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
 
     const startBuilds = (state: Builds): Promise<void> => {
         const { renderer, ready, failed, building } = state
+        arrange(state)
         const meshes = unsettledMeshes(state)
         const waiting = meshes.filter((mesh) => !building.has(mesh.material as Material))
         if (planet && waiting.length > 0) {
@@ -265,6 +278,37 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
         return batch
     }
 
+    /* `layer` is a material the mesh doesn't wear yet */
+    const warm = (renderer: WebGPURenderer, mesh: Mesh, depthBuffer: boolean, layer = mesh.material as Material): Promise<void> | null => {
+        const target = depthBuffer ? solidTarget : flatTarget
+        const state = buildsOf(renderer, target)
+        if (state.ready.has(layer) || state.failed.has(layer) || state.building.has(layer) || state.attempted.has(layer)) return null
+        state.attempted.add(layer)
+        const { depth } = renderer
+        const previous = renderer.getRenderTarget()
+        const { visible, material: worn } = mesh
+        try {
+            mesh.visible = true
+            mesh.material = layer
+            renderer.setRenderTarget(target)
+            renderer.depth = depthBuffer
+            return startBuild(state, mesh, bodyCamera, scene, true)
+        } catch (error: unknown) {
+            console.error('Background shader warmup failed; foreground builds will retry.', error)
+            return null
+        } finally {
+            mesh.visible = visible
+            mesh.material = worn
+            renderer.depth = depth
+            renderer.setRenderTarget(previous)
+        }
+    }
+    /* One at a time, so the orbit never waits for a shader that its first view didn't need */
+    const warmOrbit = (state: Builds): void => {
+        if (state.building.size || !planet?.star?.hidden) return
+        for (const mesh of planet.star.hidden()) if (warm(state.renderer, mesh, true)) return
+    }
+
     const build = (renderer: WebGPURenderer): Promise<void> => {
         try {
             return startBuilds(buildsOf(renderer))
@@ -275,9 +319,13 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
         }
     }
 
+    /* The Pixels that the stage draws at, which only a group holds back */
+    const drawnPixels = (shown: PlanetRuntime): number =>
+        shown.star?.fit?.(liveFramingScale(shown.metadata, camera.aspect, shown.knobs(), shown.seed()) * bufferHeight / STAGE_HEIGHT * Math.min(restingZoom, zoom)) ?? shown.pixels.value
+
     const windowFor = (shown: PlanetRuntime, knobs: PlanetKnobs): LiveWindow => {
-        const pixels = shown.pixels.value
-        const frame = shown.star?.frameCells() ?? bodyFrameCells(shown.metadata, pixels, knobs, shown.seed())
+        const pixels = drawnPixels(shown)
+        const frame = shown.star?.frameCells(pixels) ?? bodyFrameCells(shown.metadata, pixels, knobs, shown.seed())
         const baseScale = liveFramingScale(shown.metadata, camera.aspect, knobs, shown.seed())
         const requiredZoom = resting ? zoom : Math.min(zoom, destination)
         const visible = visibleCellsAtUnitZoom(pixels, baseScale, camera.aspect) / requiredZoom
@@ -294,7 +342,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
     const draw = (renderer: WebGPURenderer, shown: PlanetRuntime): void => {
         const target = targetOf(shown)
         const knobs = shown.knobs()
-        const pixels = shown.pixels.value
+        const pixels = drawnPixels(shown)
         const window = windowFor(shown, knobs)
         const { frameCells, windowCells, side } = window
         const extent = frameCells / Math.max(1, pixels)
@@ -364,6 +412,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
             zoom = next
             destination = nextDestination
             resting = nextResting
+            if (resting) restingZoom = zoom
             zoomRevision += 1
             if (planet) {
                 const window = windowFor(planet, planet.knobs())
@@ -374,12 +423,17 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
         },
         render: (renderer, redrawTarget = true) => {
             const state = buildsOf(renderer)
+            if (redrawTarget || !picture) arrange(state)
             const settled = (state.ready.has(material) || state.failed.has(material)) && unsettledMeshes(state).length === 0
             const ready = settled && !anyFailed(state)
             // startBuild logs failures, and the batch has a catch.
             if (!settled) void build(renderer)
             else if (ready && planet && (redrawTarget || !picture)) draw(renderer, planet)
             else if (!ready) failureShown = true
+            if (ready && picture?.planet === planet) {
+                onPicture(picture.planet)
+                warmOrbit(state)
+            }
             // A resize clears the canvas, so the last picture is re-blitted while shaders build.
             if (picture) {
                 const baseScale = liveFramingScale(picture.metadata, camera.aspect, picture.knobs, picture.seed)
@@ -415,30 +469,7 @@ export const createLiveView = (camera: PerspectiveCamera, retire = (old: PlanetR
             return settled
         },
         build,
-        warm: (renderer, mesh, depthBuffer, layer = mesh.material as Material) => {
-            const target = depthBuffer ? solidTarget : flatTarget
-            const state = buildsOf(renderer, target)
-            if (state.ready.has(layer) || state.failed.has(layer) || state.building.has(layer) || state.attempted.has(layer)) return null
-            state.attempted.add(layer)
-            const { depth } = renderer
-            const previous = renderer.getRenderTarget()
-            const { visible, material: worn } = mesh
-            try {
-                mesh.visible = true
-                mesh.material = layer
-                renderer.setRenderTarget(target)
-                renderer.depth = depthBuffer
-                return startBuild(state, mesh, bodyCamera, scene, true)
-            } catch (error: unknown) {
-                console.error('Background shader warmup failed; foreground builds will retry.', error)
-                return null
-            } finally {
-                mesh.visible = visible
-                mesh.material = worn
-                renderer.depth = depth
-                renderer.setRenderTarget(previous)
-            }
-        },
+        warm,
         revision: () => targetRevision + zoomRevision,
         bodyRevision: () => targetRevision,
         presented: () => shownView,

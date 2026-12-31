@@ -2,9 +2,9 @@ import { canHaveAtmosphere, defaultAtmosphere } from '../tsl/atmosphereSpec'
 import { ASH_LIMITS, ashName, ashOverrides, seededAsh } from '../tsl/ashSpec'
 import {
     DEFAULT_FALLOFF, DITHER_MODES, KNOB_LIMITS, LIGHT_LIMITS, MAX_LIGHTS, MAX_RINGS, RING_LIMITS, SCENE_RANGES, TILT_LIMITS, hundredths, tipLimits, isDefaultKnobs, isDefaultLook, isStarType,
-    wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook,
+    wholeDegrees, type LightSource, type PlanetKnobs, type PlanetLook, type StarTypeId,
 } from '../tsl/settings'
-import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
+import { EVERYONE, CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
 import { BEAM_IDS, DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type BeamId, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
 import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf } from '../tsl/planets/fungalSpec'
@@ -12,7 +12,9 @@ import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, typ
 import { BUDDY_IDS, NO_BUDDY, sameBuddy, type BuddyKnobs } from '../tsl/star/buddy'
 import { CHOICE_KEYS, choiceKnob, modelOf, type AnyChoice } from '../tsl/star/family'
 import { DISK_KNOBS, DISK_LOOK_IDS } from '../tsl/disk/spec'
-import type { ChoiceFields, Range } from '../share/fields'
+import { systemCode } from '../tsl/group/systems'
+import type { System } from '../tsl/group/system'
+import { DIGIT_POWERS, fiveDigits, type ChoiceFields, type Range } from '../share/fields'
 import { withDither, withLights } from './sceneLook'
 import { EXPORT_SCALES } from './types'
 import type { BackdropBaseV2, BackdropStarsV2, BackdropV2, ExportEffectV1, ExportScale, PlaybackDirection, SceneRecipeV3, Vec2 } from './types'
@@ -183,6 +185,7 @@ const validateGas = (value: unknown): GasKnobs | undefined => {
     return sameGas(gas, DEFAULT_GAS) ? undefined : gas
 }
 
+const DIGIT_RANGE = [10 ** DIGIT_POWERS[0], 9.9999 * 10 ** DIGIT_POWERS[1]] as const
 const stepped = (value: unknown, path: string, [low, high, step]: Range): number => {
     const units = Math.round(1 / step)
     return Math.round(inRange(finite(value, path), [low, high], path) * units) / units + 0
@@ -193,6 +196,21 @@ const recipeFields = (at: string): ChoiceFields => {
         return Object.fromEntries(ids.filter((id) => source[id] !== undefined).map((id) => [id, read(id, source[id], `${at}.${key}.${id}`)])) as never
     }
     return {
+        reading: false,
+        changed: () => true,
+        at: (key, value) => {
+            object(value, `${at}.${key}`)
+            return recipeFields(`${at}.${key}`)
+        },
+        step: (key, value, range) => stepped(value, `${at}.${key}`, range),
+        seed: (key, value) => integer(value, `${at}.${key}`),
+        fiveDigits: (key, value) => fiveDigits(inRange(finite(value, `${at}.${key}`), DIGIT_RANGE, `${at}.${key}`)),
+        colors: (key, values, standing) => {
+            if (values === undefined) return undefined
+            const colors = list(values, `${at}.${key}`, standing.length).map((color, index) => hexColor(color, `${at}.${key}[${index}]`))
+            if (colors.length !== standing.length) throw new SceneRecipeError(`expected ${standing.length} colors`, `${at}.${key}`)
+            return colors.join() === standing.join() ? undefined : colors
+        },
         flag: (key, value) => boolean(value, `${at}.${key}`),
         one: (key, value, ids) => oneOf(value, ids, `${at}.${key}`),
         pick: (key, value, ids, _, none) => value === none ? none : oneOf(value, ids, `${at}.${key}`),
@@ -207,6 +225,15 @@ const validateStar = (knobs: Record<string, unknown>, type: PlanetTypeId, seed: 
     return choiceKnob(type, modelOf(type).fields(recipeFields(at), seed, object(knobs[CHOICE_KEYS[type]], at) as unknown as AnyChoice))
 }
 
+const validateGroup = (value: unknown, type: StarTypeId, seed: number): System => {
+    const at = 'knobs.group'
+    try {
+        return systemCode().systemFields(recipeFields(at), type, seed, systemCode().wellFormed(object(value, at)))
+    } catch (error) {
+        throw error instanceof RangeError ? new SceneRecipeError(error.message, at) : error
+    }
+}
+
 const validateBuddy = (value: unknown): BuddyKnobs | undefined => {
     const source = object(value, 'knobs.buddy')
     const buddy = {
@@ -216,7 +243,8 @@ const validateBuddy = (value: unknown): BuddyKnobs | undefined => {
     return sameBuddy(buddy, NO_BUDDY) ? undefined : buddy
 }
 
-const validateRing = (value: unknown, path: string): RingSpec => {
+/* `places` are the hosts in a group */
+const validateRing = (value: unknown, path: string, places: readonly string[] | null = null): RingSpec => {
     const source = object(value, path)
     if (!RING_STYLES.includes(source.style as RingStyle)) throw new SceneRecipeError(`expected one of ${RING_STYLES.join(', ')}`, `${path}.style`)
     const curved = Object.fromEntries(CURVED_KEYS.map((key) => {
@@ -236,6 +264,8 @@ const validateRing = (value: unknown, path: string): RingSpec => {
         roll: degrees('roll') % 360, pitch: degrees('pitch'),
         seed: integer(source.seed, `${path}.seed`, ...RING_LIMITS.seed),
         colors: colors as unknown as Swatches,
+        ...(places && { circles: oneOf(source.circles ?? places[0], places, `${path}.circles`) }),
+        ...(places && source.shift !== undefined && { shift: Math.round(inRange(finite(source.shift, `${path}.shift`), [0, 20], `${path}.shift`) * 1e4) % 200_000 / 1e4 }),
         ...(disk && { disk: { look: oneOf(disk.look, DISK_LOOK_IDS, `${path}.disk.look`), arms: detail('arms'), gaps: detail('gaps'), planets: detail('planets') } }),
     }
 }
@@ -246,6 +276,14 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
     const source = object(value, 'knobs')
     const degrees = (key: 'ringRoll' | 'ringPitch' | 'tip' | 'pivot', limits: readonly [number, number] = KNOB_LIMITS[key]): number =>
         inRange(wholeDegrees(finite(source[key], `knobs.${key}`)), limits, `knobs.${key}`)
+    if (isStarType(type) && source.group !== undefined) {
+        const group = validateGroup(source.group, type, seed)
+        const worn = source.rings === undefined ? [] : list(source.rings, 'knobs.rings', MAX_RINGS)
+            .map((ring, index) => validateRing(ring, `knobs.rings[${index}]`, [...group.bodies.map(({ id }) => id), EVERYONE]))
+        const kept = systemCode().groupKnobs(group, worn, { tip: degrees('tip', tipLimits(type)), pivot: degrees('pivot') })
+        if ((kept.rings?.length ?? 0) < worn.length) throw new SceneRecipeError('expected at most 1 Disk on each star', 'knobs.rings')
+        return kept
+    }
     const pulsar = type === 'pulsar' ? validatePulsar(source.pulsar) : undefined
     const rings = (PLANETS[type] as PlanetValues).ringHost === true && source.rings !== undefined
         ? list(source.rings, 'knobs.rings', MAX_RINGS).map((ring, index) => validateRing(ring, `knobs.rings[${index}]`)) : []

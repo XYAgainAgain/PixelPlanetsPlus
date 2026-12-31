@@ -17,7 +17,9 @@ const countMeshes = (planet: PlanetRuntime): number => {
 }
 
 const previewKeyOf = (seed: number, knobs: PlanetKnobs): string =>
-    JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null, knobs.flora ?? null, knobs.star ?? null, knobs.dead ?? null, knobs.rings ?? null])
+    JSON.stringify([seed, knobs.scale, knobs.detail, knobs.tip, knobs.atmosphere ?? null, knobs.gas ?? null, knobs.ash ?? null, knobs.flora ?? null, knobs.star ?? null, knobs.dead ?? null, knobs.rings ?? null, knobs.group ?? null])
+// A lone star's runtime can't take a group
+const keyOf = (name: string, { group }: PlanetKnobs): string => group ? `${name} Group` : name
 
 export const createPlanetCache = () => {
     const saved = new Map<string, { planet: PlanetRuntime, meshes: number, previewKey: string | null, visited: boolean }>()
@@ -36,8 +38,8 @@ export const createPlanetCache = () => {
         }
     }
     const retire = (planet: PlanetRuntime): void => {
-        const { name } = planet.metadata
         if (!eligible(planet.metadata)) return planet.dispose()
+        const name = keyOf(planet.metadata.name, planet.knobs())
         // Release rock instances and shrink shadow targets before parking the materials.
         planet.ring?.set([])
         const meshes = countMeshes(planet)
@@ -54,17 +56,18 @@ export const createPlanetCache = () => {
             // Rings wait for a visit, except the Disk that a star draws itself.
             const knobs = { ...dressed, rings: body.starType ? dressed.rings?.filter(isDisk) : undefined }
             const key = previewKeyOf(seed, knobs)
-            const existing = saved.get(body.name)
+            const name = keyOf(body.name, knobs)
+            const existing = saved.get(name)
             if (existing) {
-                saved.delete(body.name)
-                saved.set(body.name, existing)
+                saved.delete(name)
+                saved.set(name, existing)
                 if (existing.previewKey !== key) {
                     existing.planet.reseed(seed)
                     existing.planet.setKnobs(knobs)
                     existing.previewKey = key
                     existing.meshes = countMeshes(existing.planet)
                     if (existing.meshes > MAX_MESHES) {
-                        discard(body.name)
+                        discard(name)
                         return
                     }
                     evict()
@@ -77,14 +80,15 @@ export const createPlanetCache = () => {
                 planet.dispose()
                 return
             }
-            saved.set(body.name, { planet, meshes, previewKey: key, visited: false })
+            saved.set(name, { planet, meshes, previewKey: key, visited: false })
             evict()
             return planet
         },
         take: (name: string, seed: number, knobs: PlanetKnobs): PlanetRuntime => {
-            const planet = saved.get(name)?.planet
+            const key = keyOf(name, knobs)
+            const planet = saved.get(key)?.planet
             if (!planet) return createPlanet(name, seed, knobs)
-            saved.delete(name)
+            saved.delete(key)
             planet.reseed(seed)
             planet.palette.reset()
             planet.pixels.value = planet.metadata.layers[0]!.pixels / planet.metadata.layers[0]!.quadScale

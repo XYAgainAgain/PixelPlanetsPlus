@@ -8,9 +8,10 @@ import { DEFAULT_KNOBS, KNOB_LIMITS, coverThreshold, createLayerTuning, shownCov
 import { createPlanet, holdWhileBuilding, loadPlanet, stillPhaseAt, stillSpan, stillTurn } from './registry'
 import { seededBody } from './seededBody'
 import { STAR_MODEL } from './star/model'
-import { SEEDED_STAR, starOf } from './star/choice'
+import { SEEDED_STAR } from './star/choice'
 import { LOOKS } from './star/looks/spec'
-import { CORONAS, loopOf } from './star/spec'
+import { CORONAS, loopOf, type Loop } from './star/spec'
+import type { Place } from './star/motion'
 import { PLANETS, type LayerValues, type PlanetTypeId, type PlanetValues } from './values'
 import { BONE_DRY, brineLevel } from './layers/playaField'
 import { CLEAR } from './planets/terranDry'
@@ -24,7 +25,9 @@ import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './p
 import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime } from './planets/legacyRingedGasGiant'
 import { createFungal } from './planets/fungal'
 import { createGasGiantUniforms, setGasGiantCustomTime, updateGasGiantTime } from './planets/gasGiant'
-import { loadModel } from './star/family'
+import { loadModel, modelOf } from './star/family'
+import { createStar } from './planets/star'
+import { createDeadStar } from './planets/deadStar'
 
 beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('fungal'), loadModel('deadStar')]) })
 
@@ -101,33 +104,52 @@ describe('planet runtime', () => {
         expect(freed).toBe(1)
     })
 
-    it('keeps a star in place when its loop changes, and frees the looks it wore long ago', () => {
+    it.each(['Star', 'Dead Star'])('holds the surface, rings, and Disk of a %s still under Rotation and Churn drags, and in its link', (name) => {
+        const dead = name === 'Dead Star'
+        const model = modelOf(dead ? 'deadStar' : 'star')
+        const make = dead ? createDeadStar : createStar
+        const knobsWith = (held: object, more: object = {}) => ({ ...DEFAULT_KNOBS, [dead ? 'dead' : 'star']: { ...model.seeded, held }, ...more })
+        const body = make(1, (_, drop) => { drop() })
+        const { star, ringStar } = body
+        const { place, ringClock } = star
+        /* Rings repeat over 20 loops */
+        const pictureOf = ({ ringStar: { clocks } }: Pick<typeof body, 'ringStar'>, { phase, spin }: Place, { turns, churns }: Loop, at: number): number[] =>
+            [turns * (at + phase) + spin, churns * (at + phase), ...clocks(at).map((clock) => clock / 20)]
+        const expectSame = (now: readonly number[], was: readonly number[]): void => { now.forEach((value, i) => { expect(Math.cos((value - was[i]!) * 2 * Math.PI)).toBeCloseTo(1, 9) }) }
+        body.reseed(null, 1)
+        const drags = [{ churn: 9, rotation: -3 }, { churn: 9, rotation: 0 }, { churn: 2, rotation: 0.8 }, { churn: 3, rotation: -5 }, { churn: 0, rotation: 2 }]
+        let held: object = { churn: 4, rotation: 1.5 }
+        body.onKnobs(knobsWith(held))
+        star.setRingClock([3.25, 7.5])
+        drags.forEach((next, i) => {
+            const at = 0.4 + i * 143.21
+            body.updateTime(null, at)
+            const loopNow = () => loopOf(model.rest(1, { ...model.seeded, held } as never).knobs)
+            const was = pictureOf(body, place(), loopNow(), at)
+            body.onKnobs(knobsWith(held = next))
+            const now = pictureOf(body, place(), loopNow(), at)
+            // A star that stops churning has no churn to hold
+            if (!loopNow().churns) now[1] = was[1]!
+            expectSame(now, was)
+            const opened = make(1, (_, drop) => { drop() })
+            opened.reseed(null, 1)
+            opened.onKnobs(knobsWith(held))
+            opened.star.setRingClock(ringClock())
+            const saved = at + place().phase
+            const there = pictureOf(opened, { phase: 0, spin: place().spin }, loopNow(), saved)
+            expectSame(there, pictureOf(body, place(), loopNow(), at))
+            opened.dispose()
+        })
+        expect(ringStar.clocks(5)[0]).toBe(8.25)
+        body.dispose()
+    })
+
+    it('frees the looks a star wore long ago', () => {
         const planet = createPlanet('Star', 1)
         const meshes = (): number => {
             let count = 0
             planet.group.traverse((object) => { if (object instanceof Mesh) count += 1 })
             return count
-        }
-        const loopWith = (held: object) => loopOf({ ...starOf(1).knobs, ...held })
-        planet.updateTime(0.4)
-        const [before, after] = [loopWith({}), loopWith({ churn: 9, rotation: -3 })]
-        expect(after).not.toEqual(before)
-        planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, held: { churn: 9, rotation: -3 } } })
-        const phase = 0.4 + planet.star!.takeShift()!
-        expect(planet.star!.takeShift()).toBeNull()
-        expect(Math.cos((phase * after.churns - 0.4 * before.churns) * 2 * Math.PI)).toBeCloseTo(1, 9)
-        expect(Math.cos((phase * after.turns - planet.star!.spin() / 360 - 0.4 * before.turns) * 2 * Math.PI)).toBeCloseTo(1, 9)
-        // The rings repeat over 20 loops
-        let [now, was] = [phase, after]
-        for (const held of [{ churn: 9, rotation: 0 }, { churn: 2, rotation: 0.8 }, { churn: 2, rotation: -0.4 }]) {
-            planet.updateTime(now)
-            const [loop, turn] = planet.star!.ringClock()
-            planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, held } })
-            const next = now + planet.star!.takeShift()!
-            const [nextLoop, nextTurn] = planet.star!.ringClock()
-            expect(Math.cos((next + nextLoop - now - loop) / 10 * Math.PI)).toBeCloseTo(1, 9)
-            expect(Math.cos((next * loopWith(held).turns + nextTurn - now * was.turns - turn) / 10 * Math.PI)).toBeCloseTo(1, 9)
-            ;[now, was] = [next, loopWith(held)]
         }
         for (const { id } of LOOKS) for (const corona of CORONAS) planet.setKnobs({ ...DEFAULT_KNOBS, star: { ...SEEDED_STAR, look: id, corona }, rings: [STAR_MODEL.disk(1)] })
         // The star's 16, its rings' depth quad, and the scale buddy

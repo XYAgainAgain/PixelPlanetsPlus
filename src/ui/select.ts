@@ -52,6 +52,9 @@ export const setupSelect = (select: HTMLSelectElement): void => {
     const render = (): void => {
         setText(button, select.selectedOptions[0]?.text ?? '')
         button.disabled = select.disabled
+        const about = select.getAttribute('aria-describedby')
+        if (about) button.setAttribute('aria-describedby', about)
+        else button.removeAttribute('aria-describedby')
         if (select.disabled && isOpen()) close(false)
         else if (isOpen()) {
             build()

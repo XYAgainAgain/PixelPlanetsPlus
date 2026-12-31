@@ -43,7 +43,13 @@ export interface RingSpec {
     readonly colors: Swatches
     // Only on a Disk, whose knobs are read through disk/spec.ts
     readonly disk?: DiskDetails
+    // In a group, the ID of the star that wears it, or EVERYONE. Absent, the first star wears it.
+    readonly circles?: string
+    // In a group, loops that edits left it ahead of the clock
+    readonly shift?: number
 }
+/* Host of a ring around a whole group */
+export const EVERYONE = 'all'
 export type DiskRing = RingSpec & { readonly disk: DiskDetails }
 
 export const PALETTES = {
@@ -93,7 +99,7 @@ export const MATCH_PLANET_SPEED = Math.round(-RING_UNITS / FULL_SPEED) / RING_UN
 /* Spans the Rotation slider's two stops beside the match, since none lands exactly on it */
 export const matchesPlanet = (speed: number): boolean => Math.abs(speed - MATCH_PLANET_SPEED) < 1.5e-3
 /* Of the inner edge, per host loop. Negative is clockwise from the north. */
-export const turnsPerLoop = (speed: number, matched: number): number => matchesPlanet(speed) ? matched : speed * FULL_SPEED
+export const turnsPerLoop = (speed: number, { turns, pace = 1 }: Pick<HostBody, 'turns' | 'pace'>): number => matchesPlanet(speed) ? turns : speed * FULL_SPEED * pace
 
 // Radial size and aspect of the largest turning cell, in units of Scale. Mirrors styles.ts.
 const COARSEST_CELL = { classic: [2.8, 1], bands: [1.4, 9], dust: [3, 2.6] } as const
@@ -119,12 +125,12 @@ const stepsPerTurn = ({ style, distance, width, scale }: RingSpec, hostRadius: n
 }
 
 /* Host loops until the coarsest pattern moves a whole step. Motion rounds to whole steps, so half a step is enough. */
-export const loopsToMove = (ring: RingSpec, pixels: number, { radius, turns }: HostBody): number => {
+export const loopsToMove = (ring: RingSpec, pixels: number, host: HostBody): number => {
     // A Disk moves by whole steps in every loop
     if (isDisk(ring)) return 1
     // Streaks this thin fade out, and nothing else in Bands turns
     if (ring.style === 'bands' && ring.scale * COARSEST_CELL.bands[0] * pixels <= 0.6) return 1
-    const steps = Math.abs(turnsPerLoop(ring.speed, turns)) * stepsPerTurn(ring, radius)
+    const steps = Math.abs(turnsPerLoop(ring.speed, host)) * stepsPerTurn(ring, host.radius)
     return steps === 0 || steps > 0.5 ? 1 : Math.min(LONG_LOOP, Math.floor(0.5 / steps) + 1)
 }
 
@@ -137,6 +143,8 @@ export interface HostBody {
     readonly rims?: { readonly dust: number, readonly gas: number }
     // Width at rest, as a share of Pixels; absent means 1
     readonly size?: number
+    // In a group, whose stars share one loop: that loop over the one the star has alone
+    readonly pace?: number
 }
 export type HostSize = Pick<HostBody, 'radius' | 'rims' | 'size'>
 export interface Host extends HostBody {
@@ -213,8 +221,8 @@ export const sameRing = (a: RingSpec | null, b: RingSpec | null, { tip }: Partia
     if (a === null || b === null) return a === b
     const drawn = (ring: RingSpec): RingSpec => ring.equatorial ? { ...ring, roll: 0, pitch: isDisk(ring) ? ring.pitch : tip ?? ring.pitch } : ring
     const [left, right] = [drawn(a), drawn(b)]
-    return (Object.keys(left) as (keyof RingSpec)[]).every((key) =>
-        (key === 'shape' && !isRocky(left.style) && !isRocky(right.style)) || JSON.stringify(left[key]) === JSON.stringify(right[key]))
+    return (Object.keys({ ...left, ...right }) as (keyof RingSpec)[]).every((key) =>
+        key === 'shift' || (key === 'shape' && !isRocky(left.style) && !isRocky(right.style)) || JSON.stringify(left[key]) === JSON.stringify(right[key]))
 }
 
 export const FRAME_MARGIN = 1.06

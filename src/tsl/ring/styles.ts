@@ -442,9 +442,11 @@ const ice = (u: StyleUniforms): Style => ({
                     .mul(clamp(float(1.15).sub(dark.mul(0.7)), 0.45, 1.15))
                     .mul(wideEnough(roomSize, u.texel)).toVar()
                 const toEye = vec3(0.0, 0.0, 1.0)
-                // A star is a single light, at the first place
-                ;(scene.face ? scene.lights.slice(0, 1) : scene.lights).forEach((light, i) => {
-                    const power = scene.rig.slots[i]!.place.z.toVar()
+                const suns = scene.share?.suns
+                const pulls = suns?.map(({ at: sun, light }) => light.w.div(max(dot(sun.sub(at), sun.sub(at)), 1e-6)).toVar())
+                // A lone star is one light, in the first place
+                ;(suns?.map(({ at: sun }) => sun) ?? (scene.face ? scene.lights.slice(0, 1) : scene.lights)).forEach((light, i) => {
+                    const power = (pulls ? pulls[i]!.div(pulls.reduce<NF>((sum, pull) => sum.add(pull), float(0.0))) : scene.rig.slots[i]!.place.z).toVar()
                     If(power.greaterThan(0.0).and(flash.lessThan(0.5)), () => {
                         const toward = light.sub(at).toVar()
                         const reach = max(length(toward), 1e-4).toVar()
@@ -453,7 +455,7 @@ const ice = (u: StyleUniforms): Style => ({
                         // From the star's center, every point lies on the axis of its shadow
                         const clear = scene.face ? open : open.and(umbraDepth(at, toLight, reach, scene.radius, lean, texel).lessThan(cut))
                         If(clear, () => {
-                            const handle = scene.handles[i]!.sub(at).toVar()
+                            const handle = (suns?.[i]!.at ?? scene.handles[i]!).sub(at).toVar()
                             const toHandle = handle.div(max(length(handle), 1e-4)).toVar()
                             const above = dot(toHandle, viewPole).toVar()
                             const backlit = float(1.0).sub(smoothstep(-0.35, 0.25, above)).toVar()

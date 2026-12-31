@@ -1,3 +1,5 @@
+import { REAL_NAMES } from '../tsl/group/realNames'
+import { REAL_IDS } from '../tsl/group/system'
 import { HELD_IDS, kelvinRange, starOf, type HeldId, type StarChoice } from '../tsl/star/choice'
 import { LOOKS } from '../tsl/star/looks/spec'
 import { PRESETS } from '../tsl/star/presets'
@@ -19,7 +21,7 @@ const READ_STAR: Record<HeldId, (value: number) => string> = {
 
 export const setupStarControls = (options: StarCardsOptions<StarChoice>): StarCards => {
     const { choice } = options
-    const { slider, select, knob, set, layerOf, colorAndBuddy, finish } = createStarCards(options, { prefix: 'star', presets: PRESETS, kinds: KINDS, starOf, kelvinRange, readout: readoutOf })
+    const { slider, select, knob, set, layerOf, colorAndBuddy, finish } = createStarCards(options, { prefix: 'star', presets: PRESETS, systems: REAL_IDS.map((id) => [id, REAL_NAMES[id]] as const), kinds: KINDS, starOf, kelvinRange, readout: readoutOf })
     slider('star-class', 'luminosity', 'Luminosity', {
         range: LUMINOSITY_RANGE, card: 'star', wears: 'luminosity',
         read: ({ kind, luminosity }, now) => kind === 'normal'

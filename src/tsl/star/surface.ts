@@ -19,13 +19,16 @@ export const createSurface = (u: StarShared, k: SurfaceKnobs, first: Field, seco
         const out = vec4(0.0).toVar()
         const spot = surfacePoint(u)(flat).toVar()
         If(spot.w.greaterThan(RIM_CUT), () => {
-            const heat = starHeat({
+            const bare = starHeat({
                 direction: spot.xyz, facing: spot.w, knobs: k, blend,
                 first: (at) => first(at, u, k), second: second && ((at) => second(at, u, k)),
                 spot: spots && readSpots(spot.xyz, u, spots),
             })
+            const lit = u.lit?.read(spot.xyz as unknown as NV3, rank, bare)
+            const heat = lit ? bare.add(lit.heat) : bare
             const step = clamp(floor(float(1.0).sub(heat).mul(RAMP).add(rank.sub(0.5).mul(k.hatch))), 0.0, RAMP - 1).toVar()
-            out.assign(paletteAt(u.colors.slice(0, RAMP), step))
+            const plain = paletteAt(u.colors.slice(0, RAMP), step)
+            out.assign(lit ? u.lit!.paint(plain, step, lit.tint) : plain)
         })
         return out
     })

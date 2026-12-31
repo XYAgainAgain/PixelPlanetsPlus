@@ -1,5 +1,6 @@
 import { spreadSeed } from '../../shared/rng.js'
 import { beatOf, turnOf } from '../../shared/star/numbers.js'
+import { edgeToward, type Tide } from '../../shared/star/tide.js'
 import type { AnyStar } from './choice'
 import type { Point } from './prominences/growth'
 import { SWELL } from './frame'
@@ -50,13 +51,13 @@ const bulgeAt = (x: number, y: number, { tip, turn, phase, churns, outline, salt
 }
 
 /* Mirrors surfacePoint in shape.ts. Star radii from the center, y down; null off the drawn disc. */
-export const pointOnStar = (x: number, y: number, star: Star, pixels: number, phase: number): Point | null => {
+export const pointOnStar = (x: number, y: number, star: Star, pixels: number, phase: number, tide: Tide | null = null): Point | null => {
     const { knobs } = star
     const grown = pixels * (1 + SWELL * beatOf(star, phase))
     const [across, down] = [x, y].map((value) => Math.floor(value * pixels / 2) * 2 / grown) as [number, number]
     const [tilt, tip, turn] = [-star.tilt * DEGREE, star.tip * DEGREE, turnOf(star, phase)]
     const level = [across * Math.cos(tilt) - down * Math.sin(tilt), across * Math.sin(tilt) + down * Math.cos(tilt)] as const
-    const edge = bulgeAt(...level, { tip, turn, phase, churns: loopOf(knobs).churns, outline: knobs.outline, salt: saltOf(star) })
+    const edge = bulgeAt(...level, { tip, turn, phase, churns: loopOf(knobs).churns, outline: knobs.outline, salt: saltOf(star) }) * (tide ? edgeToward(tide, ...level) : 1)
     const [lx, ly] = [level[0] / edge, level[1] / edge]
     const [c, s] = [Math.cos(tip), Math.sin(tip)]
     const flatten = 1 / knobs.squash ** 2

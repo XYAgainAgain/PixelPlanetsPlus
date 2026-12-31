@@ -4,16 +4,16 @@ import { DITHER_MODES } from '../lightRig'
 import { diskColors } from '../disk/spec'
 import { createStarDisk } from '../disk/view'
 import { writePalette } from '../ring/common'
+import type { Picture } from './core'
 import { createCorona } from './corona'
 import { createKept, type Free } from './kept'
 import { DEGREE, saltOf, turnOf } from './pose'
 import { createProminences } from './prominences'
-import type { Picture } from './runtime'
 import { starFace } from './shape'
 import { loopOf, type Star } from './spec'
 import { createSpots, reseedSpots } from './spots'
 import { createSurface, type Field } from './surface'
-import { createStarShared, createSurfaceKnobs } from './uniforms'
+import { createStarShared, createSurfaceKnobs, type Lit } from './uniforms'
 
 export interface Draw extends Pick<Picture<Star>, 'star' | 'disk' | 'pixels' | 'dither' | 'phase'>, Partial<Pick<Picture, 'grip'>> {
     readonly first: string
@@ -26,8 +26,8 @@ export interface Draw extends Pick<Picture<Star>, 'star' | 'disk' | 'pixels' | '
     readonly show: 'all' | 'star'
 }
 
-export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free) => {
-    const u = createStarShared()
+export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free, lit: Lit | null = null) => {
+    const u = createStarShared(lit)
     const k = createSurfaceKnobs()
     const spots = createSpots()
     const prominences = createProminences(u)
@@ -70,7 +70,7 @@ export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free
     let spotted = ''
     let flared = ''
     /* Never builds; call `wear` first */
-    const prepare = (draw: Draw, cells: number, cropOffset = 0): void => {
+    const prepare = (draw: Draw, cells: number, cropOffset: readonly [number, number] = [0, 0]): void => {
         const { star, phase } = draw
         const { knobs } = star
         const loop = loopOf(knobs)
@@ -86,7 +86,7 @@ export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free
         u.churns.value = loop.churns
         u.salt.value = saltOf(star)
         u.ditherMode.value = DITHER_MODES.indexOf(draw.dither)
-        u.ditherCropOffset.value = cropOffset
+        u.ditherCropOffset.value.set(...cropOffset)
         u.outline.value = knobs.outline
         u.squash.value = knobs.squash
         if (painted !== star.colors) { painted = star.colors; writePalette(u.colors, painted); disk.paint(diskColors(painted)) }

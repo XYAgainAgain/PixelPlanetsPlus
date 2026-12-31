@@ -7,7 +7,7 @@ import {
 import { createRng, deriveSeed } from '../../rng'
 import type { NF, NV2, NV3 } from '../common'
 import {
-    coverThreshold, createPalette, createShadowMaterial, gridPoint, lightPoint, paletteAt, paletteIndex, starHeight, writePalette, type SceneUniforms,
+    FLATTEST, coverThreshold, createPalette, createShadowMaterial, depthOf, gridPoint, lightPoint, paletteAt, paletteIndex, starHeight, writePalette, type SceneUniforms,
 } from './common'
 import { createFieldUniforms } from './noise'
 import { isRocky, STRANDS, braidStrands, halfHeight, innerEdge, outerEdge, tiltOf, turnsPerLoop, type Host, type RingSpec, type SheetStyle } from './spec'
@@ -158,7 +158,7 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
             })
         })
     })
-    return { built, met, dark, at, across }
+    return { built, met, dark, at, across, middle }
 }
 
 const quadVertex = (u: RingUniforms) => Fn(() => {
@@ -183,12 +183,13 @@ const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring:
         const globe = scene.face ? null : scene.radius.mul(scene.radius).mul(0.99996).sub(dot(spot, spot)).toVar()
         const stop = globe ? select(globe.greaterThan(0.0), sqrt(max(globe, 0.0)).negate(), scene.depth)
             : starHeight(scene, cell).negate()
-        const { met, dark, at, across } = walk(u, style, {
+        const { met, dark, at, across, middle } = walk(u, style, {
             from: vec3(spot, 0.0), way: vec3(0.0, 0.0, -1.0), start: scene.depth.negate(), stop,
             most: u.most, stride: u.stride, offset, needed,
         })
         If(met.lessThan(0.5), () => { Discard() })
-        depth.assign(scene.depth.sub(at.z).div(scene.depth.mul(2.0))).toStack()
+        // The walk leaves a flat ring's middle at its rims and near edge-on, and rings of two stars in one plane would swap
+        depth.assign(depthOf(scene, scene.share ? select(u.round.lessThan(0.001).and(abs(u.pole.z).greaterThanEqual(FLATTEST)), middle.negate(), at.z) : at.z)).toStack()
 
         const out = at.div(max(length(at), 1e-6)).toVar()
         const flatAt = u.along.mul(dot(at, u.along)).add(across.mul(dot(at, across))).toVar()
@@ -310,7 +311,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number, afterBuilds
             u.seed.value = deriveSeed(ring.seed, 11)
             u.inner.value = innerEdge(ring, host)
             u.width.value = ring.width
-            u.turns.value = turnsPerLoop(ring.speed, host.turns) * stretch
+            u.turns.value = turnsPerLoop(ring.speed, host) * stretch
             u.density.value = ring.density
             u.scale.value = ring.scale
             u.detail.value = ring.detail

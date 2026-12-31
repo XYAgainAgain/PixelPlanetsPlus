@@ -1,3 +1,4 @@
+import { groupRings } from '../tsl/group/systems'
 import { loopsToMove } from '../tsl/ring/spec'
 import { PLANETS } from '../tsl/values'
 import { hostBody, ringsOf } from './layout'
@@ -102,8 +103,11 @@ export const phaseFalls = ({ startPhase, endPhase, direction, counterclockwise }
 /* Over 1 only for a ring too slow to move within one body loop */
 export const ringLoops = (recipe: LoopRecipe): number => {
     const metadata = PLANETS[recipe.celestialType]
-    const body = hostBody(metadata, recipe.pixels, recipe.knobs, recipe.seed)
-    const needed = Math.max(1, ...ringsOf(metadata, recipe.knobs).filter((ring) => ring.on).map((ring) => loopsToMove(ring, recipe.pixels, body)))
+    const rings = ringsOf(metadata, recipe.knobs)
+    const group = recipe.knobs?.group
+    const body = group ? null : hostBody(metadata, recipe.pixels, recipe.knobs, recipe.seed)
+    const needed = Math.max(1, ...body ? rings.filter((ring) => ring.on).map((ring) => loopsToMove(ring, recipe.pixels, body))
+        : rings.length ? groupRings(group!, rings, recipe.pixels).map(({ fitted, host }) => fitted?.on ? loopsToMove(fitted, host.pixels, host) : 1) : [])
     return closesOneWay(recipe.export) ? Math.max(1, Math.min(needed, Math.floor(SCENE_LIMITS.frameCount / recipe.export.frameCount))) : needed
 }
 

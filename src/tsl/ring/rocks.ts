@@ -116,7 +116,7 @@ const layOutBelt = (ring: RingSpec, host: Host, stretch: number): Rock[] => {
     const gap = 1 - (smallest / largest) * (smallest / largest)
     const sizeOf = (rank: number): number => smallest / Math.sqrt(1 - rank * gap)
     const half = ring.thickness * ring.width / 2
-    const turns = turnsPerLoop(ring.speed, host.turns) * stretch
+    const turns = turnsPerLoop(ring.speed, host) * stretch
     const tumbles = 2 * Math.round(stretch)
     // Square planet widths
     let wanted = Math.PI * (outer * outer - inner * inner) * ring.density * ring.density * (0.75 + 0.25 * ring.density) * 1.9
@@ -214,7 +214,7 @@ const layOutDebris = (ring: RingSpec, host: Host, stretch: number): Rock[] => {
     const inner = innerEdge(ring, host)
     const largest = largestRock(ring)
     const half = ring.thickness * ring.width / 2
-    const turns = turnsPerLoop(ring.speed, host.turns) * stretch
+    const turns = turnsPerLoop(ring.speed, host) * stretch
     const tumbles = 2 * Math.round(stretch)
     const way = turns < 0 ? -1 : 1
     const parts = createParts(ring.seed, ring.detail)

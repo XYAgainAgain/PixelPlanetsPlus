@@ -1,5 +1,6 @@
 import { If, attribute, dot, float, int, length, max, min, mix, normalize, positionGeometry, smoothstep, vec2, vec3 } from 'three/tsl'
 import { salted, swing } from '../parts.js'
+import { thinned, tideAt, tideEdge } from '../tide.js'
 import { SECTORS, SWAY, createSource, tallOf, underEdge } from './source.js'
 
 const TURN = 2 * Math.PI
@@ -43,6 +44,7 @@ export const createBand = (star, knobs, style, { front, from = null, to = null, 
     const wideAt = orbit(1, 0.35)
     const fineAt = orbit(-2, 0.3, 1.0)
     const { paint, lap, only, rooms } = style(source, front, soft)
+    const { tide } = star
 
     const turnedBy = (turn) => (level) => {
         if (near) {
@@ -66,16 +68,20 @@ export const createBand = (star, knobs, style, { front, from = null, to = null, 
         corner: () => {
             const round = positionGeometry.xy.mul(vec2(1.0, tall)).toVar()
             const under = toStar(normalize(round)).toVar()
-            const edge = bulge(under).toVar()
+            const edge = (tide ? bulge(under).mul(tideEdge(tide, normalize(round))) : bulge(under)).toVar()
             const room = rooms ? rooms.element(int(attribute('sector', 'float'))).toVar() : null
-            const inner = max(edge.mul((room ? max(room.x, bottom) : bottom).add(1.0)).sub(margin), 0.0).toVar()
+            // A lower corona can hang under its room
+            const low = room && tide ? min(room.x, room.x.mul(0.5)) : room?.x
+            const inner = max(edge.mul((room ? max(low, bottom) : bottom).add(1.0)).sub(margin), 0.0).toVar()
             const outer = edge.mul((room ? min(room.y, top) : top).add(1.0)).add(margin).toVar()
             const middle = edge.clamp(inner, max(inner, outer))
             const far = mix(mix(inner, middle, min(positionGeometry.z, 1.0)), outer, max(positionGeometry.z.sub(1.0), 0.0))
             return { level: round.mul(room ? far.mul(room.z) : far).toVar(), edge, lap: lap ? lap(under) : float(0.0) }
         },
-        visit: ({ level, edge, lap }, draw) => {
+        thin: () => thinned(tide, tideAt(tide, normalize(positionGeometry.xy.mul(vec2(1.0, tall)))).y),
+        visit: ({ level, edge, lap, thin }, draw) => {
             const h = length(vec2(level.x, level.y.div(tall))).div(edge).sub(1.0).toVar()
+            if (tide) h.assign(h.greaterThan(0.0).and(tide.point.z.greaterThan(0.5)).select(h.div(thin.x), h))
             If(h.greaterThan(bottom).and(h.lessThan(top)), () => {
                 const up = normalize(level.add(vec2(0.000001, 0.0))).toVar()
                 const side = vec2(up.y.negate(), up.x).toVar()
@@ -84,6 +90,7 @@ export const createBand = (star, knobs, style, { front, from = null, to = null, 
                 const at = straight.mul(max(h.add(1.0), 0.0001)).toVar()
                 const fill = () => {
                     const place = { h, t: h.div(knobs.reach).toVar(), at, rim: toStar(straight).toVar(), still: steady(straight).toVar(), steady, lap }
+                    if (tide) place.drifted = place.still.add(fineAt)
                     // Both ends of a smooth front band would show as lines
                     draw(place, paint, soft && front && to ? smoothstep(0.0, to, h).oneMinus().mul(smoothstep(from, from * 0.7, h)) : null)
                 }

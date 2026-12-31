@@ -9,7 +9,7 @@ import {
 } from 'three/tsl'
 import type { NF, NV2, NV3 } from '../common'
 import { ditherRank } from '../lighting'
-import { coverThreshold, createPalette, gridPoint, lightPoint, paletteAt, paletteIndex, writePalette, type SceneUniforms } from '../ring/common'
+import { coverThreshold, createPalette, depthOf, gridPoint, lightPoint, paletteAt, paletteIndex, writePalette, type SceneUniforms } from '../ring/common'
 import { createShadow, createViews, type AfterBuilds } from '../ring/shaderRing'
 import { poseOf, type DiskRing, type Host } from '../ring/spec'
 import type { DitherModeUniform } from '../lightRig'
@@ -75,11 +75,13 @@ export interface DiskHost {
     // Art pixels across the body as it swells
     readonly pixels: NF
     readonly ditherMode: DitherModeUniform
-    readonly cropOffset: NF
+    readonly cropOffset: NV2
     // From a place in the body's radii, y down. x: the surface's height toward the viewer, y: 1 where the body covers the pixel
     readonly face: (flat: NV2) => NV2
     // Half the depth the picture holds, in body widths
     readonly depth: NF
+    // Body widths toward the viewer. Set, the halves leave their depth and no color.
+    readonly away?: NF
 }
 
 /* Named, because nested Loop() counters are all called i */
@@ -98,10 +100,12 @@ interface Ray {
     readonly stop: NF
     readonly offset: NF
     readonly needed: NF
+    // `entry` is then where the ray meets the dust nearest to `stop`, not the first dust it meets
+    readonly parted?: boolean
 }
 
 /* Both halves take the same steps, so cover adds up across the middle with no seam */
-const walk = (u: Uniforms, look: Look, { gas, burns = false }: { readonly gas: boolean, readonly burns?: boolean }, { from, start, stop, offset, needed }: Ray) => {
+const walk = (u: Uniforms, look: Look, { gas, burns = false }: { readonly gas: boolean, readonly burns?: boolean }, { from, start, stop, offset, needed, parted = false }: Ray) => {
     const built = float(0.0).toVar()
     const met = float(0.0).toVar()
     const solid = float(0.0).toVar()
@@ -148,6 +152,10 @@ const walk = (u: Uniforms, look: Look, { gas, burns = false }: { readonly gas: b
             const second = clamp(path.div(u.texel.mul(SHORT_PATH)).sub(1.0), 0.0, 1.0).toVar()
             const grain = vec2(0.0).toVar()
             entry.assign(span.x)
+            if (parted) {
+                If(spans.x.greaterThan(0.0).and(stop.mul(2.0).greaterThan(holes.x.add(holes.y))), () => { entry.assign(holes.y) })
+                If(spans.y.greaterThan(0.0).and(stop.mul(2.0).greaterThan(holes.z.add(holes.w))), () => { entry.assign(holes.w) })
+            }
             loop('march', select(second.greaterThan(0.0), 2.0, 1.0), (march) => {
                 const first = march.lessThan(0.5)
                 // Beside a second look, the first stays at the surface, or dense dust shows the dither of `offset`
@@ -257,7 +265,7 @@ const createHalf = (host: DiskHost, u: Uniforms, colors: Colors, id: DiskLookId,
     const baby = varying(planet) as unknown as typeof planet
     // Both halves draw after the star, the far one under whatever is there, and rings sort against their depth
     const material = new MeshBasicNodeMaterial({ transparent: true })
-    Object.assign(material, front ? { depthFunc: AlwaysDepth } : UNDER)
+    Object.assign(material, host.away ? { colorWrite: false } : front ? { depthFunc: AlwaysDepth } : UNDER)
     material.positionNode = vec3(raw.x.sub(0.5), float(0.5).sub(raw.y), 0.0)
     material.fragmentNode = Fn(() => {
         const cell = floor(raw.mul(host.frame)).toVar()
@@ -298,7 +306,9 @@ const createHalf = (host: DiskHost, u: Uniforms, colors: Colors, id: DiskLookId,
             If(where.w.greaterThan(offset.mul(SEAM)).and(where.x.greaterThan(rim)), () => { met.assign(0.0) })
         }
         If(met.lessThan(0.5).and(speck.lessThan(0.5)), () => { Discard() })
-        depth.assign(depthAt(host.depth, select(met.lessThan(0.5), baby.z, where.w.negate()).mul(0.5))).toStack()
+        const tall = select(met.lessThan(0.5), baby.z, where.w.negate()).mul(0.5)
+        depth.assign(depthAt(host.depth, host.away ? tall.add(host.away) : tall)).toStack()
+        if (host.away) return vec4(0.0)
 
         const light = pow(u.inner.div(max(where.x, 0.05)), 1.15).toVar()
         const heat = light.mul(0.8).add(0.1).sub(dark.sub(0.5).mul(0.55)).add(hot).toVar()
@@ -444,8 +454,8 @@ const createWhole = (u: Uniforms, colors: Colors, scene: SceneUniforms, id: Disk
         const cell = floor(screenCoordinate.xy).sub(scene.origin).toVar()
         const from = gridPoint(cell, scene.pixels).mul(2.0).toVar()
         const { needed, offset } = veil(ditherRank(cell.add(0.5).div(scene.pixels), scene.pixels, scene.rig.ditherMode).toVar(), scene.rig.ditherMode)
-        const bulge = float(0.99996).sub(dot(from, from)).toVar()
-        const stop = select(bulge.greaterThan(0.0), sqrt(max(bulge, 0.0)).negate(), 1e3).toVar()
+        const bulge = scene.share ? null : float(0.99996).sub(dot(from, from)).toVar()
+        const stop = (bulge ? select(bulge.greaterThan(0.0), sqrt(max(bulge, 0.0)).negate(), 1e3) : float(1e3)).toVar()
         const speck = float(0.0).toVar()
         If(baby.w.greaterThan(0.5), () => {
             const off = floor(cell.sub(scene.pixels.mul(0.5))).sub(floor(baby.xy.add(0.5))).sub(u.speck.sub(1.0).mul(0.5)).toVar()
@@ -456,12 +466,12 @@ const createWhole = (u: Uniforms, colors: Colors, scene: SceneUniforms, id: Disk
             needed.assign(-Math.log(1 - HIDES))
             offset.assign(0.5)
         })
-        const { met, dark, hot, where, entry } = walk(u, look, { gas }, { from, start: null, stop, offset, needed })
+        const { met, dark, hot, where, entry } = walk(u, look, { gas }, { from, start: null, stop, offset, needed, parted: scene.share !== undefined })
         const bare = met.lessThan(0.5).toVar()
         If(bare.and(speck.lessThan(0.5)), () => { Discard() })
         const at = vec3(from.mul(0.5), select(bare, baby.z, where.w.negate()).mul(0.5)).toVar()
         // A baby planet sorts ahead of the dust it is in, or the dither cuts into it
-        depth.assign(depthAt(scene.depth, select(bare, max(at.z, entry.mul(-0.5)), at.z))).toStack()
+        depth.assign(depthOf(scene, select(bare, max(at.z, entry.mul(-0.5)), at.z))).toStack()
         const out = at.div(max(length(at), 1e-6)).toVar()
         const lean = u.pole.xy.negate().div(select(u.pole.z.lessThan(0.0), min(u.pole.z, -0.05), max(u.pole.z, 0.05)))
         const lit = lightPoint(cell, at, scene, lean, (toLight, toHandle) => {

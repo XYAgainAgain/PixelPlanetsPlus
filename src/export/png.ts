@@ -1,6 +1,7 @@
 import type { ExportRunOptions, ExportRunner } from './contract'
 import { preflightRenderRequest, type PreflightLimits } from './preflight'
 import { encodePngBands, throwIfAborted } from './raster'
+import { loadWorld } from './runtime'
 import { prepareStill } from './still'
 import { exportFilename } from './filenames'
 
@@ -17,7 +18,8 @@ const runtimeLimits = (options: ExportRunOptions): PreflightLimits => {
     }
 }
 
-export const assertPngAdmission = (request: Parameters<ExportRunner>[0], options: PngExportRunOptions) => {
+export const assertPngAdmission = async (request: Parameters<ExportRunner>[0], options: PngExportRunOptions) => {
+    await loadWorld(request.recipe, options.signal)
     const limits = options.preflightLimits ?? runtimeLimits(options)
     const maxTextureDimension2D = Math.min(limits.maxTextureDimension2D, options.gpu.current().textureLimit)
     const result = preflightRenderRequest(request, { ...limits, maxTextureDimension2D })
@@ -32,7 +34,7 @@ export const exportCompositePng = async (
     if (request.format !== 'png') throw new Error(`exportCompositePng cannot run ${request.format} requests.`)
     throwIfAborted(options.signal)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 0, total: 1 })
-    const estimate = assertPngAdmission(request, options)
+    const estimate = await assertPngAdmission(request, options)
     options.onProgress?.({ requestId: request.id, stage: 'preflight', completed: 1, total: 1 })
     const still = await prepareStill(request, options, estimate)
     try {

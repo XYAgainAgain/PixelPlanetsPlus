@@ -50,6 +50,7 @@ export const createEruptions = <Place>(slots: number, launch: (at: Place, slot: 
         /* 0–1 per slot, or −1 when idle */
         clocks: (): number[] => runs.map((run) => run?.clock ?? -1),
         fades: (): number[] => runs.map((run) => run?.fade ?? 0),
+        running: (): boolean => runs.some((run) => run !== null),
         reset: (): void => { runs.fill(null); waiting.length = 0 },
     }
 }

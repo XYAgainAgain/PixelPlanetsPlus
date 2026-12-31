@@ -1,10 +1,11 @@
 import { BufferAttribute, BufferGeometry } from 'three/webgpu'
-import { Fn, If, cos, float, floor, length, max, normalize, positionGeometry, sin, sqrt, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cos, dot, float, floor, int, length, max, normalize, positionGeometry, select, sin, sqrt, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { starBulge } from '../../shared/star/shape.js'
+import { edgeBound, tideEdge } from '../../shared/star/tide.js'
 import { type NF, type NV2, type NV3, type NV4 } from '../common'
 import { ditherRank } from '../lighting'
 import { timeOf } from './looks/parts'
-import type { StarShared } from './uniforms'
+import type { StarShared, StarTide } from './uniforms'
 
 const TURN = 2 * Math.PI
 // Above 0, so rounding leaves no lone pixels at the four sides
@@ -31,10 +32,11 @@ export const toStar = (u: StarShared, level: NV3): NV3 => {
     )
 }
 
-/* Edge distance over a round star's, toward `level`. Mirrored by bulgeAt in pose.ts. */
+/* Edge distance over a round star's, toward `level`. pointOnStar in pose.ts mirrors it. */
 export const bulge = (u: StarShared, level: NV2): NF => {
     const rim = toStar(u, vec3(normalize(level.add(vec2(0.000001, 0.0))), 0.0)).toVar()
-    return starBulge(rim, u.salt, u.outline, timeOf(u))
+    const edge = starBulge(rim, u.salt, u.outline, timeOf(u))
+    return u.tide ? edge.mul(tideEdge(u.tide, normalize(level.add(vec2(0.000001, 0.0))))) : edge
 }
 
 /* xyz: a unit direction in the star's frame. w: 1 mid-disc, 0 at the edge, negative outside. Mirrored by pointOnStar in pose.ts. */
@@ -58,10 +60,10 @@ export const surfacePoint = (u: StarShared) => Fn(([flat]: [NV2]): NV4 => {
 /* x: surface height toward the viewer, y: 1 inside the drawn outline */
 export const starFace = (u: StarShared, flat: NV2): NV2 => {
     const out = vec2(0.0).toVar()
-    If(length(flat).lessThan(u.outline.add(1.0)), () => {
+    If(length(flat).lessThan(edgeBound(u).add(1.0)), () => {
         const level = toLevel(u, flat).toVar()
         const edge = float(1.0).toVar()
-        If(u.outline.greaterThan(0.0), () => { edge.assign(bulge(u, level)) })
+        If(edgeBound(u).greaterThan(0.0), () => { edge.assign(bulge(u, level)) })
         level.divAssign(edge)
         const [c, s] = [cos(u.tip).toVar(), sin(u.tip).toVar()]
         // Mirrors surfacePoint
@@ -75,9 +77,20 @@ export const starFace = (u: StarShared, flat: NV2): NV2 => {
     return out
 }
 
+/* `face` of a StarHost, for the star's rings */
+export const ringFace = (u: StarShared) => (middle: NV2): NV2 => {
+    const at = starFace(u, middle.mul(2.0).div(u.pixels)).toVar()
+    return vec2(at.x.mul(u.pixels).mul(0.5), at.y)
+}
+
 const SIDES = 48
 // Art pixels
 const MARGIN = 2
+/* A teardrop's edge at a corner of the disc. A point that falls between two corners needs both to reach as far as it does. */
+const cornerEdge = (tide: StarTide, way: NV2): NF => {
+    const beside = tide.point.z.greaterThan(0.5).and(dot(way, tide.point.xy).greaterThan(Math.cos(1.5 * TURN / SIDES)))
+    return max(tideEdge(tide, way), select(beside, float(1.0).div((tide.lobe.element(int(0)) as unknown as NV4).x), 1.0))
+}
 export const createDisc = (u: StarShared) => {
     const spots = [0, 0, 0]
     const faces: number[] = []
@@ -90,7 +103,8 @@ export const createDisc = (u: StarShared) => {
         const [c, s] = [cos(u.tip), sin(u.tip)]
         const tall = sqrt(c.mul(c).mul(u.squash).mul(u.squash).add(s.mul(s)))
         const reach = vec2(1.0, tall).mul(u.outline.add(1.0)).mul(u.pixels.mul(0.5)).add(MARGIN).div(Math.cos(Math.PI / SIDES))
-        const level = positionGeometry.xy.mul(reach).toVar()
+        const round = positionGeometry.xy.mul(reach)
+        const level = (u.tide ? round.mul(cornerEdge(u.tide, normalize(round.add(vec2(0.000001, 0.0)))).max(1.0).sub(1.0).mul(1.2).add(1.0)) : round).toVar()
         const [ct, st] = [cos(u.tilt), sin(u.tilt)]
         return vec2(level.x.mul(ct).add(level.y.mul(st)), level.y.mul(ct).sub(level.x.mul(st))).div(u.frame).add(0.5)
     })()) as unknown as NV2

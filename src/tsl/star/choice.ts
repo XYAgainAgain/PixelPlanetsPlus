@@ -1,6 +1,6 @@
 import { lookByKind, type LookId } from './looks/spec'
 import { PRESETS } from './presets'
-import { KINDS, KNOB_IDS, calmed, resolveStar, rollStar, settingsFor, type ColorMode, type CoronaStyle, type KindChoice, type KnobId, type Star, type StarKnobs, type StarSettings } from './spec'
+import { KINDS, KNOB_IDS, calmed, resolveStar, rollStar, settingsFor, type ColorMode, type CoronaStyle, type KindChoice, type KnobId, type SharedLoop, type Star, type StarKnobs, type StarSettings } from './spec'
 
 export const PRESET_IDS = PRESETS.map(({ id }) => id)
 type SharedId = 'scale' | 'detail' | 'cover'
@@ -75,7 +75,7 @@ export interface AnyStar {
     // Hex; the Star's slots come first
     readonly colors: readonly string[]
     readonly standing: Pick<StarKnobs, SharedId>
-    readonly knobs: Pick<StarKnobs, 'rotation' | 'churn'>
+    readonly knobs: Pick<StarKnobs, 'rotation' | 'churn'> & SharedLoop
 }
 export interface StandingStar extends Pick<StarKnobs, SharedId> {
     // Degrees, 0–360 except tip; pivot runs against AnyStar's
