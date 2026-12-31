@@ -14,6 +14,7 @@ import { CALM_LOOP, LIVE_LOOP, SHUTTER, calmed, liveExposure, loopExposure, loop
 import { createFlow } from '../pulsar/flow'
 import { DEFAULT_PULSAR, flares, hasFlow, pulsarReach, seededColors, sweepOf, type PulsarSpec } from '../pulsar/spec'
 import { createStrokes } from '../pulsar/strokes'
+import { createTrail } from '../pulsar/trail'
 import type { FrameTiming } from '../registry'
 import { PLANETS } from '../values'
 
@@ -75,6 +76,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     // Paused views draw again once a build ends
     let redraws = 0
     let back = false
+    const trail = createTrail()
     type Bake = readonly { readonly meshes: readonly Mesh[], readonly target: RenderTarget }[]
     type BuildState = 'building' | 'ready' | 'failed'
     type Builds = WeakMap<WebGPURenderer, BuildState>
@@ -98,7 +100,10 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
             const seconds = clock.live ? clock.seconds : clock.phase
             const loop = clock.live && calm() ? CALM_LOOP : loopOf(spec.spin, LIVE_LOOP).seconds
             const rate = Math.abs(spec.spin)
-            return { exposure: liveExposure(spec, seconds), phase: fraction(seconds / loop), seconds, turn: seconds * spec.spin, rate, options: { calm: still, open: spec.shutter / SHUTTER, loop: LIVE_WRAP, back } }
+            const share = clock.live ? trail.value(back) : back ? -1 : 1
+            const wake = Math.abs(share)
+            const slowed = { ...spec, shutter: spec.shutter * wake }
+            return { exposure: liveExposure(slowed, seconds), phase: fraction(seconds / loop), seconds, turn: seconds * spec.spin, rate, options: { calm: still, open: slowed.shutter / SHUTTER, loop: LIVE_WRAP, back: share < 0, wake } }
         }
         const { loopSeconds: loop, frameSeconds: open } = timing
         const { turns } = loopOf(spec.spin, loop)
@@ -235,7 +240,14 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
             return -across / extent() / hertz()
         },
         // Its blurs and wakes lie behind the way it turns
-        pulse: (falls: boolean): void => { back = falls },
+        pulse: (falls: boolean): void => {
+            if (falls !== back) redraws += 1
+            back = falls
+        },
+        trail: {
+            step: (dt: number, pace: number, hand: boolean, settled: boolean): void => { if (trail.step(dt, pace, hand, settled, back)) redraws += 1 },
+            reset: (): void => { if (trail.reset()) redraws += 1 },
+        },
         phasePerQuad: () => -1 / extent() / hertz(),
         phasePerTurn: () => 1 / hertz(),
         spinsRigid: true,

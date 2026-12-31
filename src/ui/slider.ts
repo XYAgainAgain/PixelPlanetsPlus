@@ -1,7 +1,7 @@
 import { parseHex } from './color'
 import { GAS_FRAMES, KNOBS, isKnobName, knobPicture, type KnobLook } from './knobs'
 import { drawSprite, type Sprite } from './pixelArt'
-import type { StarPainter } from './starKnobs'
+import type { StarPainter } from './knobSet'
 
 const DEFAULT_LIGHT = 0xfff4d6
 // ms per loop of a strip at rate 1
@@ -12,13 +12,14 @@ const SMOOTH_FROM = 100
 
 const stillness = matchMedia('(prefers-reduced-motion: reduce)')
 const refreshers = new WeakMap<HTMLInputElement, () => void>()
+const teardowns = new WeakMap<Element, () => void>()
 
 /* Call after code sets a slider's value, min, max, or a data-* attribute its planet reads */
 export const refreshSlider = (input: HTMLInputElement): void => refreshers.get(input)?.()
 
 export interface StarWear {
     readonly colors: readonly number[]
-    // Handed in, so the drawings load with the star's code
+    // Handed in, so each set of drawings loads only when needed
     readonly knobs: Pick<typeof import('./starKnobs'), 'STRIPS' | 'starKnobPicture' | 'stripRate'> & { readonly STAR_KNOBS: Readonly<Record<string, StarPainter>> }
 }
 let star: StarWear | null = null
@@ -31,6 +32,17 @@ export const wearStar = (next: StarWear | null): void => {
 /* Does nothing once other knobs are on, so two cards can trade places in either order */
 export const takeOffStar = (knobs: StarWear['knobs'] | undefined): void => {
     if (star && star.knobs === knobs) wearStar(null)
+}
+/* fromStar turns the shown star's colors into the drawings' colors, in place of `colors` */
+type RingWear = StarWear & { readonly fromStar?: (colors: readonly number[]) => readonly number[] }
+const rings = new WeakMap<HTMLElement, RingWear>()
+/* For sliders in one ring's card, since each ring has other colors; null gives them back to the star or the planets */
+export const wearRing = (roots: Iterable<HTMLElement>, wear: RingWear | null): void => {
+    for (const root of roots) {
+        if (wear) rings.set(root, wear)
+        else rings.delete(root)
+        refreshSlider(root.querySelector('input')!)
+    }
 }
 
 // A new palette repaints every star knob, so only the ones near the screen pay for it.
@@ -48,12 +60,13 @@ const spin = (canvas: HTMLCanvasElement): Animation => {
     return turn
 }
 
-/* data-planet names the drawing, which data-light, data-variant, and data-seeded feed; data-star replaces it while a star is shown; data-center fills from 0. A refresh rereads all. */
+/* data-planet's drawing reads data-light, data-variant, and data-seeded. wearStar swaps in data-star's and wearRing data-ring's (or data-star's).
+   data-center fills from 0. A refresh rereads all. */
 export const setupSlider = (root: HTMLElement): void => {
     const input = root.querySelector<HTMLInputElement>('input[type="range"]')
     const name = root.dataset['planet']
     if (!input || refreshers.has(input)) return
-    const hasStar = 'star' in root.dataset
+    const hasStar = 'star' in root.dataset || 'ring' in root.dataset
     if (name === undefined ? !hasStar : !isKnobName(name)) throw new Error(`Unknown planet knob: ${name}`)
 
     const knob = document.createElement('span')
@@ -98,10 +111,13 @@ export const setupSlider = (root: HTMLElement): void => {
         const steps = span / Number(input.step || 1)
         if (steps <= 12) root.style.setProperty('--steps', String(steps))
 
-        const starName = root.dataset['star']
-        const paint = starName && star?.knobs.STAR_KNOBS[starName]
-        if (star && paint) {
-            const { colors, knobs: { STRIPS, starKnobPicture, stripRate } } = star
+        const ring = rings.get(root)
+        const wear = ring ?? star
+        const starName = ring ? root.dataset['ring'] ?? root.dataset['star'] : root.dataset['star']
+        const paint = starName && wear?.knobs.STAR_KNOBS[starName]
+        if (wear && paint) {
+            const { knobs: { STRIPS, starKnobPicture, stripRate } } = wear
+            const colors = star && ring?.fromStar ? ring.fromStar(star.colors) : wear.colors
             play(STRIPS.has(starName) ? stripRate(starName, value) : null)
             if (near) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => paint({ at, value, colors }))
             else if (!drawn.startsWith('star ')) {
@@ -142,19 +158,28 @@ export const setupSlider = (root: HTMLElement): void => {
         input.dispatchEvent(new Event('input', { bubbles: true }))
         input.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const onStillness = (): void => {
-        if (root.isConnected) refresh()
-        else stillness.removeEventListener('change', onStillness)
-    }
-    if (name === 'gas' || hasStar) stillness.addEventListener('change', onStillness)
+    if (name === 'gas' || hasStar) stillness.addEventListener('change', refresh)
     if (hasStar) {
         starSliders.add(refresh)
         enters.set(root, (now) => { near = now; refresh() })
         watcher?.observe(root)
     }
+    teardowns.set(root, () => {
+        refreshers.delete(input)
+        stillness.removeEventListener('change', refresh)
+        starSliders.delete(refresh)
+        enters.delete(root)
+        watcher?.unobserve(root)
+        play(null)
+    })
     refresh()
 }
 
 export const setupSliders = (scope: ParentNode): void => {
     for (const root of scope.querySelectorAll<HTMLElement>('.ui-slider')) setupSlider(root)
+}
+
+/* Call before a card with sliders is removed for good */
+export const teardownSliders = (scope: ParentNode): void => {
+    for (const root of scope.querySelectorAll('.ui-slider')) teardowns.get(root)?.()
 }

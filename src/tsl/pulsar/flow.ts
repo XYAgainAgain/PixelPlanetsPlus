@@ -26,7 +26,7 @@ export const createFlow = (u: PulsarUniforms) => {
     const eye = uniform(new Vector3(0, 0, EYE))
     const [throat, length, bold, detail] = [uniform(0.01), uniform(1), uniform(0), uniform(1)]
     const motion = {
-        flow: uniform(0), period: uniform(16, 'uint'), spin: uniform(0), salt: u.salt, detail, sweep: uniform(new Vector2(0, 1)), way: uniform(1), trail: uniform(1), blur: uniform(0),
+        flow: uniform(0), period: uniform(16, 'uint'), spin: uniform(0), salt: u.salt, detail, sweep: uniform(new Vector2(0, 1)), way: uniform(1), trail: uniform(1), wake: uniform(1), blur: uniform(0),
         rate: uniform(1), width: uniform(12), glow: uniform(0.5), pole: uniform(1), pulse: uniform(1), bold,
     }
     const shape = { star: u.star, ring: u.ring, tube: u.tube, throat, length }
@@ -130,7 +130,7 @@ export const createFlow = (u: PulsarUniforms) => {
             length.value = lengthOf(spec)
             bold.value = Math.min(1, Math.max(0, (BOLD - across) / BOLD * 0.7))
             detail.value = (0.3 + 0.7 * Math.min(1, across / FINE)) * spec.grain * 2
-            for (const key of ['flow', 'period', 'way', 'trail', 'blur', 'rate'] as const) motion[key].value = now[key]
+            for (const key of ['flow', 'period', 'way', 'trail', 'wake', 'blur', 'rate'] as const) motion[key].value = now[key]
             motion.sweep.value.set(...now.sweep)
             motion.spin.value = now.drift
             motion.width.value = spec.beamWidth

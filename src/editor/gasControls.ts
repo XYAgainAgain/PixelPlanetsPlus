@@ -8,6 +8,7 @@ import {
     type GasKey, type GasKnobs, type GasPaletteId, type GasPreset, type GasPresetName, type GasSection,
 } from '../tsl/planets/gasGiantSpec'
 import { $, amount, degrees, moveSlider, percent, showReadout } from './controls'
+import { createDresser } from './dresser'
 import { createSectionLock } from './sectionLock'
 
 const SLIDERS: readonly (readonly [string, Exclude<GasKey, 'poleSides'>, (value: number) => string])[] = [
@@ -54,6 +55,7 @@ export const setupGasControls = (options: GasControlsOptions): GasControls => {
         list.map((color) => typeof color === 'string' ? Color.fromHex(color).toHex() : color.toHex()).join()
     // The trailing three palette slots belong to the atmosphere layer.
     const gasColors = (): readonly Color[] => options.palette().colors().slice(0, GAS_PALETTES.sand.length)
+    const dresser = createDresser('Gas Giant', () => import('../ui/gasKnobs'), gasColors)
     const colorsOf = (): string => {
         const held = hex(gasColors())
         const named = (Object.keys(GAS_PALETTES) as GasPaletteId[]).find((id) => hex(GAS_PALETTES[id]) === held)
@@ -96,10 +98,12 @@ export const setupGasControls = (options: GasControlsOptions): GasControls => {
     const readouts = (): void => {
         const current = gas()
         for (const { input, key, show } of sliders) showReadout(input, show(current[key]))
+        dresser.refresh()
         selects()
     }
     const sync = (shown: boolean): void => {
         for (const section of sections) section.hidden = !shown
+        dresser.show(shown)
         if (!shown) return
         const current = gas()
         for (const { input, key } of sliders) moveSlider(input, current[key])

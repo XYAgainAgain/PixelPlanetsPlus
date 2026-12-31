@@ -167,21 +167,34 @@ export const lookOf = (name) => {
     return { seed, colors, ...split({ ...BASE, ...knobs }) }
 }
 
+/* Turns a second, spread like those of real pulsars. A separate roll, so it moves nothing else about a seed. */
+const seededSpin = (seed, slow) => {
+    const { next } = createRng(deriveSeed(seed, 72))
+    const [kind, at] = [next(), next()]
+    const between = (low, high, curve = 1) => low * (high / low) ** (at ** curve)
+    // Past about 60, the blurred cones hide the star, so few seeds go there
+    const hertz = slow ? between(0.1, 0.5) : kind < 0.71 ? between(0.5, 10) : kind < 0.97 ? between(10, 100, 2.2) : between(100, 760)
+    return hertzAt(spinPosition(hertz))
+}
+
 export const seededPulsarLook = (seed) => {
     const rng = createRng(deriveSeed(seed, 71)).next
     const spread = (amount) => (rng() * 2 - 1) * amount
-    // Its long-exposure cones hide the star, so it comes up less often
+    // A change to a weight gives most seeds another look
     const weight = (name) => name === 'Millisecond Pulsar' ? 0.4 : 1
     let pick = rng() * ROLLED.reduce((sum, name) => sum + weight(name), 0)
-    const picked = lookOf(ROLLED.find((name) => (pick -= weight(name)) < 0) ?? ROLLED[0])
+    const name = ROLLED.find((each) => (pick -= weight(each)) < 0) ?? ROLLED[0]
+    const picked = lookOf(name)
     const base = { ...picked.knobs, tip: picked.tip, roll: picked.roll }
     const within = (key, value, low = RANGES[key][0], high = RANGES[key][1]) =>
         snapKnob(key, Math.min(high, Math.max(low, value)))
+    // The spin rolls apart from the look, and the rolls after this one must stay in place
+    rng()
     const degrees = (value, low, high) => Math.min(high, Math.max(low, Math.round(value))) + 0
     const rolled = split({
         style: base.style,
         beams: 'cones',
-        spin: hertzAt(Math.min(SPIN_STEPS, Math.max(0, spinPosition(base.spin) + Math.round(spread(40))))),
+        spin: seededSpin(seed, name === 'Magnetar'),
         lean: within('lean', base.lean + Math.round(spread(10)), 8, 85),
         tip: degrees(base.tip + Math.round(spread(10)), -50, 55),
         roll: (Math.round(base.roll + spread(20)) + 360) % 360,

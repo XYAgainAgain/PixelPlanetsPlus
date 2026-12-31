@@ -337,6 +337,7 @@
                                 <div class="ui-slider" data-star="spin" data-planet="orbit">
                                     <input id="pulsar-spin" type="range" min="0" max="1000" step="1" value="239" autocomplete="off">
                                 </div>
+                                <p id="pulsar-spin-hint" class="ui-hint" hidden></p>
                             </div>
                             <div class="ui-field">
                                 <div class="ui-row">
@@ -792,7 +793,7 @@
                                     <button type="button" class="ui-tip" data-tip="banding" aria-label="About Banding">?</button>
                                     <output id="gas-banding-value" class="ui-readout" for="gas-banding">60%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="gas">
+                                <div class="ui-slider" data-star="banding" data-planet="gas">
                                     <input id="gas-banding" type="range" min="0" max="1" step="0.01" value="0.6" autocomplete="off">
                                 </div>
                             </div>
@@ -802,7 +803,7 @@
                                     <button type="button" class="ui-tip" data-tip="bands" aria-label="About Bands">?</button>
                                     <output id="gas-bands-value" class="ui-readout" for="gas-bands">10</output>
                                 </div>
-                                <div class="ui-slider" data-planet="gas">
+                                <div class="ui-slider" data-star="bands" data-planet="gas">
                                     <input id="gas-bands" type="range" min="2" max="24" step="1" value="10" autocomplete="off">
                                 </div>
                             </div>
@@ -812,7 +813,7 @@
                                     <button type="button" class="ui-tip" data-tip="bandEdges" aria-label="About Band Edges">?</button>
                                     <output id="gas-curl-value" class="ui-readout" for="gas-curl">55%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="clouds">
+                                <div class="ui-slider" data-star="curl" data-planet="clouds">
                                     <input id="gas-curl" type="range" min="0" max="1" step="0.01" value="0.55" autocomplete="off">
                                 </div>
                             </div>
@@ -822,7 +823,7 @@
                                     <button type="button" class="ui-tip" data-tip="swirls" aria-label="About Swirls">?</button>
                                     <output id="gas-swirls-value" class="ui-readout" for="gas-swirls">60%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="clouds">
+                                <div class="ui-slider" data-star="swirls" data-planet="clouds">
                                     <input id="gas-swirls" type="range" min="0" max="1" step="0.01" value="0.6" autocomplete="off">
                                 </div>
                             </div>
@@ -832,7 +833,7 @@
                                     <button type="button" class="ui-tip" data-tip="swirlSize" aria-label="About Swirl Size">?</button>
                                     <output id="gas-swirl-size-value" class="ui-readout" for="gas-swirl-size">100%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="clouds">
+                                <div class="ui-slider" data-star="swirl-size" data-planet="clouds">
                                     <input id="gas-swirl-size" type="range" min="0.3" max="2" step="0.05" value="1" autocomplete="off">
                                 </div>
                             </div>
@@ -842,7 +843,7 @@
                                     <button type="button" class="ui-tip" data-tip="streaks" aria-label="About Streaks">?</button>
                                     <output id="gas-streaks-value" class="ui-readout" for="gas-streaks">50%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="clouds">
+                                <div class="ui-slider" data-star="streaks" data-planet="clouds">
                                     <input id="gas-streaks" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
                                 </div>
                             </div>
@@ -852,7 +853,7 @@
                                     <button type="button" class="ui-tip" data-tip="contrast" aria-label="About Contrast">?</button>
                                     <output id="gas-contrast-value" class="ui-readout" for="gas-contrast">30%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="highlight">
+                                <div class="ui-slider" data-star="contrast" data-planet="highlight">
                                     <input id="gas-contrast" type="range" min="0" max="1" step="0.01" value="0.3" autocomplete="off">
                                 </div>
                             </div>
@@ -862,7 +863,7 @@
                                     <button type="button" class="ui-tip" data-tip="haze" aria-label="About Haze">?</button>
                                     <output id="gas-haze-value" class="ui-readout" for="gas-haze">None</output>
                                 </div>
-                                <div class="ui-slider" data-planet="nebula">
+                                <div class="ui-slider" data-star="haze" data-planet="nebula">
                                     <input id="gas-haze" type="range" min="0" max="1" step="0.01" value="0" autocomplete="off">
                                 </div>
                             </div>
@@ -884,7 +885,7 @@
                                     <button type="button" class="ui-tip" data-tip="greatStorm" aria-label="About Great Storm">?</button>
                                     <output id="gas-storm-value" class="ui-readout" for="gas-storm">25%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="lava">
+                                <div class="ui-slider" data-star="storm" data-planet="lava">
                                     <input id="gas-storm" type="range" min="0" max="1" step="0.01" value="0.25" autocomplete="off">
                                 </div>
                             </div>
@@ -894,7 +895,7 @@
                                     <button type="button" class="ui-tip" data-tip="stormLatitude" aria-label="About Storm Latitude">?</button>
                                     <output id="gas-storm-lat-value" class="ui-readout" for="gas-storm-lat">-30°</output>
                                 </div>
-                                <div class="ui-slider" data-planet="tilt" data-center>
+                                <div class="ui-slider" data-star="storm-lat" data-planet="tilt" data-center>
                                     <input id="gas-storm-lat" type="range" min="-60" max="60" step="1" value="-30" autocomplete="off">
                                 </div>
                             </div>
@@ -904,7 +905,7 @@
                                     <button type="button" class="ui-tip" data-tip="stormLongitude" aria-label="About Storm Longitude">?</button>
                                     <output id="gas-storm-lon-value" class="ui-readout" for="gas-storm-lon">-20°</output>
                                 </div>
-                                <div class="ui-slider" data-planet="orbit" data-center>
+                                <div class="ui-slider" data-star="storm-lon" data-planet="orbit" data-center>
                                     <input id="gas-storm-lon" type="range" min="-180" max="180" step="1" value="-20" autocomplete="off">
                                 </div>
                             </div>
@@ -914,7 +915,7 @@
                                     <button type="button" class="ui-tip" data-tip="smallStorms" aria-label="About Small Storms">?</button>
                                     <output id="gas-ovals-value" class="ui-readout" for="gas-ovals">20%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="lava">
+                                <div class="ui-slider" data-star="ovals" data-planet="lava">
                                     <input id="gas-ovals" type="range" min="0" max="1" step="0.01" value="0.2" autocomplete="off">
                                 </div>
                             </div>
@@ -924,7 +925,7 @@
                                     <button type="button" class="ui-tip" data-tip="polarCap" aria-label="About Polar Cap">?</button>
                                     <output id="gas-pole-value" class="ui-readout" for="gas-pole">None</output>
                                 </div>
-                                <div class="ui-slider" data-planet="globe">
+                                <div class="ui-slider" data-star="pole" data-planet="globe">
                                     <input id="gas-pole" type="range" min="0" max="1" step="0.01" value="0" autocomplete="off">
                                 </div>
                             </div>
@@ -1354,7 +1355,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringDistance" aria-label="About Distance">?</button>
                                             <output id="ring-distance-value" class="ui-readout" for="ring-distance"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="orbit">
+                                        <div class="ui-slider" data-ring="distance" data-planet="orbit">
                                             <input id="ring-distance" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1364,7 +1365,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringWidth" aria-label="About Width">?</button>
                                             <output id="ring-width-value" class="ui-readout" for="ring-width"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="orbit">
+                                        <div class="ui-slider" data-ring="width" data-planet="orbit">
                                             <input id="ring-width" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1374,7 +1375,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringThickness" aria-label="About Thickness">?</button>
                                             <output id="ring-thickness-value" class="ui-readout" for="ring-thickness"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="clouds">
+                                        <div class="ui-slider" data-ring="thickness" data-planet="clouds">
                                             <input id="ring-thickness" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1384,7 +1385,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringDensity" aria-label="About Density">?</button>
                                             <output id="ring-density-value" class="ui-readout" for="ring-density"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="nebula">
+                                        <div class="ui-slider" data-ring="density" data-planet="nebula">
                                             <input id="ring-density" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1394,7 +1395,7 @@
                                             <button type="button" class="ui-tip" id="ring-scale-tip" data-tip="ringScale" aria-label="About Scale">?</button>
                                             <output id="ring-scale-value" class="ui-readout" for="ring-scale"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="globe">
+                                        <div class="ui-slider" data-ring="scale-swirl" data-planet="globe">
                                             <input id="ring-scale" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1404,7 +1405,7 @@
                                             <button type="button" class="ui-tip" id="ring-detail-tip" data-tip="ringDetail" aria-label="About Detail">?</button>
                                             <output id="ring-detail-value" class="ui-readout" for="ring-detail"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="lava">
+                                        <div class="ui-slider" data-ring="detail-edge" data-planet="lava">
                                             <input id="ring-detail" type="range" min="0" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1414,7 +1415,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringShape" aria-label="About Shape">?</button>
                                             <output id="ring-shape-value" class="ui-readout" for="ring-shape"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="globe">
+                                        <div class="ui-slider" data-ring="shape" data-planet="globe">
                                             <input id="ring-shape" type="range" min="0" max="100" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1424,7 +1425,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringSpeed" aria-label="About Rotation">?</button>
                                             <output id="ring-speed-value" class="ui-readout" for="ring-speed"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="tilt" data-center>
+                                        <div class="ui-slider" data-ring="speed" data-planet="tilt" data-center>
                                             <input id="ring-speed" type="range" min="-1000" max="1000" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1439,7 +1440,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringCardRoll" aria-label="About Ring Roll">?</button>
                                             <output id="ring-card-roll-value" class="ui-readout" for="ring-card-roll"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="ring-roll">
+                                        <div class="ui-slider" data-ring="roll" data-planet="ring-roll">
                                             <input id="ring-card-roll" type="range" min="0" max="360" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>
@@ -1449,7 +1450,7 @@
                                             <button type="button" class="ui-tip" data-tip="ringCardPitch" aria-label="About Ring Pitch">?</button>
                                             <output id="ring-card-pitch-value" class="ui-readout" for="ring-card-pitch"></output>
                                         </div>
-                                        <div class="ui-slider" data-planet="ring-pitch" data-center>
+                                        <div class="ui-slider" data-ring="pitch" data-planet="ring-pitch" data-center>
                                             <input id="ring-card-pitch" type="range" min="-90" max="90" step="1" value="0" autocomplete="off">
                                         </div>
                                     </div>

@@ -97,6 +97,8 @@ export interface PlanetRuntime {
     phasePerSecond?: () => number
     /* For what runs one way whatever the Rotation: whether the phase falls, and a phase to move it alone. Stills and exports pass 0. */
     pulse?: (falls: boolean, drift: number) => void
+    /* What trails behind a turn. `step` runs once a live frame, and pulsar/trail.ts has its terms. `reset` drops one that no release will end. */
+    trail?: { readonly step: (dt: number, pace: number, hand: boolean, settled: boolean) => void, readonly reset: () => void }
     /* Phase of one turn about the spin axis (Pivot degrees on a star); absent on a body that turns in the picture plane */
     phasePerTurn?: () => number
     /* `spin` is the trackball's turn about the axis in degrees. Present with phasePerTurn. */
@@ -165,6 +167,7 @@ interface CreatedPlanet<U> {
     aimRing?: (knobs: PlanetKnobs) => void
     ringDepth?: UF
     pulse?: PlanetRuntime['pulse']
+    trail?: PlanetRuntime['trail']
     onKnobs?: (knobs: PlanetKnobs) => void
     paletteForSeed?: (seed: number) => Color[]
     onLights?: (lights: readonly LightSource[]) => void
@@ -459,6 +462,7 @@ const runtime = <U extends CommonUniforms>(
         phaseRate: created.phaseRate ?? 1,
         ...(created.phasePerSecond && { phasePerSecond: created.phasePerSecond }),
         ...(created.pulse && { pulse: created.pulse }),
+        ...(created.trail && { trail: created.trail }),
         ...(!created.turns && {
             phasePerTurn: created.phasePerTurn ?? (() => stillSpan(typeOf(metadata))),
             spinPhase: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => {

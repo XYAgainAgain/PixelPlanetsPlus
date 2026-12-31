@@ -3,8 +3,8 @@ import { LOOKS, LOOK_PARTS, PART_KINDS, type LookPart } from '../tsl/deadStar/lo
 import { PRESETS } from '../tsl/deadStar/presets'
 import { readoutOf } from '../tsl/deadStar/readout'
 import { KINDS, KNOBS, type KindId } from '../tsl/deadStar/spec'
-import { setDescribed } from '../ui/dom'
 import { $, amount, percent } from './controls'
+import { warnOfFlashes } from './flashWarning'
 import { READ, createStarCards, nameField, type StarCards, type StarCardsOptions } from './starCards'
 
 const READ_DEAD: Record<HeldId, (value: number) => string> = {
@@ -48,14 +48,6 @@ export const setupDeadControls = (options: StarCardsOptions<RingedChoice>): Star
         $('dead-erupt-hint').textContent = ERUPT_HINTS[kind]
     })
 
-    const still = matchMedia('(prefers-reduced-motion: reduce)')
-    const quakesHint = $('dead-quakes-hint')
-    quakesHint.hidden = false
-    setDescribed($('dead-quakes'), quakesHint.id, true)
-    const showStill = (): void => {
-        quakesHint.textContent = `⚠ Flash warning!${still.matches ? ' Your reduced motion setting stops these here, but exports still show them.' : ''}`
-    }
-    still.addEventListener('change', showStill)
-    showStill()
+    warnOfFlashes('dead-quakes', 'Your reduced motion setting stops these here, but exports still show them.')
     return finish([['star', 'sec-dead'], ['corona', 'sec-glow']], () => import('../ui/deadKnobs'))
 }

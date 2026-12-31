@@ -144,6 +144,29 @@ describe('stage gestures', () => {
         expect([calls.commits, calls.rests]).toEqual([1, 0])
     })
 
+    it('reads one steady pace from a steady hand at any frame rate, and none once it stops', () => {
+        for (const rate of [60, 144, 240]) for (const updates of [30, 125]) {
+            const { gestures, fire, body } = stage()
+            body.held = true
+            fire('pointerdown', 0.2, 0.5, 0)
+            const paces: number[] = []
+            let moves = 0
+            for (let frame = 1; frame < rate * 1.5; frame += 1) {
+                const now = frame / rate
+                while ((moves + 1) / updates <= Math.min(now, 1)) {
+                    moves += 1
+                    fire('pointermove', 0.2 + moves / updates * 0.3, 0.5, moves / updates * 1000)
+                }
+                gestures.advance(1 / rate)
+                paces.push(gestures.turnPace())
+            }
+            const steady = paces.slice(Math.ceil(rate * 0.2), rate - 1)
+            expect(steady[0]).not.toBe(0)
+            for (const pace of steady) expect(pace / steady[0]!).toBeCloseTo(1, 1)
+            expect(paces.slice(Math.ceil(rate * 1.15)).every((pace) => pace === 0)).toBe(true)
+        }
+    })
+
     it('keeps the pose a slow or braking hand leaves, and coasts from a fast one', () => {
         // Quad widths moved in each 16 ms frame
         const release = (frames: number[]): boolean => {

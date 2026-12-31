@@ -83,7 +83,7 @@ const stillMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const PALETTE_LOCKS: readonly PlanetTypeId[] = ['evaporite', 'fungal', 'legacyStar']
 
 // deadStar mirrors Lucy's seed in tsl/deadStar/presets.ts
-const OPENING_SEEDS: Partial<Record<PlanetTypeId, number>> = { gasGiant1: 69420, star: 6942069, deadStar: 21, fungal: 6942069 }
+const OPENING_SEEDS: Partial<Record<PlanetTypeId, number>> = { gasGiant1: 69420, pulsar: 69420, star: 6942069, deadStar: 21, fungal: 6942069 }
 const OPENING_PRESETS: Partial<Record<PlanetTypeId, string>> = { deadStar: 'lucy' }
 const openingSeed = (type: PlanetTypeId): number => OPENING_SEEDS[type] ?? 1
 const START_WORLD: SharedWorld = {
@@ -534,6 +534,7 @@ async function init(): Promise<LinkSource> {
     const phaseSpeed = (): number => planet.phasePerSecond ? STANDING_SPEED : speed
     // Godot's seconds, wrapped at PHASE_WRAP to stay precise in float math
     let phase = 0
+    let trailing: PlanetRuntime | null = null
     // 0 under a hand, 1 at Rotation's full pace
     let freed = 1
     // The latest live spin or composer edit, which framed links and stills carry
@@ -576,12 +577,14 @@ async function init(): Promise<LinkSource> {
     /* The caller sets the knobs next */
     const cancelTurn = (): void => {
         gestures.cancel()
+        planet.trail?.reset()
         turning = null
         syncTilt()
     }
     const endTurn = (): void => {
         const turned = gestures.held() === 'spin' || gestures.coasting()
         gestures.cancel()
+        planet.trail?.reset()
         if (turned) restBody()
     }
 
@@ -765,11 +768,20 @@ async function init(): Promise<LinkSource> {
         freed = held === 'spin' ? 0 : freed > 0.999 ? 1 : 1 - (1 - freed) * Math.exp(-dt / COAST)
         // Negated from Godot's, so a right drag moves the surface right.
         const rate = planet.phasePerSecond?.() ?? -speed / 0.1 * planet.phaseRate * freed
+        const before = phase
         // Rounded at rest, so a paused planet and its link match.
         phase = rate === 0 && held === null && !gestures.coasting() ? linkPhase() : (phase + dt * rate + PHASE_WRAP) % PHASE_WRAP
         gestures.advance(dt)
         // The rest of Rotation 0.1's pace, so a pulse neither speeds up nor slows with the turn
         planet.pulse?.(speed > 0, stillMotion.matches ? 0 : dt * (planet.phaseRate - Math.abs(rate)))
+        // A cached planet can come back with the trail of an old drag
+        if (trailing !== planet) planet.trail?.reset()
+        trailing = planet
+        if (planet.trail && dt > 0) {
+            const moved = (phase - before + 1.5 * PHASE_WRAP) % PHASE_WRAP - PHASE_WRAP / 2
+            const pace = held === 'spin' ? gestures.turnPace() : moved / dt
+            planet.trail.step(dt, pace / (Math.abs(speed / 0.1) || 1), held === 'spin' || gestures.coasting(), speed === 0 || freed === 1)
+        }
         stageZoom.advance(dt)
         planet.star?.advance(dt, gestures.pace())
         planet.updateTime(phase)

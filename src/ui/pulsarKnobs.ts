@@ -1,6 +1,6 @@
 import { clamp } from './color'
-import { bayer, createSprite, outline, setCell, type Sprite } from './pixelArt'
-import { BIG, INK, TAU, buildStrip, paintCells, smoothAt, type StarKnobLook, type StarPainter } from './starKnobs'
+import { BIG, INK, TAU, band, createKnobSet, paintCells, putInner, sixteenths, whole, type Draw as KnobDraw } from './knobSet'
+import { bayer, setCell, type Sprite } from './pixelArt'
 
 const RADIAN = Math.PI / 180
 
@@ -16,20 +16,7 @@ const pulsarPalette = (colors: readonly number[]) => {
 }
 type Palette = ReturnType<typeof pulsarPalette>
 
-interface Scene {
-    readonly sprite: Sprite
-    readonly p: Palette
-    /* The slider through the knob's step: 0–1 unless the step is whole */
-    readonly t: number
-    readonly phase: number
-}
-type Draw = (scene: Scene) => void
-
-const band = (stops: readonly number[], level: number, dither: number): number => {
-    const scaled = clamp(level, 0, 1) * (stops.length - 1)
-    const base = Math.floor(scaled)
-    return stops[base + (scaled - base > dither ? 1 : 0)]
-}
+type Draw = KnobDraw<Palette>
 
 const ease = (value: number): number => {
     const t = clamp(value, 0, 1)
@@ -39,10 +26,6 @@ const ease = (value: number): number => {
 const wrapAngle = (angle: number): number => {
     const wrapped = (angle + Math.PI) % TAU
     return wrapped < 0 ? wrapped + Math.PI : wrapped - Math.PI
-}
-
-const putInner = (sprite: Sprite, x: number, y: number, color: number): void => {
-    if (x >= 1 && y >= 1 && x < sprite.width - 1 && y < sprite.height - 1) setCell(sprite, Math.floor(x), Math.floor(y), color)
 }
 
 /* Runs from one distance to another along an angle through (cx, cy) */
@@ -506,19 +489,12 @@ const wobbleSpeed: Draw = ({ sprite, p, t: speed, phase }) => {
     paintBall(sprite, p, 1.85, 0.25)
 }
 
-type Step = (look: StarKnobLook) => number
-const whole = (min: number, max: number): Step => ({ value }) => clamp(Math.round(value), min, max)
-const sixteenths = (from: number): Step => ({ at }) => Math.round(clamp((at - from) / (1 - from), 0, 1) * 16) / 16
-
-interface Knob {
-    readonly draw: Draw
-    /* All that a drawing learns about the slider, and so its key in starKnobPicture */
-    readonly step?: Step
-    /* 21 where one row or column has to run through the middle */
-    readonly size?: number
-    readonly strip?: boolean
+const rateOf = (name: string, value: number): number => {
+    if (name === 'spin') return 0.36 * 255 ** (value / 1000)
+    if (name === 'pulse') return value > 0 ? 2.6 : 0
+    return value * 1.4
 }
-const KNOBS: Readonly<Record<string, Knob>> = {
+export const { STAR_KNOBS, STRIPS, stripRate, starKnobPicture } = createKnobSet(pulsarPalette, {
     spin: { draw: spin, step: sixteenths(0.42), strip: true },
     lean: { draw: lean, step: whole(0, 90), size: 21 },
     radius: { draw: radius },
@@ -538,28 +514,4 @@ const KNOBS: Readonly<Record<string, Knob>> = {
     glow: { draw: glow },
     wobble: { draw: wobble },
     'wobble-speed': { draw: wobbleSpeed, step: ({ value }) => clamp(Math.ceil(value), 0, 3), strip: true },
-}
-const stepOf = ({ step }: Knob, look: StarKnobLook): number => step ? step(look) : smoothAt(look.at)
-
-const painterOf = (knob: Knob): StarPainter => (look) => {
-    const { draw, size = BIG, strip } = knob
-    const [p, t] = [pulsarPalette(look.colors), stepOf(knob, look)]
-    const paintFrame = (phase: number): Sprite => {
-        const sprite = createSprite(size)
-        draw({ sprite, p, t, phase })
-        return outline(sprite, INK)
-    }
-    return strip ? buildStrip(size, paintFrame) : paintFrame(0)
-}
-
-export const STAR_KNOBS: Readonly<Record<string, StarPainter>> = Object.fromEntries(Object.entries(KNOBS).map(([name, knob]) => [name, painterOf(knob)]))
-export const STRIPS: ReadonlySet<string> = new Set(Object.keys(KNOBS).filter((name) => KNOBS[name].strip))
-
-/* Loops per STRIP_TIME in slider.ts */
-export const stripRate = (name: string, value: number): number => {
-    if (name === 'spin') return 0.36 * 255 ** (value / 1000)
-    if (name === 'pulse') return value > 0 ? 2.6 : 0
-    return value * 1.4
-}
-
-export const starKnobPicture = (name: string, look: StarKnobLook): string => `${stepOf(KNOBS[name], look)}|${look.colors.join()}`
+}, rateOf)

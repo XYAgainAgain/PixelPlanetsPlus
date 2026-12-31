@@ -4,6 +4,7 @@ import { LIVE_EXPOSURE, MOST_SAMPLES, exposureOf, liveExposure, loopExposure, lo
 import {
     COLOR_SETS, DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, SLOTS, STYLE_IDS, hertzAt, lookOf, randomScheme, seededColors, seededPulsar, snapKnob, spinPosition, UPRIGHT,
 } from './spec'
+import { createTrail } from './trail'
 
 const HEX = /^#[0-9a-f]{6}$/
 const POSED = { ...DEFAULT_PULSAR, ...UPRIGHT, tip: 22 }
@@ -83,6 +84,36 @@ describe('pulsar motion', () => {
         }
     })
 
+    it('trails behind the way a hand turns it, through no trail at all, and changes sides at once under Rotation alone', () => {
+        const trail = createTrail()
+        const run = (frames: number, pace: number, hand: boolean, settled = true) => Array.from({ length: frames }, () => {
+            trail.step(1 / 60, pace, hand, settled, true)
+            return trail.value(true)
+        })
+        expect(trail.step(1 / 60, 1, false, true, false)).toBe(false)
+        expect([trail.value(false), trail.value(true)]).toEqual([1, -1])
+        const held = run(60, 0, true, false)
+        expect(held.at(-1)).toBe(0)
+        for (const [i, share] of held.entries()) expect(share).toBeGreaterThanOrEqual(held[i - 1] ?? -1)
+        expect(run(60, 0.8, true, false).at(-1)).toBeCloseTo(0.8, 3)
+        const back = [...run(5, -0.4, false, false), ...run(60, -1, false)]
+        for (const [i, share] of back.entries()) expect(Math.abs(share - (back[i - 1] ?? 0.8))).toBeLessThan(0.35)
+        expect([trail.value(true), trail.value(false)]).toEqual([-1, 1])
+        run(3, 1, true, false)
+        expect(trail.reset()).toBe(true)
+        expect(trail.value(true)).toBe(-1)
+        expect(trail.step(1 / 60, -0.2, false, false, true)).toBe(false)
+    })
+
+    it('shows the same swooshes on both sides of a turn that stops', () => {
+        const spec = { ...lookOf('NJ12').knobs, seed: 12 }
+        for (const back of [false, true]) {
+            const now = flowAt(spec, 7.3, 7.3 * spec.spin, spec.spin, { open: 0, back, wake: 0 })
+            expect(now.blur).toBe(0)
+            expect(now.bursts.every(({ light }) => light === 0)).toBe(true)
+        }
+    })
+
     it('samples an exposure by the turn it spans, up to a whole turn that holds still', () => {
         expect(exposureOf(POSED, 0.3, 1 / 60).samples).toBe(1)
         expect(exposureOf(POSED, 0.3, 1 / 12).samples).toBe(3)
@@ -122,6 +153,16 @@ describe('pulsar settings', () => {
             for (const key of NUMBER_KNOBS) expect(snapKnob(key, knobs[key])).toBe(knobs[key])
         }
         for (const { colors } of Object.values(COLOR_SETS)) expect(colors).toHaveLength(SLOTS.length)
+    })
+
+    it('spins seeds like real pulsars: mostly slow, some fast, and a few near the record', () => {
+        const spins = Array.from({ length: 4000 }, (_, seed) => seededPulsar(seed).spin)
+        const share = (low: number, high: number) => spins.filter((spin) => spin >= low && spin < high).length / spins.length
+        expect(share(0.5, 10)).toBeGreaterThan(0.5)
+        expect(share(10, 100)).toBeGreaterThan(0.15)
+        expect(share(100, 1500)).toBeGreaterThan(0.01)
+        expect(share(60, 1500)).toBeLessThan(0.08)
+        expect(Math.max(...spins)).toBeLessThan(800)
     })
 
     it('picks seeded colors the same way Random Palette does', () => {

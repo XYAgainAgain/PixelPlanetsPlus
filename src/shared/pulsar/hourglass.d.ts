@@ -57,6 +57,8 @@ export declare const hourglass: (shape: Pick<Shape, 'star' | 'tube'> & { throat:
         sweep: Node<'vec2'>
         way: Scalar
         trail: Scalar
+        /* 1 by default */
+        wake?: Scalar
         blur: Scalar
         /* The knobs `beamWidth` and `glow` */
         width: Scalar

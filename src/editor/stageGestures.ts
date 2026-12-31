@@ -58,6 +58,8 @@ export interface StageGestures {
     readonly advance: (dt: number) => void
     /* Body radii/s, y down */
     readonly pace: () => Pace
+    /* Phase units/s of a hand on the body, held between its moves until it stops */
+    readonly turnPace: () => number
     /* Ends a coast, ease included, without writing the pose */
     readonly stopSpin: () => void
     /* Ends every drag, pinch, and flick without settling the pose or writing the address */
@@ -87,6 +89,8 @@ const TAP_PX = 28
 const SETTLE = 0.5
 // Seconds without a move until a held body counts as still
 const PARKED = 0.11
+// Seconds that a hand's pace holds past its last move: at least this, and longer where its moves come farther apart
+const BETWEEN_MOVES = 0.04
 // Body radii/s
 const FASTEST_PACE = 10.5
 const STILL: Pace = [0, 0]
@@ -130,6 +134,9 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     let lastScreen: ScreenPoint = { x: 0, y: 0 }
     // For a body that only spins; momentum is in phase units/s
     const phaseFlick = createFlick()
+    // In phase units, for turnPace
+    const turnFlick = createFlick()
+    let moveGap = 0
     let momentum = 0
     // Phase units/s, which a lock that lands mid-coast carries on
     let turnRate = 0
@@ -314,6 +321,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         else {
             const dPhase = posed ?? planet.dragPhase(from, to)
             host.turnPhase(dPhase)
+            turnFlick.move(dPhase, 0, now)
             const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
             const disc = host.turnsAsDisc()
             if (disc ? Math.hypot(mid.x - 0.5, mid.y - 0.5) >= DISC_HUB : host.poseHeld()) {
@@ -326,6 +334,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         if (planet.solid || posed !== null) poseFlick.move(dx / radius, dy / radius, now)
         const [x, y] = host.poseHeld() ? alongSpin(thrown) : [dx / radius, dy / radius]
         const seconds = Math.max(0.001, now - movedAt)
+        moveGap = seconds
         handPace = blendPace(seconds > PARKED ? STILL : handPace, [x / seconds, y / seconds])
         movedAt = now
         parked = 0
@@ -339,6 +348,8 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         handPace = STILL
         movedAt = timeStamp / 1000
         phaseFlick.begin(timeStamp / 1000)
+        turnFlick.begin(timeStamp / 1000)
+        moveGap = 0
         poseFlick.begin(timeStamp / 1000)
         stopCoast()
     }
@@ -563,6 +574,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             if (thrown()) return [spin[0] / radius, spin[1] / radius]
             return mode === 'spin' && parked <= PARKED ? handPace : STILL
         },
+        turnPace: () => mode === 'spin' && parked <= Math.min(PARKED, Math.max(BETWEEN_MOVES, 2 * moveGap)) ? turnFlick.pace()[0] : 0,
         stopSpin: stopCoast,
         cancel: () => {
             for (const id of touches.keys()) {

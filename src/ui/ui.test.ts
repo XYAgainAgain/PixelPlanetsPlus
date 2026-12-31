@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { fromHsv, parseHex, toHex, toHsv } from './color'
+import * as gasKnobs from './gasKnobs'
 import { settleNumber } from './numberField'
+import { STRIP_FRAMES } from './knobSet'
 import * as pulsarKnobs from './pulsarKnobs'
+import * as ringKnobs from './ringKnobs'
 import * as starKnobs from './starKnobs'
 
 describe('color picker math', () => {
@@ -39,13 +42,13 @@ describe('settleNumber', () => {
     })
 })
 
-it('draws every star and pulsar knob in its colors, and repaints it when they change', () => {
+it('draws every star, pulsar, Gas Giant, and ring knob in its colors, and repaints it when they change', () => {
     const sun = [0xffffff, 0xfff7be, 0xffe168, 0xffbb36, 0xee8329, 0xae5035, 0x5d2c42, 0xffea90, 0xffa73e, 0xc44d3b, 0xff8b52, 0xd04b36]
     const blue = sun.map((color) => color >> 8 | (color & 0xff) << 16)
-    for (const { STAR_KNOBS, STRIPS, starKnobPicture } of [starKnobs, pulsarKnobs]) for (const [name, paint] of Object.entries(STAR_KNOBS)) for (const [at, value] of [[0, 0], [0.5, 3], [1, 6]] as const) {
+    for (const { STAR_KNOBS, STRIPS, starKnobPicture } of [starKnobs, pulsarKnobs, gasKnobs, ringKnobs]) for (const [name, paint] of Object.entries(STAR_KNOBS)) for (const [at, value] of [[0, 0], [0.5, 3], [1, 6]] as const) {
         const { width, height, cells } = paint({ at, value, colors: sun })
         expect([18, 21, 22], name).toContain(height)
-        expect(width, name).toBe(height * (STRIPS.has(name) ? starKnobs.STRIP_FRAMES : 1))
+        expect(width, name).toBe(height * (STRIPS.has(name) ? STRIP_FRAMES : 1))
         expect(cells.every((color) => color >= -1 && color <= 0xffffff), name).toBe(true)
         expect(paint({ at, value, colors: blue }).cells, name).not.toEqual(cells)
         expect(starKnobPicture(name, { at, value, colors: blue })).not.toBe(starKnobPicture(name, { at, value, colors: sun }))

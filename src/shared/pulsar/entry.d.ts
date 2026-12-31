@@ -36,6 +36,8 @@ export interface FlowOptions {
     readonly loop?: number
     /* The clock runs backward, so every blur and wake lies on the other side */
     readonly back?: boolean
+    /* 0–1, for a hand that slows the star: at 0, nothing trails, and the two sides of `back` look the same. Scale `open` with it. */
+    readonly wake?: number
 }
 export interface Flowing {
     // The upper beam's heading now, x and z, a unit vector. Also the ball's z axis.
@@ -44,6 +46,7 @@ export interface Flowing {
     way: number
     // The way that things visibly turn: `way`, or its opposite on a backward clock. Blurs and wakes lie behind it.
     trail: number
+    wake: number
     // Radians that the star turns while the frame is open, up to a whole turn, and in a second
     blur: number
     rate: number

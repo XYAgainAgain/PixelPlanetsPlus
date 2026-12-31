@@ -4,10 +4,10 @@ import {
     BEAMS, COLOR_SETS, LOOK_NAMES, SHUTTER_STEPS, STYLES, flares, hertzAt, lookOf, samePulsar, seededColors, seededPulsarLook, showHertz, snapKnob, spinPosition, stepHertz,
     type BeamId, type ColorSetId, type LookName, type NumberKnob, type PulsarKnobs, type PulsarLook, type StyleId,
 } from '../tsl/pulsar/spec'
-import { parseHex } from '../ui/color'
 import { setAvailable } from '../ui/hint'
-import { takeOffStar, wearStar, type StarWear } from '../ui/slider'
 import { $, amount, degrees, moveSlider, percent, showReadout } from './controls'
+import { createDresser } from './dresser'
+import { warnOfFlashes } from './flashWarning'
 import { createSectionLock } from './sectionLock'
 
 const ARROWS: Readonly<Record<string, 1 | -1>> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }
@@ -75,32 +75,7 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
     }, sections.slice(1))
     const reset = $<HTMLButtonElement>('pulsar-look-reset')
 
-    let drawings: StarWear['knobs'] | undefined
-    let loading = false
-    let worn = ''
-    const wear = (): void => {
-        const colors = options.palette().colors().map((color) => color.toHex())
-        if (!drawings || worn === colors.join()) return
-        worn = colors.join()
-        wearStar({ colors: colors.map((color) => parseHex(color)!), knobs: drawings })
-    }
-    const dress = (shown: boolean): void => {
-        if (!shown) {
-            takeOffStar(drawings)
-            worn = ''
-        } else if (drawings) wear()
-        else if (!loading) {
-            loading = true
-            void import('../ui/pulsarKnobs').then((loaded) => {
-                drawings = loaded
-                if (!sections[0]!.hidden) wear()
-            }, (error: unknown) => {
-                loading = false
-                console.error('The pulsar\'s slider knobs did not load.', error)
-            })
-        }
-    }
-
+    const dresser = createDresser('pulsar', () => import('../ui/pulsarKnobs'), () => options.palette().colors())
     const seededLook = () => ({ seed: options.seed(), ...seededPulsarLook(options.seed()), colors: seededColors(options.seed()) })
 
     const selects = (): void => {
@@ -119,7 +94,7 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
     }
     const sync = (shown: boolean): void => {
         for (const section of sections) section.hidden = !shown
-        dress(shown)
+        dresser.show(shown)
         if (!shown) return
         const knobs = options.knobs()
         for (const { input, key } of sliders) moveSlider(input, knobs[key])
@@ -158,6 +133,7 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
         event.preventDefault()
         change({ spin: stepHertz(options.knobs().spin, way) }, true)
     })
+    warnOfFlashes('pulsar-spin', 'Your reduced motion setting slows this right down here, but exports still play the full speed.')
     style.addEventListener('change', () => { change({ style: style.value as StyleId }, true) })
     beams.addEventListener('change', () => { change({ beams: beams.value as BeamId }, true) })
     look.addEventListener('change', () => {
@@ -181,7 +157,7 @@ export const setupPulsarControls = (options: PulsarControlsOptions): PulsarContr
         sync,
         refresh: () => {
             if (sections[0]!.hidden) return
-            wear()
+            dresser.refresh()
             selects()
         },
         locked: () => lock.locked(),

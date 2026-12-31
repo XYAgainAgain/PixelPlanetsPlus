@@ -20,6 +20,8 @@ const SWAY_RATE = 0.04
 const ROOMY = 16
 // Seconds, for a clock that never has to close
 const LONG = 1000
+// The wake below which the swooshes fade, so that they are dark where they change sides
+const FAINT = 0.2
 
 const degrees = (radians) => Math.round(radians * 180 / Math.PI * 1e5) / 1e5
 
@@ -28,7 +30,7 @@ export const specOf = ({ look, settings: { seed, lean, beamWidth, ...rest } }) =
 })
 export const groupAngles = ({ pose }) => [pose.tip, 0, -pose.tilt]
 
-export const flowAt = (spec, seconds, turn, rate, { calm = false, open = LIVE_EXPOSURE, loop, back = false } = {}) => {
+export const flowAt = (spec, seconds, turn, rate, { calm = false, open = LIVE_EXPOSURE, loop, back = false, wake = 1 } = {}) => {
     const { seed, wobble, wobbleSpeed } = spec
     const way = spec.spin < 0 ? -1 : 1
     const heading = TAU * turn
@@ -37,12 +39,12 @@ export const flowAt = (spec, seconds, turn, rate, { calm = false, open = LIVE_EX
     const laps = Math.max(1, Math.round(BOLTS * span))
     const lap = seconds / span * laps
     return {
-        sweep: [-Math.sin(heading), Math.cos(heading)], way, trail: back ? -way : way, blur: TAU * Math.min(1, rate * open), rate: TAU * rate,
+        sweep: [-Math.sin(heading), Math.cos(heading)], way, trail: back ? -way : way, wake, blur: TAU * Math.min(1, rate * open), rate: TAU * rate,
         flow: fraction(seconds / span) * period, period,
         // The field's lines drift; only the star, the beams, and the arcs turn at full speed
         drift: way * TAU * fraction(seconds * closing(DRIFT, loop)),
         bolts: { phase: fraction(lap), seed: deriveSeed(seed, 800 + (Math.floor(lap) % laps & 0xff)) },
-        bursts: calm ? [] : burstsAt(seconds, turn, { ...spec, spin: way * rate }, loop, back),
+        bursts: calm ? [] : burstsAt(seconds, turn, { ...spec, spin: way * rate }, loop, back).map((burst) => (wake < FAINT ? { ...burst, light: burst.light * wake / FAINT } : burst)),
         // In a small field, a full wobble would tear the funnels apart
         wave: wobbleAt(seconds, wallOf(spec), seed, { strength: wobble * Math.min(1, wallOf(spec) / ROOMY), speed: wobbleSpeed }, { calm, loop }),
         sway: calm ? 0 : SWAY * Math.sin(TAU * fraction(seconds * closing(SWAY_RATE, loop))),

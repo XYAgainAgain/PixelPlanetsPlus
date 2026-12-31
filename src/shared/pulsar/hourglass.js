@@ -110,7 +110,7 @@ export const hourglass = ({ star, tube, throat, length: reach }, bend) => {
     const shift = positionGeometry.z.mul(7.0)
     return {
         place, point,
-        light: (eye, { flow, period, spin, salt, detail, sweep, way: turning, trail, blur, width, glow, pole, pulse, bold }) => {
+        light: (eye, { flow, period, spin, salt, detail, sweep, way: turning, trail, wake = float(1.0), blur, width, glow, pole, pulse, bold }) => {
             const up = along.x.toVar()
             // Broad enough for the vertex stage, which saves half the cost up close
             const waves = varying(Fn(() => swingIn(vec3(turned(way, at.mul(SWIRL).mul(turning).sub(spin.mul(4.0))).mul(shell.mul(2.7)).add(shift), at.mul(2.0).sub(flow.mul(0.5))), salt, period.div(uint(2))))())
@@ -136,7 +136,9 @@ export const hourglass = ({ star, tube, throat, length: reach }, bend) => {
             const past = max(lag.sub(blur), 0.0).toVar()
             const swept = exp(past.div(wide).mul(past.div(wide)).mul(-0.5)).mul(float(1.0).sub(clamp(lag.div(blur.max(wide)), 0.0, 1.0).mul(0.45)))
             const seam = float(1.0).sub(smoothstep(2.4, 3.1, lag))
-            const beam = smoothstep(wide.mul(-1.3), wide.mul(0.7), lag).mul(swept.add(exp(past.mul(-1.4)).mul(0.22))).mul(seam)
+            const trailing = smoothstep(wide.mul(-1.3), wide.mul(0.7), lag).mul(swept.add(exp(past.mul(-1.4)).mul(0.22))).mul(seam)
+            // Symmetric with no wake, so that the beam matches on both sides of a turn that stops
+            const beam = mix(trailing, exp(lag.div(wide).mul(lag.div(wide)).mul(-1.39)).mul(0.75), wake.oneMinus())
             // Past half a turn a frame, there is no front left to see
             const lobe = mix(beam, 1.0, smoothstep(2.0, 5.0, blur))
             // The same light over a wider sweep is thinner, so every frame rate looks equally bright

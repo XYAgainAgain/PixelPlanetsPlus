@@ -1,6 +1,7 @@
 import { clamp } from './color'
 import { bayer, createSprite, fbm, outline, paintDisc, setCell } from './pixelArt'
-import { BIG, INK, RADIUS, SIZE, STAR_KNOBS as SHARED, TAU, heatColor, paintCells, paletteOf, smoothAt, type StarPainter } from './starKnobs'
+import { BIG, INK, RADIUS, SIZE, TAU, paintCells, smoothAt, type StarPainter } from './knobSet'
+import { STAR_KNOBS as SHARED, heatColor, paletteOf } from './starKnobs'
 
 export { STRIPS, starKnobPicture, stripRate } from './starKnobs'
 

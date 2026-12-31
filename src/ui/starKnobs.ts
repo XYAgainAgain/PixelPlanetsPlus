@@ -1,82 +1,32 @@
 import { clamp } from './color'
+import { BIG, INK, RADIUS, SIZE, TAU, buildStrip, paintCells, smoothAt, type StarKnobLook, type StarPainter } from './knobSet'
 import { bayer, createSprite, fbm, outline, paintDisc, raise, setCell, type Sprite } from './pixelArt'
 
-export interface StarKnobLook {
-    readonly at: number
-    readonly value: number
-    /* Packed, in the star's palette order */
-    readonly colors: readonly number[]
-}
-export type StarPainter = (look: StarKnobLook) => Sprite
-
-export const STRIP_FRAMES = 24
-
-export const SIZE = 18
-export const BIG = 22
-// Cells; at 7.6 the disc has a two-cell nub on each side
-export const RADIUS = 7.8
-export const INK = 0x070912
-export const TAU = Math.PI * 2
-
-export const paletteOf = (colors: readonly number[]) => {
+export const paletteOf = (colors: readonly number[], body?: readonly number[]) => {
     const [hot, bright, surface, shade, deep, vein, spot, cIn, cMid, cOut, prom, pDeep] = colors
     // Coolest (0) to white-hot (6)
-    return { hot, bright, deep, vein, spot, cIn, cMid, cOut, prom, pDeep, stops: [spot, vein, deep, shade, surface, bright, hot] }
+    const stops = [spot, vein, deep, shade, surface, bright, hot]
+    return { hot, bright, deep, vein, spot, cIn, cMid, cOut, prom, pDeep, stops, core: body ? [...stops.slice(0, 3), ...body] : stops }
 }
 type Palette = ReturnType<typeof paletteOf>
 
-export const heatColor = (p: Palette, heat: number, dither = 0.5): number => {
+export const heatColor = (p: Pick<Palette, 'stops'>, heat: number, dither = 0.5): number => {
     const scaled = clamp(heat, 0, 1) * 6
     const base = Math.floor(scaled)
     return p.stops[base + (scaled - base > dither ? 1 : 0)]
 }
 
 const wrap = (turns: number): number => (turns % 1 + 1) % 1
-export const smoothAt = (at: number): number => Math.round(clamp(at, 0, 1) * 360) / 360
 const detailStep = (value: number): number => clamp(Math.round(value), -2, 3)
 const armsCount = (value: number): number => clamp(Math.round(value), 0, 6)
 const planetCount = (value: number): number => clamp(Math.round(value), 0, 5)
 const pulseLevel = (at: number): number => Math.round(clamp(at, 0, 1) * 24) / 24
 
-interface Cell {
-    readonly x: number
-    readonly y: number
-    // From (cx, cy), in cells
-    readonly dx: number
-    readonly dy: number
-    readonly dist: number
-}
-/* Skips the border; null leaves a cell alone */
-export const paintCells = (sprite: Sprite, shade: (cell: Cell) => number | null, cx = sprite.width / 2, cy = sprite.height / 2): Sprite => {
-    for (let y = 1; y < sprite.height - 1; y++) {
-        for (let x = 1; x < sprite.width - 1; x++) {
-            const [dx, dy] = [x + 0.5 - cx, y + 0.5 - cy]
-            const color = shade({ x, y, dx, dy, dist: Math.hypot(dx, dy) })
-            if (color !== null) setCell(sprite, x, y, color)
-        }
-    }
-    return sprite
-}
-
 const paintSwatch = (shade: (x: number, y: number, nx: number, ny: number) => number): Sprite =>
     outline(paintCells(createSprite(SIZE), ({ x, y, dx, dy }) => Math.abs(dx) + Math.abs(dy) > 13.5 ? null : shade(x, y, dx / 7.5, dy / 7.5)), INK)
 
-export const buildStrip = (size: number, paintFrame: (phase: number) => Sprite): Sprite => {
-    const strip = createSprite(size * STRIP_FRAMES, size)
-    for (let frame = 0; frame < STRIP_FRAMES; frame++) {
-        const piece = paintFrame(frame / STRIP_FRAMES)
-        for (let y = 0; y < size; y++) {
-            for (let x = 0; x < size; x++) {
-                const color = piece.cells[y * size + x]
-                if (color !== undefined && color >= 0) setCell(strip, frame * size + x, y, color)
-            }
-        }
-    }
-    return strip
-}
-
 const paintCore = (sprite: Sprite, cx: number, cy: number, radius: number, p: Palette): void => {
-    paintCells(sprite, ({ x, y, dist }) => dist > radius ? null : heatColor(p, clamp(1 - (dist / radius) * 0.44, 0.2, 1), bayer(x, y)), cx, cy)
+    paintCells(sprite, ({ x, y, dist }) => dist > radius ? null : heatColor({ stops: p.core }, clamp(1 - (dist / radius) * 0.44, 0.2, 1), bayer(x, y)), cx, cy)
 }
 
 /* Star */
@@ -509,8 +459,8 @@ const paintTiltedDisk = (
     })
 }
 
-const diskWidth: StarPainter = ({ at, colors }) => {
-    const p = paletteOf(colors)
+const diskWidth: StarPainter = ({ at, colors, body }) => {
+    const p = paletteOf(colors, body)
     const t = smoothAt(at)
     const sprite = createSprite(BIG)
     const inner = 4.2
@@ -527,8 +477,8 @@ const diskWidth: StarPainter = ({ at, colors }) => {
     return outline(sprite, INK)
 }
 
-const diskThickness: StarPainter = ({ at, colors }) => {
-    const p = paletteOf(colors)
+const diskThickness: StarPainter = ({ at, colors, body }) => {
+    const p = paletteOf(colors, body)
     const t = smoothAt(at)
     const sprite = createSprite(BIG)
     const center = BIG / 2
@@ -543,8 +493,8 @@ const diskThickness: StarPainter = ({ at, colors }) => {
     }), INK)
 }
 
-const diskDensity: StarPainter = ({ at, colors }) => {
-    const p = paletteOf(colors)
+const diskDensity: StarPainter = ({ at, colors, body }) => {
+    const p = paletteOf(colors, body)
     const t = smoothAt(at)
     const sprite = createSprite(BIG)
     const inner = 5.4
@@ -569,11 +519,11 @@ const diskDensity: StarPainter = ({ at, colors }) => {
     return outline(sprite, INK)
 }
 
-const diskDetail: StarPainter = ({ at, colors }) => {
-    const p = paletteOf(colors)
+const diskDetail: StarPainter = ({ at, colors, body }) => {
+    const p = paletteOf(colors, body)
     const t = smoothAt(at)
     return outline(paintCells(createSprite(SIZE), ({ x, y, dx, dy, dist: r }) => {
-        if (r <= 4.3) return r < 2.6 ? p.hot : p.bright
+        if (r <= 4.3) return p.core[r < 2.6 ? 6 : 5]
         if (r < 5.7 || r > 15.6) return null
         const ang = Math.atan2(-dy, dx)
         const base = clamp(0.92 - ((r - 5.7) / 9.9) * 0.68, 0.16, 0.96)
@@ -584,8 +534,8 @@ const diskDetail: StarPainter = ({ at, colors }) => {
     }, 1.5, 16.5), INK)
 }
 
-const diskArms: StarPainter = ({ value, colors }) => {
-    const p = paletteOf(colors)
+const diskArms: StarPainter = ({ value, colors, body }) => {
+    const p = paletteOf(colors, body)
     const arms = armsCount(value)
     const sprite = createSprite(BIG)
     const center = BIG / 2
@@ -606,8 +556,8 @@ const diskArms: StarPainter = ({ value, colors }) => {
     return outline(sprite, INK)
 }
 
-const diskGaps: StarPainter = ({ at, colors }) => {
-    const p = paletteOf(colors)
+const diskGaps: StarPainter = ({ at, colors, body }) => {
+    const p = paletteOf(colors, body)
     const t = smoothAt(at)
     const sprite = createSprite(BIG)
     const gap1 = t * 0.75
@@ -633,8 +583,8 @@ const BABY_PLANETS = [
     [13, 17, 0xc996ff, 0xffffff],
 ] as const
 
-const diskPlanets: StarPainter = ({ value, colors }) => {
-    const p = paletteOf(colors)
+const diskPlanets: StarPainter = ({ value, colors, body }) => {
+    const p = paletteOf(colors, body)
     const count = planetCount(value)
     const active = BABY_PLANETS.slice(0, count)
     const sprite = createSprite(BIG)
@@ -658,8 +608,8 @@ const diskPlanets: StarPainter = ({ value, colors }) => {
     return outline(sprite, INK)
 }
 
-const diskSpeed: StarPainter = ({ colors }) => {
-    const p = paletteOf(colors)
+const diskSpeed: StarPainter = ({ colors, body }) => {
+    const p = paletteOf(colors, body)
     return buildStrip(BIG, (phase) => {
         const sprite = createSprite(BIG)
         const spin = phase * TAU

@@ -7,7 +7,8 @@ import { snap } from '../tsl/star/follow'
 import { MAX_RINGS, RING_LIMITS } from '../tsl/settings'
 import { setText } from '../ui/dom'
 import { setupSelects } from '../ui/select'
-import { setupSliders } from '../ui/slider'
+import { parseHex } from '../ui/color'
+import { setupSliders, teardownSliders, wearRing, type StarWear } from '../ui/slider'
 import type { ColorPicker } from '../ui/colorPicker'
 import { setupCard } from '../ui/sections'
 import { paintSwatch } from '../ui/swatch'
@@ -61,7 +62,28 @@ const READ_DISK: Record<DiskKnobId, (value: number) => string> = {
     speed: (v) => (v ? `${minus(v.toFixed(2))} turns a loop` : 'Still'),
     pitch: (v) => minus(degrees(v)),
 }
-// Slider art on a planet; a star's is in ui/starKnobs.ts
+// Which drawing in ui/ringKnobs.ts Scale and Detail wear, by style
+const SCALE_ART: Readonly<Record<StyleId, string>> = { classic: 'swirl', dust: 'swirl', bands: 'lane', braid: 'strand', rubble: 'rock', broken: 'rock', ice: 'wake', disk: 'swirl' }
+const DETAIL_ART: Readonly<Record<StyleId, string>> = { classic: 'edge', dust: 'wisp', bands: 'lane', braid: 'strand', rubble: 'rock', broken: 'rock', ice: 'glint', disk: 'edge' }
+const loadOnce = <T>(load: () => Promise<T>) => {
+    let loads: Promise<boolean> | undefined
+    const art = {
+        now: undefined as T | undefined,
+        /* false on a failure, which the next call tries again */
+        load: (): Promise<boolean> => loads ??= load().then((loaded) => {
+            art.now = loaded
+            return true
+        }, (error: unknown) => {
+            loads = undefined
+            console.error('The ring card\'s slider knobs did not load.', error)
+            return false
+        }),
+    }
+    return art
+}
+const ringArt = loadOnce(() => import('../ui/ringKnobs'))
+const diskArt = loadOnce((): Promise<StarWear['knobs']> => import('../ui/starKnobs'))
+// Slider art until ui/starKnobs.ts loads
 const DISK_SLIDERS = { width: 'orbit', thickness: 'clouds', density: 'nebula', detail: 'lava', arms: 'tilt', gaps: 'globe', planets: 'orbit', speed: 'tilt' } as const
 type DiskSlider = keyof typeof DISK_SLIDERS
 const DISK_SLIDER_IDS = DISK_KNOB_IDS.filter((id): id is DiskSlider => id !== 'pitch')
@@ -151,9 +173,44 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         palette.value = match ?? 'custom'
     }
 
+    const ringSliders = card.querySelectorAll<HTMLElement>('.ui-slider[data-ring]')
+    const diskSliders = diskFields.querySelectorAll<HTMLElement>('.ui-slider')
+    let worn = ''
+    const dress = (): void => {
+        const current = ring()
+        const art = ringArt.now
+        if (!current || !art) return
+        const { style: id, colors } = current
+        // Around a star, the star dresses the Disk's sliders
+        const onStar = host() === 'star'
+        const diskSet = isDisk(current) && !onStar ? diskArt.now : undefined
+        const next = `${id} ${colors.join()} ${onStar} ${diskSet !== undefined}`
+        if (worn === next) return
+        worn = next
+        field('ring-scale').closest<HTMLElement>('.ui-slider')!.dataset['ring'] = `scale-${SCALE_ART[id]}`
+        field('ring-detail').closest<HTMLElement>('.ui-slider')!.dataset['ring'] = `detail-${DETAIL_ART[id]}`
+        const packed = colors.map((color) => parseHex(color)!)
+        wearRing(ringSliders, { colors: packed, knobs: art, ...(onStar && isDisk(current) && { fromStar: art.starToRing }) })
+        wearRing(diskSliders, diskSet ? art.diskWear(diskSet, packed) : null)
+    }
+    let waiting = false
+    const loadArt = (): void => {
+        const current = ring()
+        if (waiting || !current) return
+        const missing = [ringArt, ...(isDisk(current) && host() !== 'star' ? [diskArt] : [])].filter(({ now }) => !now)
+        if (!missing.length) return
+        waiting = true
+        void Promise.all(missing.map((art) => art.load())).then((loaded) => {
+            waiting = false
+            dress()
+            // The ring may have become a Disk in the meantime
+            if (loaded.every(Boolean)) loadArt()
+        })
+    }
     const readouts = (): void => {
         const current = ring()
         if (!current) return
+        dress()
         if (isDisk(current)) {
             const knobs = diskKnobs(current)
             for (const { id, input } of diskInputs) showReadout(input, READ_DISK[id](knobs[id]))
@@ -230,6 +287,7 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
             paintSwatch(swatch, `Ring ${number()} color ${i + 1}`, current.colors[i]!)
         })
         readouts()
+        loadArt()
         lock.apply()
     }
 
@@ -373,7 +431,10 @@ export const createRingCards = ({ rings, setRings, newRing, pixels, size, frame,
     /* Keeps each lock on its ring; `sync` drops from the end */
     const removeAt = (index: number): void => {
         options.picker.close()
-        cards.splice(index, 1)[0]?.card.remove()
+        const [removed] = cards.splice(index, 1)
+        if (!removed) return
+        teardownSliders(removed.card)
+        removed.card.remove()
     }
     const remove = (index: number): void => {
         removeAt(index)
