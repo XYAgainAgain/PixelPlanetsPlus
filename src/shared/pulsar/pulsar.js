@@ -33,6 +33,14 @@ const TUNED = 1 / 3.06
 const frame = () => ({ x: uniform(new Vector3()), y: uniform(new Vector3()), z: uniform(new Vector3()) })
 const setFrame = (nodes, axes) => ['x', 'y', 'z'].forEach((key, i) => { nodes[key].value.set(...axes[i]) })
 
+// A transparent DoubleSide mesh draws back faces first, and as built, the upper beam's near walls are back faces
+const farWallsFirst = (geometry) => {
+    const { array } = geometry.index
+    const side = geometry.getAttribute('position')
+    for (let i = 0; i < array.length; i += 3) if (side.getZ(array[i]) > 0) [array[i + 1], array[i + 2]] = [array[i + 2], array[i + 1]]
+    return geometry
+}
+
 export const createPulsar = (entry, { dimming = 1, fade = [60, 110], order = 0 } = {}) => {
     const u = {
         salt: uniform(0, 'uint'), period: uniform(16, 'uint'), churn: uniform(new Vector4()), flow: uniform(0), pulse: uniform(0), reach: uniform(1), ring: uniform(1), tube: uniform(1), length: uniform(1), width: uniform(12), glow: uniform(0.5), grain: uniform(1),
@@ -79,7 +87,11 @@ export const createPulsar = (entry, { dimming = 1, fade = [60, 110], order = 0 }
 
     // Veils what is behind it a little, so that a beam keeps its body in front of bright clutter
     const veiled = { blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor }
-    const veil = ({ color, alpha }, body) => vec4(sRGBTransferEOTF(color).mul(alpha), alpha.mul(body).mul(0.25))
+    const veil = ({ color, alpha }, body) => {
+        const light = sRGBTransferEOTF(color).toVar()
+        // A dim wall that veils as much as a bright one turns a white wall behind it grey
+        return vec4(light.mul(alpha), alpha.mul(body).mul(sqrt(max(max(light.x, light.y), light.z))).mul(0.25))
+    }
 
     const shape = { star: u.ball, ring: u.ring, tube: u.tube, throat: u.throat, length: u.length }
     const glass = hourglass(shape, bend)
@@ -87,8 +99,7 @@ export const createPulsar = (entry, { dimming = 1, fade = [60, 110], order = 0 }
         flow: u.flow, period: u.period, spin: u.spin, salt: u.salt, detail: u.near.mul(0.7).add(0.3).mul(u.grain), sweep: u.sweep, way: u.way, trail: u.trail, blur: u.blur, rate: u.rate,
         width: u.width, glow: u.glow, pole: u.pole, pulse: u.beat, bold: u.bold,
     }
-    const shells = new Mesh(hourglassGeometry(), glowing({ side: DoubleSide, positionNode: glass.place, ...veiled }))
-    shells.material.forceSinglePass = true
+    const shells = new Mesh(farWallsFirst(hourglassGeometry()), glowing({ side: DoubleSide, positionNode: glass.place, ...veiled }))
     shells.material.fragmentNode = Fn(() => {
         const value = glass.light(u.eye, motion).mul(nearDim(glass.distance(u.eye).div(u.reach.mul(TUNED)), dimming)).toVar()
         return veil(pulsarRamp(value, beamColors), glass.body)
