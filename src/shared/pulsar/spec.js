@@ -115,7 +115,7 @@ export const COLOR_SETS = {
     ember: { label: 'Ember', colors: schemeOf(75, 60, 30) },
     absinthe: { label: 'Absinthe', colors: schemeOf(120, 130, 175) },
     ghost: { label: 'Ghost', colors: schemeOf(250, 250, 260, 0.25) },
-    nj12: { label: 'NJ12', colors: schemeOf(235, 243, 250, 0.68) },
+    nj12: { label: 'NJ12', colors: ['#e3fcff', '#92d4ff', '#4496e1', '#093663', '#97d7ff', '#3b7dcf', '#12294f', '#64b3ff', '#2059b4', '#0b1e40', '#c4f2ff'] },
 }
 
 export const randomScheme = (next) => {
