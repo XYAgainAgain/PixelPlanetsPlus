@@ -57,6 +57,11 @@ export const partsOf = (entry) => {
         fire: !without('Prominences') && corona?.activity > 0 ? { key: 'fire' } : null,
     }
 }
+// A corona with a few big arms would visibly jump when a live one replaces its saved picture from another side
+const ONE_SIDED = ['wind']
+export const startsLive = (corona) => ONE_SIDED.includes(corona?.style)
+export const staysSaved = ({ dead }) => dead?.parts.glow === 'sparkle'
+
 export const loadBall = async ({ first, second }) => Promise.all([load(first), load(second)])
 export const loadCorona = ({ style }) => load(style)
 export const loadDead = async ({ parts }) => Object.fromEntries(await Promise.all(Object.entries(parts).map(async ([part, name]) => [part, await load(name)])))

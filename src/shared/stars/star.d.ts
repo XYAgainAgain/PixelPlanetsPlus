@@ -23,7 +23,7 @@ export interface Star {
     /* A ball of radius 1 with everything around it. Place it and scale it from a parent, because its rotation comes from the entry.
        Its light needs an opaque background. */
     group: Three.Group
-    /* Settles once its shaders' files are in */
+    /* Settles once its files are in. When prepare() came first, a star's also waits for its shaders, but a pulsar's never does. */
     ready: Promise<unknown>
     /* Builds its shaders before the star shows, so that no frame waits for them. Call it at once, and add the group when it resolves.
        It rejects when a shader fails, and then the star is only good for dispose(). A pulsar goes on without failed layers, unless all fail, and any star goes on
@@ -58,13 +58,12 @@ export interface Star {
     order: (from: number, width: number, layer: number) => void
     dispose: () => void
 }
-/* A finished star from one entry. It loads only the look and the corona that it wears, and prominences from 66 pixels up, or when prepare() asks for `flames`.
+/* A finished star from one entry. It loads only the look and the corona that it wears, and prominences only once they show, or when prepare() asks for `flames`.
    Stars that share a wardrobe pass their shaders on. */
-export declare const createStar: (THREE: ThreeModule, entry: AnyStar, options?: { readonly wardrobe?: Wardrobe | null }) => Star
+export declare const createStar: (THREE: ThreeModule, entry: AnyStar, options?: {
+    readonly wardrobe?: Wardrobe | null
+    /* Decides when each part's shaders build, by calling `run`. When it doesn't call it, it has to resolve after dispose(). Without it, all parts build at once. */
+    readonly build?: <Result>(run: () => Promise<Result>) => Promise<Result | null>
+}) => Star
 
-/* Seconds in one of the star's loops */
-export declare const loopOf: (entry: Exclude<AnyStar, PulsarEntry>) => number
-/* Turns a star as Star.update() does: by its pose, or with `axis` around that instead of the pose's Tilt and Tip */
-export declare const createTurner: (THREE: ThreeModule) => (rotation: Three.Quaternion, entry: Exclude<AnyStar, PulsarEntry>, seconds: number, axis?: Point | null) => Three.Quaternion
-/* The seconds that stars show, which stop while `calm` is set */
-export declare const createClock: () => (seconds: number, calm: boolean) => number
+export { createClock, createTurner, loopOf } from './turn.js'

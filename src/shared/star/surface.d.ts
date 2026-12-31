@@ -1,9 +1,11 @@
 import type { Node, UniformNode, Vector3 } from 'three/webgpu'
 import type { HeatKnobs } from './heat.js'
-import type { Loop, WornLooks } from './numbers.js'
+import type { WornLooks } from './numbers.js'
 import type { StarShape } from './shape.js'
 import type { Spots } from './spots.js'
 import type { CloudKnobs, CurlsKnobs, StarLook } from './types.js'
+
+export { meshAngles, starLoop } from './clock.js'
 
 /* A star in star-looks.json, with `type` "star" */
 export interface StarEntry {
@@ -66,9 +68,6 @@ export interface StarUniforms extends StarShape, HeatKnobs, CloudKnobs, CurlsKno
 /* One set per star. Stars that wear the same looks can share a shader. */
 export declare const createStarUniforms: () => StarUniforms
 
-/* Phase is the host's clock ÷ `seconds` */
-export declare const starLoop: (entry: Pick<StarEntry, 'settings'>) => Loop
-
 /* Call it on every frame that moves. Never builds a shader. */
 export declare const writeStar: (
     uniforms: StarUniforms,
@@ -76,12 +75,9 @@ export declare const writeStar: (
     entry: StarEntry,
     /* From samplesAcross(). MAP_SAMPLES when it bakes a map. */
     samples: number,
-    /* At any size. The churn and the pulse follow it, and the turn follows the one in meshAngles(). */
+    /* At any size. The churn and the pulse follow it, and the turn follows the one in meshAngles() in clock.d.ts. */
     phase: number,
 ) => void
-
-/* Radians, for a y-up mesh that PPP's camera would see from +z: `mesh.rotation.set(...meshAngles(entry, phase), 'ZXY')` */
-export declare const meshAngles: (entry: StarEntry, phase: number) => [x: number, y: number, z: number]
 
 type AnyLook = StarLook<CloudKnobs & CurlsKnobs>
 /* The whole surface of a smooth star. Call it at the top of the host's fragment Fn, outside any If or Loop. */
@@ -99,7 +95,7 @@ export declare const starSurface: (
     facing: Node<'float'>
     /* As shown on screen (sRGB), for a host that writes its colors straight out */
     screen: Node<'vec3'>
-    /* `screen` in linear light, for a `colorNode` */
+    /* `screen` as the host blends it, for a `colorNode`; see ../light.d.ts */
     color: Node<'vec3'>
 }
 

@@ -20,6 +20,10 @@ export interface Parts {
     readonly pulsar?: { readonly key: string } | null
 }
 export declare const partsOf: (entry: AnyStar) => Parts
+/* Whether a corona skips its saved picture, so that its live shader builds during load() */
+export declare const startsLive: (corona: CoronaPart | null | undefined) => boolean
+/* Whether a live far corona would show nothing that the saved one doesn't */
+export declare const staysSaved: (parts: Parts) => boolean
 
 /* Each loads only the files it needs */
 export declare const loadBall: (part: BallPart) => Promise<[AnyLook, AnyLook | null]>

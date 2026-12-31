@@ -1,34 +1,11 @@
-import { uniform } from 'three/tsl'
-import { deadAngles, deadLoop, writeDead } from '../deadStar/surface.js'
-import { writeCorona } from '../star/corona/card.js'
-import { writeFire } from '../star/prominences/space.js'
-import { meshAngles, starLoop, writeStar } from '../star/surface.js'
 import { compileFor } from './compile.js'
-import { finish } from './finish.js'
 import { partsOf } from './looks.js'
 import { createPending } from './pending.js'
-import { fireShare, sizeOf, surfaceSamples } from './size.js'
-import { PLACES, createWardrobe, hidingOf, solidOf } from './wardrobe.js'
+import { fireShare, sizeOf } from './size.js'
+import { createClock, createTurner, loopOf } from './turn.js'
+import { PLACES, createWardrobe } from './wardrobe.js'
 
-export const loopOf = (entry) => (entry.type === 'deadStar' ? deadLoop : starLoop)(entry).seconds
-const anglesOf = (entry, seconds) => (entry.type === 'deadStar' ? deadAngles : meshAngles)(entry, seconds / loopOf(entry))
-export const createTurner = (THREE) => {
-    const [up, turn, angles, spun] = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(), new THREE.Euler(), new THREE.Quaternion()]
-    return (rotation, entry, seconds, axis = null) => {
-        const [tip, around, tilt] = anglesOf(entry, seconds)
-        if (!axis) return rotation.setFromEuler(angles.set(tip, around, tilt, 'ZXY'))
-        return rotation.setFromUnitVectors(up, turn.copy(axis)).multiply(spun.setFromAxisAngle(up, around))
-    }
-}
-
-export const createClock = () => {
-    let [shown, last] = [null, 0]
-    return (seconds, calm) => {
-        shown = shown === null ? seconds : calm ? shown : shown + seconds - last
-        last = seconds
-        return shown
-    }
-}
+export { createClock, createTurner, loopOf } from './turn.js'
 
 const arrange = (group, from, width, layer) => {
     group.traverse((each) => {
@@ -37,34 +14,25 @@ const arrange = (group, from, width, layer) => {
     })
 }
 
-const createPulsarHost = (THREE, entry) => {
-    // Its group turns by the pose, so an axis has to undo that first
-    const [leaning, up, axisAt] = [new THREE.Quaternion().setFromEuler(new THREE.Euler(entry.pose.tip, 0, -entry.pose.tilt, 'ZXY')).invert(), new THREE.Vector3(0, 1, 0), new THREE.Vector3()]
+const createPulsarHost = (THREE, entry, build) => {
     const group = new THREE.Group()
-    const shine = uniform(1)
-    const parts = partsOf(entry)
-    let [pulsar, gone, prepared] = [null, false, null]
-    const meshes = []
+    let [worn, gone, prepared, shown] = [null, false, null, 1]
     const { track, after } = createPending()
-    const ready = Promise.resolve(parts.pulsar && import('../pulsar/pulsar.js')).then((file) => {
+    const ready = Promise.resolve(partsOf(entry).pulsar && import('./pulsarStar.js')).then((file) => {
         if (gone || !file) return
-        pulsar = file.createPulsar(entry)
-        pulsar.group.traverse((each) => { if (each.isMesh) meshes.push(each) })
-        for (const material of new Set(meshes.map((mesh) => mesh.material))) finish(THREE, material, shine)
-        meshes.sort((a, b) => a.renderOrder - b.renderOrder).forEach((mesh, i) => { mesh.userData.place = i / meshes.length })
-        // Its lengths are body widths, and every star here has a ball of radius 1
-        group.add(new THREE.Group().add(pulsar.group))
-        group.children[0].scale.setScalar(1 / entry.settings.star)
+        worn = file.make(THREE, entry)
+        group.add(worn.group)
     })
     return {
         group, ready,
         prepare: (host) => prepared ??= (async () => {
             await ready
             const lost = []
+            const meshes = worn?.meshes ?? []
             for (const mesh of meshes) {
                 if (gone) return false
                 // Without one of its layers it still looks like a pulsar, and it has no far picture to fall back on
-                await track(compileFor(host, mesh)).catch((error) => { lost.push(error); mesh.removeFromParent() })
+                await build(() => track(compileFor(host, mesh))).catch((error) => { lost.push(error); mesh.removeFromParent() })
             }
             if (lost.length && lost.length === meshes.length) throw lost[0]
             for (const error of lost) console.error(error)
@@ -72,25 +40,19 @@ const createPulsarHost = (THREE, entry) => {
         })(),
         order: (...range) => { arrange(group, ...range) },
         restart: () => {},
-        fade: (share, light = 1) => { shine.value = light },
-        update: (seconds, camera, height, { calm = false, axis = null, delta } = {}) => {
-            if (!pulsar) return { across: 0, share: 0 }
-            const { quaternion } = group.children[0]
-            if (axis) quaternion.setFromUnitVectors(up, axisAt.copy(axis)).multiply(leaning)
-            else quaternion.identity()
-            return pulsar.update(seconds, camera, height, { calm, open: delta })
-        },
+        fade: (share, light = 1) => { shown = light },
+        update: (seconds, camera, height, { calm = false, axis = null, delta } = {}) => worn?.write(seconds, camera, height, { light: shown, calm, axis, delta }) ?? { across: 0, share: 0 },
         dispose: () => {
             if (gone) return
             gone = true
             group.removeFromParent()
-            after(() => { pulsar?.dispose() })
+            after(() => { worn?.dispose() })
         },
     }
 }
 
-export const createStar = (THREE, entry, { wardrobe = null } = {}) => {
-    if (entry.type === 'pulsar') return createPulsarHost(THREE, entry)
+export const createStar = (THREE, entry, { wardrobe = null, build = (run) => run() } = {}) => {
+    if (entry.type === 'pulsar') return createPulsarHost(THREE, entry, build)
     const parts = partsOf(entry)
     const closet = wardrobe ?? createWardrobe(THREE)
     const group = new THREE.Group()
@@ -105,7 +67,7 @@ export const createStar = (THREE, entry, { wardrobe = null } = {}) => {
         if (gone) return
         const piece = await closet.take(kind, parts[kind])
         // Built while hidden, so that the first picture of it doesn't wait for a shader
-        if (host && !gone) await closet.compile(piece, host)
+        if (host && !gone) await build(() => closet.compile(piece, host))
         if (gone) return closet.give(piece)
         group.add(...piece.meshes)
         if (kind === 'corona' && !parts.corona.back) piece.meshes[0].removeFromParent()
@@ -151,38 +113,11 @@ export const createStar = (THREE, entry, { wardrobe = null } = {}) => {
             group.updateWorldMatrix(true, false)
             group.worldToLocal(eye.setFromMatrixPosition(camera.matrixWorld)).y *= -1
             const { across, samples } = sizeOf(eye, camera, height)
-            const [ball, corona, dead, fire] = ['ball', 'corona', 'dead', 'fire'].map((kind) => worn[kind]?.piece)
             const loop = loopOf(entry)
-            const phase = (shown - began) / loop
-            if (dead) {
-                dead.d.eye.value.copy(eye)
-                writeDead(dead.d, entry, samples, phase)
-                dead.share.value = share
-                dead.light.value = light
-                dead.solid.value = solidOf(share, light)
-                return { across, share, swell: 1 }
-            }
-            if (ball) {
-                ball.s.eye.value.copy(eye)
-                ball.most.value = surfaceSamples(across, crowd)
-                ball.solid.value = solidOf(share, light)
-                writeStar(ball.s, entry, samples, phase)
-            }
-            if (corona) {
-                writeCorona(corona.c, entry, samples, phase, eye, shown / loop)
-                corona.share.value = share
-                corona.light.value = light
-                corona.hiding.value = hidingOf(light)
-            }
-            const lit = share * light * fireShare(across)
-            if (lit > 0 && parts.fire && !worn.fire) kindle()
-            if (fire) {
-                for (const mesh of fire.meshes) mesh.visible = lit > 0
-                fire.share.value = lit
-                fire.hiding.value = share * hidingOf(light) * fireShare(across)
-                if (lit > 0) writeFire(fire.f, entry, height * camera.projectionMatrix.elements[5] / 2, phase, eye)
-            }
-            return { across, share, swell: ball?.s.swell.value ?? 1 }
+            const moment = { eye, across, samples, crowd, phase: (shown - began) / loop, turning: shown / loop, share, light, focal: height * camera.projectionMatrix.elements[5] / 2 }
+            if (parts.fire && !worn.fire && share * light * fireShare(across) > 0) kindle()
+            for (const kind of ['dead', 'corona', 'fire']) worn[kind]?.piece?.write(entry, moment)
+            return { across, share, swell: worn.ball?.piece?.write(entry, moment) ?? 1 }
         },
         dispose: () => {
             if (gone) return

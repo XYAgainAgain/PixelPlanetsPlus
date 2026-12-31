@@ -1,13 +1,16 @@
 import { Break, If, Loop, array, dFdx, dFdy, dot, float, length, max, min, normalize, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { hostColor } from '../light.js'
 import { spreadSeed } from '../rng.js'
+import { knobsOf } from './clock.js'
 import { cloudDeck } from './cloudDeck.js'
 import { MAP_SAMPLES } from './far.js'
 import { starHeat } from './heat.js'
-import { fraction, loopOf, movingNumbers, stillNumbers } from './numbers.js'
+import { fraction, movingNumbers, stillNumbers } from './numbers.js'
 import { starRamp } from './ramp.js'
 import { starFacing, starGain } from './shape.js'
 import { SPOT_GROUPS, SPOT_MARKS, placeSpots, readSpots } from './spots.js'
+
+export { meshAngles, starLoop } from './clock.js'
 
 const COLORS = 7
 // No pixel grid hides a smooth star's finest noise, so that noise is this much coarser
@@ -42,16 +45,6 @@ export const createStarUniforms = () => {
     }
 }
 
-const TAU = 2 * Math.PI
-// The entry counts in cycles a second, and numbers.js counts in cycles a minute
-const knobsOf = ({ settings }) => ({ ...settings, rotation: settings.spin * 60, churn: settings.churn * 60 })
-const loops = new WeakMap()
-export const starLoop = (entry) => {
-    let loop = loops.get(entry)
-    if (!loop) loops.set(entry, loop = loopOf(knobsOf(entry)))
-    return loop
-}
-
 const wear = (s, entry) => {
     const { settings, look, colors } = entry
     const { seed, marks, floor } = settings
@@ -79,11 +72,6 @@ export const writeStar = (s, entry, samples, phase) => {
     s.cells.value = cells
     s.octaves.value = octaves
     s.warmth.value = warmth
-}
-
-export const meshAngles = (entry, phase) => {
-    const { tilt, tip, pivot } = entry.pose
-    return [tip, fraction(pivot / TAU + starLoop(entry).turns * phase) * TAU, -tilt]
 }
 
 /* The average of `shade` over a pixel. Both are vec4s, a screen color first. */

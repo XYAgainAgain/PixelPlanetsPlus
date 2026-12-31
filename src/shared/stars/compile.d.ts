@@ -12,3 +12,7 @@ export interface Host {
 export declare const compileFor: (host: Host, object: Object3D) => Promise<void>
 /* The same check for a compileAsync() into `target` that `start` calls at once */
 export declare const checked: (renderer: WebGPURenderer, object: Object3D, target: RenderTarget | null, start: () => Promise<unknown>) => Promise<void>
+
+/* A list that gets every build of any field after the first call. It is off until then, and every call gives back the same list.
+   Two entries with one `key` share a pipeline. `took` counts the wait for builds beside it too. */
+export declare const logBuilds: () => { readonly name: string, readonly key: string | undefined, /* Milliseconds, as performance.now() */ readonly at: number, readonly took: number }[]

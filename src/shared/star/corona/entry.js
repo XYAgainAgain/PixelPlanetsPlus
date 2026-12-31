@@ -2,7 +2,7 @@ import { beatOf, fraction, loopOf, SWELL, turnOf } from '../numbers.js'
 
 const TAU = 2 * Math.PI
 
-/* Mirrors writeStar() and meshAngles() in ../surface.js */
+/* Mirrors writeStar() in ../surface.js and meshAngles() in ../clock.js */
 export const clockOf = ({ settings, pose }, phase, turning = phase) => {
     const knobs = { pulse: settings.pulse, rotation: settings.spin * 60, churn: settings.churn * 60 }
     const beat = beatOf({ knobs }, phase)

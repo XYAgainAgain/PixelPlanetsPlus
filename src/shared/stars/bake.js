@@ -1,63 +1,27 @@
-import { Fn, attribute, clamp, float, ivec2, length, max, positionGeometry, texture, textureLoad, uniform, uv, varying, vec2, vec4, normalize, sRGBTransferEOTF } from 'three/tsl'
-import { deadGlow } from '../deadStar/card.js'
-import { createDeadUniforms, deadSurface, writeDead } from '../deadStar/surface.js'
-import { createBandGeometry, createCorona } from '../star/corona/band.js'
-import { createCoronaUniforms, writeCorona } from '../star/corona/card.js'
-import { smoothTone } from '../star/corona/smooth.js'
-import { MAP_SAMPLES, MAP_WIDTH, heatColor, mapDirection } from '../star/far.js'
-import { createStarUniforms, starMap, writeStar } from '../star/surface.js'
+import { Fn, clamp, ivec2, mix, sRGBTransferEOTF, texture, textureLoad, uniform, vec2, vec4 } from 'three/tsl'
+import { MAP_WIDTH, heatColor } from '../star/far.js'
 import { checked } from './compile.js'
-import { loadBall, loadCorona, loadDead } from './looks.js'
+import { AROUND, RIM_TEXEL, UP, spot } from './flat.js'
+import { loadBall, loadCorona, loadDead, startsLive } from './looks.js'
 import { createPending } from './pending.js'
 import { CELL, HEAT_LOW, HEAT_SPAN, savedKey } from './saved.js'
-
-// A corona's picture: around the star, and from its lowest point to its reach
-export const AROUND = 256
-export const UP = 32
-export const RIM_TEXEL = 2 * Math.PI / AROUND
-export const UNDER = -0.05
-const TURN = 2 * Math.PI
-// Coronas with a few big arms, which would visibly jump when a live one replaces the picture from another side
-const ONE_SIDED = ['wind']
-// Where a quad's pixel reads in a texture, whose rows run down
-const spot = vec2(uv().x, uv().y.oneMinus())
-// Far enough that every sight line runs straight down
-const AWAY = 1000
-
-export const frontSpan = ({ front: [from, to] } = { front: [-1, 0] }, reach) => [from, to === null ? reach : 0.04]
-
-/* The star's edge laid out flat, once around from left to right */
-const withAngles = (THREE, geometry) => {
-    const place = geometry.getAttribute('position')
-    // Every segment's second row of vertices is a step further, and the last is a whole turn
-    const angles = Float32Array.from({ length: place.count }, (_, i) => (Math.floor(i / 6) + Math.floor(i % 6 / 3)) / (place.count / 6))
-    return geometry.setAttribute('around', new THREE.BufferAttribute(angles, 1))
-}
-const flatDisc = (THREE) => {
-    const geometry = withAngles(THREE, createBandGeometry(THREE))
-    const place = geometry.getAttribute('position')
-    for (let i = 0; i < place.count; i += 1) {
-        const out = place.getZ(i) / 2
-        place.setXYZ(i, place.getX(i) * out, place.getY(i) * out, out)
-    }
-    return geometry
-}
 
 export const createBaker = (THREE, renderer, count, palette = null) => {
     const { Mesh, MeshBasicNodeMaterial, RenderTarget, Scene } = THREE
     const target = (width, height, more) => new RenderTarget(width, height, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, ...more })
     const mips = { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true }
-    const grounds = target(MAP_WIDTH, MAP_WIDTH / 2, { ...mips, depth: count })
+    // WebGPU has no texture array of one layer
+    const grounds = target(MAP_WIDTH, MAP_WIDTH / 2, { ...mips, depth: Math.max(2, count) })
     grounds.texture.mipmapsAutoUpdate = false
     // Behind and in front, by turns
     const rims = target(AROUND, UP, { depth: 2 * count })
-    const sharp = target(AROUND, UP, mips)
+    const [sharp, before] = [target(AROUND, UP, mips), target(AROUND, UP, mips)]
 
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     const quad = new THREE.PlaneGeometry(2, 2)
-    const [band, disc] = [withAngles(THREE, createBandGeometry(THREE)), flatDisc(THREE)]
+    const shapes = {}
+    const shape = (name, make) => shapes[name] ??= make()
     const clear = new THREE.Color()
-    const eye = new THREE.Vector3()
     const plain = { depthTest: false, depthWrite: false, blending: THREE.NoBlending, side: THREE.DoubleSide }
     const materials = new Set()
     const sceneOf = (geometry, nodes) => {
@@ -84,14 +48,10 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
     let closed = false
     const compile = async (scene, to) => { if (!closed) await checked(renderer, scene, to, () => onto(to, 0, () => renderer.compileAsync(scene, camera))) }
 
-    const size = uniform(1)
+    const [size, share] = [uniform(1), uniform(1)]
     // The picture is refreshed at the star's size, so it is blurred for that here and needs no smaller copies
-    const copy = sceneOf(quad, { name: 'far corona blur', fragmentNode: texture(sharp.texture, spot).level(size) })
+    const copy = sceneOf(quad, { name: 'far corona blur', fragmentNode: mix(texture(before.texture, spot).level(size), texture(sharp.texture, spot).level(size), share) })
     const nothing = new Scene()
-
-    const flat = (level, [low, high]) => vec4(attribute('around', 'float').mul(2.0).sub(1.0), level.sub(low).div(high.sub(low)).mul(-2.0).add(1.0), 0.0, 1.0)
-    // Kept as linear light, whatever the host blends, because these pictures get blurred
-    const lit = (seen) => { const { xyz, w } = seen.toVar(); return vec4(sRGBTransferEOTF(xyz).mul(w), w) }
 
     const made = new Map()
     /* `make` gets a sceneOf(), whose materials go when it fails or when forget() is called */
@@ -130,64 +90,31 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
         copy.children[0].material.dispose()
         throw error
     }))
+    // A live bake's file and look load only when a star needs them
+    const kit = (sceneOf) => ({ THREE, sceneOf, quad, shape, nothing })
     const groundOf = (part) => once(`ground ${part.key}`, async (sceneOf) => {
-        const looks = await unlessStopped(loadBall(part))
-        const s = Object.assign(createStarUniforms(), { first: part.first })
-        const scene = sceneOf(quad, { name: `far ${part.key}`, fragmentNode: Fn(() => starMap(mapDirection(spot), s, ...looks))() })
-        await compile(scene, grounds)
-        return { scene, write: (entry) => { writeStar(s, entry, MAP_SAMPLES, 0) } }
+        const [{ bakeBall }, looks] = await unlessStopped(Promise.all([import('./bakeBall.js'), loadBall(part)]))
+        const ground = bakeBall(kit(sceneOf), part, looks)
+        await compile(ground.scene, grounds)
+        return ground
     })
     const coronaOf = (part) => once(part.key, async (sceneOf) => {
-        const corona = await unlessStopped(loadCorona(part))
-        const c = createCoronaUniforms()
-        const bands = createCorona(c, c.knobs, corona, true)
-        const spans = [0, 1].map(() => [uniform(0), uniform(1)])
-        const scenes = [bands.behind, bands.front].map((each, i) => {
-            const corner = varying(Fn(() => { const { level, edge, lap } = each.corner(); return vec4(level, edge, lap) })())
-            const scene = sceneOf(band, {
-                name: `far ${part.key}`,
-                vertexNode: flat(length(corner.xy).div(corner.z).sub(1.0), spans[i]),
-                fragmentNode: Fn(() => {
-                    const out = vec4(0.0).toVar()
-                    each.visit({ level: corner.xy, edge: corner.z, lap: corner.w }, (place, paint, fade) => {
-                        const { color, alpha } = smoothTone(paint(place), c.colors)
-                        out.assign(vec4(color, fade ? alpha.mul(fade) : alpha))
-                    })
-                    return lit(out)
-                })(),
-            })
-            scene.children[0].onBeforeRender = each.refresh
-            return scene
-        })
-        await everything([...scenes.map((scene) => compile(scene, sharp)), copied()])
-        return {
-            scenes, front: corona.front,
-            write: (entry, at, seconds) => {
-                const { reach } = entry.corona
-                spans.forEach((span, i) => { [span[0].value, span[1].value] = i ? frontSpan(corona, reach) : [UNDER, reach] })
-                writeCorona(c, entry, MAP_SAMPLES, 0, at, seconds)
-            },
-        }
+        const [{ bakeCorona }, corona] = await unlessStopped(Promise.all([import('./bakeCorona.js'), loadCorona(part)]))
+        const rim = bakeCorona(kit(sceneOf), part, corona)
+        await everything([...rim.scenes.map((scene) => compile(scene, sharp)), copied()])
+        return rim
     })
     const deadGroundOf = (part) => once(`ground ${part.key}`, async (sceneOf) => {
-        const d = createDeadUniforms(await unlessStopped(loadDead(part)))
-        // Each place is looked at from right above it, so the darker edge stays out of the map
-        const seen = Fn(() => {
-            const at = normalize(mapDirection(spot)).toVar()
-            const { screen, heat } = deadSurface(at, { ...d, eye: at.mul(AWAY) })
-            return vec4(screen, heat)
-        })()
-        const scene = sceneOf(quad, { name: `far ${part.key}`, fragmentNode: seen })
-        await compile(scene, grounds)
-        return { scene, write: (entry) => { d.eye.value.copy(eye.set(0, 0, AWAY)); writeDead(d, entry, MAP_SAMPLES, 0) } }
+        const [{ bakeDead }, looks] = await unlessStopped(Promise.all([import('./bakeDead.js'), loadDead(part)]))
+        const ground = bakeDead(kit(sceneOf), part, looks)
+        await compile(ground.scene, grounds)
+        return ground
     })
     const deadGlowOf = (part) => once(`glow ${part.key}`, async (sceneOf) => {
-        const d = createDeadUniforms(await unlessStopped(loadDead(part)))
-        const glow = deadGlow(d)
-        const outer = d.reach.add(1.0)
-        const scene = sceneOf(disc, { name: `far glow ${part.key}`, vertexNode: flat(positionGeometry.z.mul(outer).sub(1.0), [float(UNDER), d.reach]), fragmentNode: Fn(() => lit(glow.screen))() })
-        await everything([compile(scene, sharp), copied()])
-        return { scenes: [scene, nothing], write: (entry, at) => { d.eye.value.copy(at); writeDead(d, entry, MAP_SAMPLES, 0) } }
+        const [{ bakeGlow }, looks] = await unlessStopped(Promise.all([import('./bakeDead.js'), loadDead(part)]))
+        const rim = bakeGlow(kit(sceneOf), part, looks)
+        await everything([compile(rim.scenes[0], sharp), copied()])
+        return rim
     })
 
     let atlas = null
@@ -248,7 +175,7 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
             if (!found || closed) return null
             atlas ??= Object.assign(new THREE.Texture(saved.image), { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, flipY: false, needsUpdate: true })
             const lost = []
-            const [{ ground, corona: kept, write, turnTo }, live] = await Promise.all([fromSaved(), ONE_SIDED.includes(corona?.style) ? rimOf({ corona }, lost) : null])
+            const [{ ground, corona: kept, write, turnTo }, live] = await Promise.all([fromSaved(), startsLive(corona) ? rimOf({ corona }, lost) : null])
             const [place, front] = found
             const paint = () => { write(place, layer) }
             return {
@@ -264,15 +191,23 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
             draw(ground.scene, grounds, layer)
         },
         finishGrounds: () => { renderer.backend.generateMipmaps(grounds.texture) },
-        drawRim: ({ rim, back }, entry, layer, at, turning, across) => {
+        fetchRim: async ({ corona, dead }) => {
+            if (corona) await Promise.all([import('./bakeCorona.js'), loadCorona(corona)])
+            else if (dead?.parts.glow) await Promise.all([import('./bakeDead.js'), loadDead(dead)])
+        },
+        drawRim: ({ rim, was, back }, entry, layer, at, turning, across, shown = 1) => {
             if (!rim) return
-            rim.write(entry, at, turning)
             size.value = Math.max(0, Math.log2(2 / Math.max(across, 1) / RIM_TEXEL))
-            rim.scenes.forEach((scene, i) => {
-                rim.turnTo?.(i)
-                draw(i || back ? scene : nothing, sharp)
+            share.value = shown
+            for (const one of [rim, was]) one?.write(entry, at, turning)
+            for (const i of [0, 1]) {
+                for (const [one, to] of [[rim, sharp], [was, before]]) {
+                    if (!one) continue
+                    one.turnTo?.(i)
+                    draw(i || back ? one.scenes[i] : nothing, to)
+                }
                 draw(copy, rims, 2 * layer + i)
-            })
+            }
         },
         tidy: (last) => {
             for (const key of [...made.keys()]) if (key.startsWith('ground ') || (last && key === 'saved')) forget(key)
@@ -281,9 +216,10 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
             atlas = null
         },
         stop: () => { closed = true },
+        after,
         dispose: () => {
             closed = true
-            after(() => { for (const each of [...(atlas ? [atlas] : []), grounds, rims, sharp, quad, band, disc, ...materials]) each.dispose() })
+            after(() => { for (const each of [...(atlas ? [atlas] : []), grounds, rims, sharp, before, quad, ...Object.values(shapes), ...materials]) each.dispose() })
         },
     }
 }

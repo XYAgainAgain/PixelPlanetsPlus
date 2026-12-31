@@ -1,12 +1,14 @@
 import { If, clamp, dot, max, mix, normalize, smoothstep, uniform, uniformArray, vec3 } from 'three/tsl'
 import { hostColor } from '../light.js'
 import { spreadSeed } from '../rng.js'
-import { fraction, loopOf, octavesFor, turnOf } from '../star/numbers.js'
+import { fraction, octavesFor } from '../star/numbers.js'
 import { seenOnBall } from './bending.js'
+import { deadLoop } from './clock.js'
 import { dwarfHeat, neutronHeat } from './heat.js'
 import { MOST_EVENTS, seededQuakes, writeQuakes } from './quakes.js'
 
-const TAU = 2 * Math.PI
+export { deadAngles, deadLoop } from './clock.js'
+
 // Places in an entry's colors
 const RAMP = 6
 const SCAR = 6
@@ -34,14 +36,6 @@ export const createDeadUniforms = (looks) => ({
     // The glow's, and its card's x, y, and distance
     strength: uniform(0), gain: uniform(1), reach: uniform(0.4), across: uniform('vec3'), down: uniform('vec3'), far: uniform(10),
 })
-
-// The entry counts in cycles a second, and numbers.js counts in cycles a minute
-const clocksOf = ({ settings: { spin, churn } }) => ({ rotation: spin * 60, churn: churn * 60 })
-export const deadLoop = (entry) => loopOf(clocksOf(entry))
-export const deadAngles = (entry, phase) => {
-    const { tilt, tip, pivot } = entry.pose
-    return [tip, turnOf({ pivot: pivot * 360 / TAU, knobs: clocksOf(entry) }, phase), -tilt]
-}
 
 const writeColors = (colors, hexes) => {
     if (colors.from === hexes) return

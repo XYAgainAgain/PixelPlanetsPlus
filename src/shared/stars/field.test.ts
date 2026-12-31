@@ -25,9 +25,10 @@ const createRenderer = (build: (name: string) => Promise<void>) => ({
         return build(mesh.material.name)
     }),
 })
-const createField = (build: (name: string) => Promise<void>, stars = 1, saved?: Parameters<typeof createStarField>[3]) => {
+const createField = (build: (name: string) => Promise<void>, stars: number | AnyStar[] = 1, saved?: Parameters<typeof createStarField>[3]) => {
     const renderer = createRenderer(build)
-    const sources = Array.from({ length: stars }, (_, i) => ({ entry, position: new THREE.Vector3(), radius: 1 + i / 10 }))
+    const entries = Array.isArray(stars) ? stars : Array<AnyStar>(stars).fill(entry)
+    const sources = entries.map((entry, i) => ({ entry, position: new THREE.Vector3(), radius: 1 + i / 10 }))
     return { renderer, field: createStarField(THREE, renderer as unknown as THREE.WebGPURenderer, sources, saved) }
 }
 const picture = () => ({ image: { width: 256, height: 160, close: vi.fn() } as unknown as ImageBitmap, stars: { [savedKey(entry)]: [0, [-0.12, 0.004]] as const } })
@@ -107,4 +108,50 @@ it('builds ahead only while the camera holds still: the prominences, and then sa
     await run(8)
     expect(enliven.mock.calls.map(([i]) => i)).toEqual([1, 0])
     expect(new Set(built())).toEqual(new Set(['fire', 'far corona glow']))
+})
+
+it('builds a hinted star far away before anything else that waits, and drops the hint before it', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const built: string[] = []
+    const { field } = createField(async (name) => {
+        built.push(name)
+        if (name === 'fire') await held
+    }, 3, { saved: picture() })
+    await field.load(camera, scene)
+    built.length = 0
+    const [near, dropped, hinted] = field.stars
+    const away = new THREE.PerspectiveCamera(60, 1, 0.1, 1000)
+    away.position.z = 500
+    for (let i = 0; i < 4; i += 1) field.update(i, away, 900, scene, { delta: 0.1 })
+    await nextTasks()
+    expect(built).toEqual(['fire'])
+    const first = field.focus(1)
+    const second = field.focus(2)
+    field.update(5, away, 900, scene, { delta: 0.1 })
+    release()
+    await expect(first).resolves.toBe(false)
+    await expect(second).resolves.toBe(true)
+    await nextTasks()
+    expect([near?.state, dropped?.state, hinted?.state]).toEqual(['far', 'far', 'ready'])
+    expect(built).toContain('far corona glow')
+    expect(built.filter((name) => name === 'ball marble null')).toHaveLength(1)
+})
+
+it('keeps the saved picture through a load, even when the only star from it goes live meanwhile', async () => {
+    const saved = picture()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const unsaved: AnyStar = { ...entry, look: { first: 'taffy', second: null, mix: 0 } }
+    const { field } = createField(async (name) => { if (name === 'far ball taffy null') await held }, [entry, unsaved, entry], { saved })
+    const shown = vi.fn()
+    const load = field.load(camera, scene, shown)
+    await vi.waitFor(() => { expect(shown).toHaveBeenCalledWith(2) })
+    await field.far.enliven(2, () => false)
+    for (let i = 0; i < 10; i += 1) field.update(i, camera, 900, scene, { delta: 0.1 })
+    expect(saved.image.close).not.toHaveBeenCalled()
+    release()
+    await load
+    expect(shown).toHaveBeenCalledTimes(3)
+    expect(saved.image.close).not.toHaveBeenCalled()
 })

@@ -5,10 +5,12 @@ import {
 import { hostColor, hostCover, hostLight } from '../light.js'
 import { spreadSeed } from '../rng.js'
 import { farColor, mapLevel, mapPlace } from '../star/far.js'
+import { ease } from '../star/prominences/curve.js'
 import { starBulge } from '../star/shape.js'
-import { UNDER, createBaker, frontSpan } from './bake.js'
+import { createBaker } from './bake.js'
 import { compileFor } from './compile.js'
-import { partsOf } from './looks.js'
+import { UNDER, frontSpan } from './flat.js'
+import { partsOf, staysSaved } from './looks.js'
 import { createPending } from './pending.js'
 
 const COLORS = 7
@@ -16,6 +18,9 @@ const DEAD_COLORS = 6
 // Turns a Dead Star's darker edge into the one that farColor() draws; the floor mirrors ../deadStar/heat.js
 const DEAD_LIMB = 2
 const DEAD_FLOOR = 0.36
+// Seconds in which a live corona takes over from a saved one, on a star at least this many pixels across. On a smaller one the change doesn't show.
+const FADE = 0.5
+const FADES = 12
 // Pixels across below which a star stays this size and gets dimmer instead, or it would blink between pixels
 const LEAST = 2
 // A floor that no star has, for one without its surface
@@ -142,7 +147,7 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
     const group = new THREE.Group().add(...runs.map(({ mesh }) => mesh))
     const { track, after } = createPending()
 
-    const stars = entries.map((entry, layer) => ({ entry, layer, made: null, tried: false, light: 0, row: new Float32Array(WIDTH * 4), at: new THREE.Vector3(), baked: null, across: 0, turning: 0 }))
+    const stars = entries.map((entry, layer) => ({ entry, layer, made: null, tried: false, light: 0, shown: 1, row: new Float32Array(WIDTH * 4), at: new THREE.Vector3(), baked: null, across: 0, turning: 0 }))
     /* Pixels by which a star's corona is out of date */
     const stale = ({ at, across, baked, made, light }) => {
         if (!made?.rim || across < LEAST || !light) return 0
@@ -153,19 +158,19 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
     }
     const refresh = (star) => {
         const { entry, layer, at, turning, across } = star
-        baker.drawRim(star.made, entry, layer, at, turning, across)
+        baker.drawRim(star.made, entry, layer, at, turning, across, ease(0, 1, star.shown))
         star.baked = { at: at.clone(), across }
     }
-    let closed = false
+    let [closed, loading] = [false, false]
     // Asked for once, and a file that is missing only means that every star gets baked here
     let known = Promise.resolve(saved).catch((error) => { if (!closed) console.error(error); return null })
     /* Also for a picture that is still loading */
     const release = () => {
-        known?.then((kept) => { after(() => { kept?.image.close() }) })
+        known?.then((kept) => { after(() => { baker.after(() => { kept?.image.close() }) }) })
         known = null
     }
     const letGo = () => {
-        if (!known || stars.some(({ made }) => made?.rim?.saved)) return
+        if (!known || loading || stars.some(({ made }) => made?.rim?.saved || made?.was)) return
         baker.tidy(true)
         release()
     }
@@ -179,6 +184,8 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
         group,
         palette,
         load: async (order, ready, shown, stopped) => {
+            // Until its end, because a star that waits for its turn may still draw from the saved picture
+            loading = true
             const [lost, drawn] = [[], []]
             for (const star of stars) star.tried = false
             // All at once, because most drivers build several shaders at a time
@@ -195,7 +202,7 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
                 if (made) {
                     baker.drawGround(made, star.entry, star.layer)
                     // Keeps only whether there is a ground, because tidy() disposes of what draws it
-                    Object.assign(star, { made: { ...made, ground: Boolean(made.ground) }, baked: null })
+                    Object.assign(star, { made: { ...made, ground: Boolean(made.ground) }, baked: null, shown: 1 })
                     if (!made.whole) lost.push(star.layer)
                 }
                 drawn.push(star.layer)
@@ -209,17 +216,18 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
                 }
             }
             baker.tidy(false)
+            loading = false
             letGo()
             return lost
         },
-        still: () => stars.filter(({ made, tried }) => made?.rim?.saved && !tried).map(({ layer }) => layer),
+        still: (all = false) => stars.filter(({ entry, made, tried }) => made?.rim?.saved && !tried && (all || !staysSaved(partsOf(entry)))).map(({ layer }) => layer),
+        fetch: (i) => baker.fetchRim(partsOf(entries[i])).catch(() => {}),
         enliven: async (i, stopped) => {
             const star = stars[i]
             const rim = await baker.liveRim(partsOf(star.entry), [])
             if (stopped()) return true
             star.tried = true
-            if (rim) Object.assign(star, { made: { ...star.made, rim }, baked: null })
-            letGo()
+            if (rim) Object.assign(star, { made: { ...star.made, rim, was: star.made.rim }, baked: null, shown: 0 })
             return Boolean(rim)
         },
         place: (i, matrix, eye, across, { light = 1, swell = 1, turning = 0 } = {}) => {
@@ -241,9 +249,17 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
                 limb, made?.ground ? floor : HIDDEN, i, reach, seed & 65535, seed >>> 16, ...frontSpan(made?.rim?.front ? made.rim : undefined, reach),
             ])
         },
-        refresh: () => {
+        refresh: (gap = Infinity) => {
             let [next, most] = [null, 0.5]
             for (const star of stars) {
+                if (star.shown < 1) {
+                    star.shown = star.light && star.across >= FADES ? Math.min(1, star.shown + gap / FADE) : 1
+                    star.baked = null
+                    if (star.shown === 1) {
+                        star.made = { ...star.made, was: null }
+                        letGo()
+                    }
+                }
                 const off = stale(star)
                 if (off === Infinity) refresh(star)
                 else if (off > most) [next, most] = [star, off]
@@ -278,9 +294,9 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
             after(() => {
                 for (const { mesh } of runs) mesh.geometry.dispose()
                 material.dispose()
-                palette.dispose()
                 // The cards' shader reads its pictures, and one that is still being built would make them again
                 baker.dispose()
+                baker.after(() => { palette.dispose() })
             })
         },
     }

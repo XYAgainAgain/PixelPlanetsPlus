@@ -53,6 +53,9 @@ const refused = ({ backend }, pipeline) => {
     return error === true || Boolean(backend.gl && programGPU && backend.gl.getProgramParameter(programGPU, backend.gl.LINK_STATUS) === false)
 }
 
+let log = null
+export const logBuilds = () => log ??= []
+
 export const checked = async (renderer, object, target, start) => {
     if (renderer.hasInitialized?.() === false) await renderer.init()
     const made = watch(renderer)
@@ -60,10 +63,12 @@ export const checked = async (renderer, object, target, start) => {
     // compileAsync() goes by the renderer's settings, and render() by the target's, so r188 would build everything twice
     if (target) Object.assign(renderer, { depth: target.depthBuffer, stencil: target.stencilBuffer })
     let building
+    const at = log && performance.now()
     try { building = start() } finally { Object.assign(renderer, { depth, stencil }) }
     await building
     object.traverse(({ material }) => {
         const pipeline = material && made?.get(material)
+        if (material && at !== null) log.push({ name: material.name, key: pipeline?.cacheKey, at, took: performance.now() - at })
         if (pipeline && refused(renderer, pipeline)) throw new Error(`The GPU refused a shader of ${material.name || material.type}.`)
     })
 }

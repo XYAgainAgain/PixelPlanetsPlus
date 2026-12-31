@@ -1,4 +1,4 @@
-interface StarSettings {
+export interface StarSettings {
     /* Feature size, above 0; divides the cells */
     readonly scale: number
     /* Octaves to add */

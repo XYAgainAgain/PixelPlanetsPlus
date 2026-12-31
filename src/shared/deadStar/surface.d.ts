@@ -1,8 +1,9 @@
 import type { Node, UniformNode, Vector3 } from 'three/webgpu'
-import type { Loop } from '../star/numbers.js'
 import type { DwarfKnobs } from './heat.js'
 import type { QuakeUniforms } from './quakes.js'
 import type { CrustKnobs, Crust, Crystal, CrystalKnobs, Glow, Neutron, Ripples, RowsNode } from './types.js'
+
+export { deadAngles, deadLoop } from './clock.js'
 
 /* A star in star-looks.json, with `type` "deadStar" */
 export interface DeadEntry {
@@ -95,11 +96,6 @@ export interface DeadUniforms extends DwarfKnobs, CrustKnobs, CrystalKnobs, Quak
 }
 /* One set per star */
 export declare const createDeadUniforms: (looks: DeadLooks) => DeadUniforms
-
-/* Phase is the host's clock ÷ `seconds` */
-export declare const deadLoop: (entry: Pick<DeadEntry, 'settings'>) => Loop
-/* Radians, for a y-up mesh that PPP's camera would see from +z: `mesh.rotation.set(...deadAngles(entry, phase), 'ZXY')` */
-export declare const deadAngles: (entry: Pick<DeadEntry, 'settings' | 'pose'>, phase: number) => [x: number, y: number, z: number]
 
 /* Call it on every frame that moves, after `eye`. Never builds a shader. */
 export declare const writeDead: (
