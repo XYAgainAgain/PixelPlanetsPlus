@@ -820,6 +820,8 @@ select.ui-select[data-enhanced] {
   --at: 0;
   --zero: 0;
   --at-x: calc(var(--knob) / 2 + var(--at) * (100% - var(--knob)));
+  /* The knob's center stops half a knob short of each end, so the last tenth takes the fill the rest of the way */
+  --fill-x: calc(var(--at-x) + var(--knob) * (max(0, var(--at) * 10 - 9) - max(0, 1 - var(--at) * 10)) / 2);
   --zero-x: 0%;
   position: relative;
   display: flex;
@@ -866,14 +868,10 @@ select.ui-select[data-enhanced] {
   }
 
   &::after {
-    inset-inline-start: max(2px, min(var(--zero-x), var(--at-x)));
-    inline-size: calc(max(var(--zero-x), var(--at-x)) - max(2px, min(var(--zero-x), var(--at-x))));
+    inset-inline-start: max(2px, min(var(--zero-x), var(--fill-x)));
+    inline-size: calc(min(100% - 2px, max(var(--zero-x), var(--fill-x))) - max(2px, min(var(--zero-x), var(--fill-x))));
     background: var(--color-accent);
     box-shadow: inset 0 2px rgb(255 255 255 / 0.28), inset 0 -2px rgb(0 0 0 / 0.25);
-  }
-
-  &:not([data-center])::after {
-    inline-size: min(var(--at-x) - 2px, var(--at) * 9999px);
   }
 
   > input {

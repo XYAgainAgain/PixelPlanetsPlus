@@ -12,7 +12,7 @@ import type { RingClock } from '../tsl/ring/common'
 import { seededRing } from '../tsl/ring/seeded'
 import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
 import type { PlanetTypeId } from '../tsl/values'
-import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, type PulsarKnobs } from '../tsl/pulsar/spec'
+import { BEAM_IDS, DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf, seededFlora, type Flora } from '../tsl/planets/fungalSpec'
 import { DISK_KNOBS, DISK_LOOK_IDS, type DiskDetails } from '../tsl/disk/spec'
@@ -94,7 +94,7 @@ interface Flat {
     ash: AshSettings
     // Undefined off Fungal World
     flora: Flora | undefined
-    // The pulsar's style index, then each of NUMBER_KNOBS in link steps
+    // The pulsar's style and beam indexes, then each of NUMBER_KNOBS in link steps
     pulsar: readonly number[]
     gas: readonly number[]
     // One bit per layer
@@ -126,12 +126,12 @@ const flatLook = ({ drama, tintStrength, highlight }: PlanetLook): Pick<Flat, 'd
     ({ drama: steps(drama, 100, [0, 1]), tint: steps(tintStrength, 100, [0, 1]), highlight: steps(highlight, 100, [0, 1]) })
 
 const flatPulsar = (knobs: PulsarKnobs): number[] => [
-    STYLE_IDS.indexOf(knobs.style), ...NUMBER_KNOBS.map((key) => steps(knobs[key], UNITS[key], RANGES[key].slice(0, 2) as [number, number])),
+    STYLE_IDS.indexOf(knobs.style), BEAM_IDS.indexOf(knobs.beams), ...NUMBER_KNOBS.map((key) => steps(knobs[key], UNITS[key], RANGES[key].slice(0, 2) as [number, number])),
 ]
 const DEFAULT_PULSAR_FLAT = flatPulsar(DEFAULT_PULSAR)
 const pulsarOf = (flat: readonly number[]): PulsarKnobs => ({
-    style: STYLE_IDS[flat[0]!]!,
-    ...Object.fromEntries(NUMBER_KNOBS.map((key, index) => [key, flat[index + 1]! / UNITS[key] + 0])) as Omit<PulsarKnobs, 'style'>,
+    style: STYLE_IDS[flat[0]!]!, beams: BEAM_IDS[flat[1]!]!,
+    ...Object.fromEntries(NUMBER_KNOBS.map((key, index) => [key, flat[index + 2]! / UNITS[key] + 0])) as Omit<PulsarKnobs, 'style' | 'beams'>,
 })
 
 const flatRing = (ring: RingSpec): FlatRing => ({
@@ -407,7 +407,7 @@ const passRing = (io: Stream, value: FlatRing | undefined, base: FlatRing): Flat
 
 const passPulsar = (io: Stream, flat: Flat, base: Flat): void => {
     const pulsar = [...flat.pulsar]
-    const limits = [[0, STYLE_IDS.length - 1], ...NUMBER_KNOBS.map((key) => [RANGES[key][0] * UNITS[key], RANGES[key][1] * UNITS[key]].map(Math.round))]
+    const limits = [[0, STYLE_IDS.length - 1], [0, BEAM_IDS.length - 1], ...NUMBER_KNOBS.map((key) => [RANGES[key][0] * UNITS[key], RANGES[key][1] * UNITS[key]].map(Math.round))]
     limits.forEach(([low, high], index) => {
         if (io.flag(pulsar[index] !== base.pulsar[index])) pulsar[index] = io.range(pulsar[index]!, low!, high!)
     })

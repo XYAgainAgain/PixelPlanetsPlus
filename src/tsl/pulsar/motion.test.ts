@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_EXPOSURE, MOST_SAMPLES, exposureOf, liveExposure, loopExposure, loopOf } from './motion'
+import { flowAt } from '../../shared/pulsar/entry.js'
+import { LIVE_EXPOSURE, MOST_SAMPLES, exposureOf, liveExposure, loopExposure, loopOf, openFor } from './motion'
 import {
     COLOR_SETS, DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, SLOTS, STYLE_IDS, hertzAt, lookOf, randomScheme, seededColors, seededPulsar, snapKnob, spinPosition, UPRIGHT,
 } from './spec'
@@ -17,11 +18,69 @@ describe('pulsar motion', () => {
         expect(loopOf(-0.05, 5)).toEqual({ turns: -1, seconds: 20 })
     })
 
+    it('shows an eye above the equator what a tipped star shows', () => {
+        const [height, heading] = [POSED.tip * Math.PI / 180, 1.1]
+        const eye = [Math.cos(height) * Math.sin(heading), Math.sin(height), Math.cos(height) * Math.cos(heading)] as const
+        for (const turn of [0, 0.1, 0.45, 0.8]) {
+            const tipped = exposureOf({ ...POSED, roll: 0 }, turn, 0.001)
+            const seen = exposureOf(POSED, turn - heading / (2 * Math.PI), 0.001, eye)
+            expect(seen.pulse).toBeCloseTo(tipped.pulse, 6)
+            expect(seen.flare).toBeCloseTo(tipped.flare, 6)
+        }
+    })
+
     it('opens an animation frame for the spin it shows, a slow one included', () => {
         const slow = { ...POSED, spin: 0.05 }
         expect(loopExposure(slow, 0.25, 5, 1 / 12)).toEqual(exposureOf(slow, 0.25, 1 / 5 / 12))
         expect(loopExposure({ ...POSED, spin: 0.09 }, 0.25, 5, 1 / 12)).toEqual(loopExposure({ ...POSED, spin: 0.11 }, 0.25, 5, 1 / 12))
         expect(liveExposure(POSED, 0.4)).toEqual(exposureOf(POSED, 0.4 * POSED.spin, POSED.spin * LIVE_EXPOSURE))
+    })
+
+    it('ends a loop where it began, with the wobble, the arcs, and the lightning in it', () => {
+        const spec = { ...lookOf('NJ12').knobs, seed: 12 }
+        for (const loop of [0.5, 2, 5, 20, 1000]) {
+            const { turns } = loopOf(spec.spin, loop)
+            const at = (phase: number) => flowAt(spec, phase * loop, phase * turns, turns / loop, { loop })
+            for (const [first, last] of [[at(0), at(1)], [at(0.3), at(1.3)]] as const) {
+                expect(last.bolts.seed).toBe(first.bolts.seed)
+                expect(last.bursts).toHaveLength(6)
+                // The light runs around a circle of cells, so its ends may sit on either side of the seam
+                const circles = ({ flow, period, wave, drift, bolts }: typeof first) => [flow / period, wave.ripple / wave.period, drift / 2 / Math.PI, bolts.phase].flatMap((turn) => [Math.cos(2 * Math.PI * turn), Math.sin(2 * Math.PI * turn)])
+                const numbers = (now: typeof first) => [
+                    ...circles(now), ...now.sweep, now.sway, now.wave.pole, now.wave.pulse, ...now.wave.upper.flat(), ...now.wave.lower.flat(),
+                    ...now.bursts.flatMap(({ light, start, span, height, half, age }) => light > 1e-6 ? [light, Math.cos(start), Math.sin(start), span, height, half, age] : [0]),
+                ]
+                numbers(last).forEach((value, i) => { expect(value).toBeCloseTo(numbers(first)[i]!, 5) })
+            }
+        }
+    })
+
+    it('holds a saved frame open for a share of its time, down to a frozen instant, or longer than it lasts', () => {
+        const open = (shutter: number, frame: number) => openFor({ ...POSED, shutter }, frame)
+        expect([0, 1, 2, 4].map((shutter) => open(shutter, 1 / 12))).toEqual([0, 1 / 48, 1 / 24, 1 / 12])
+        expect(open(4, 1 / 90)).toBe(1 / 90)
+        expect(open(12, 1 / 30)).toBe(1 / 20)
+        expect(open(5, 1 / 12)).toBe(1 / 12)
+        expect(loopExposure({ ...POSED, spin: 716, shutter: 0 }, 0.25, 5, 1 / 12)).toMatchObject({ samples: 1, whole: false })
+    })
+
+    it('keeps every swoosh with its beam, whatever the loop does to the spin and whichever way the clock runs', () => {
+        for (const [spin, loop] of [[0.1, 2], [4.2, 5], [-4.2, 0.5], [4.2, undefined]] as const) {
+            const spec = { ...lookOf('NJ12').knobs, seed: 12, spin }
+            const rate = loop ? Math.abs(loopOf(spin, loop).turns) / loop : Math.abs(spin)
+            const seen = [0, 0]
+            for (let i = 0; i < 400; i += 1) for (const back of [false, true]) {
+                const seconds = i / 400 * (loop ?? 20)
+                const now = flowAt(spec, seconds, Math.sign(spin) * rate * seconds, rate, { loop, back })
+                expect(now.trail).toBe(back ? -now.way : now.way)
+                for (const { start, age, light } of now.bursts) if (light > 0) {
+                    seen[+back]! += 1
+                    const front = start + now.trail * now.rate * age - Math.atan2(-now.sweep[0], now.sweep[1])
+                    expect(Math.cos(2 * front)).toBeCloseTo(-1, 6)
+                }
+            }
+            expect(Math.min(...seen)).toBeGreaterThan(20)
+        }
     })
 
     it('samples an exposure by the turn it spans, up to a whole turn that holds still', () => {
@@ -48,7 +107,7 @@ describe('pulsar motion', () => {
 
 describe('pulsar settings', () => {
     it('fills every look with knobs a link can hold and a full set of colors', () => {
-        expect(LOOK_NAMES).toHaveLength(10)
+        expect(LOOK_NAMES).toHaveLength(11)
         for (const name of LOOK_NAMES) {
             const { seed, colors, knobs } = lookOf(name)
             expect(Number.isSafeInteger(seed)).toBe(true)

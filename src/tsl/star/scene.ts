@@ -1,23 +1,19 @@
-import { Group, type Vector2, type Vector4 } from 'three/webgpu'
+import { Group, type Vector2 } from 'three/webgpu'
+import { starNumbers } from '../../shared/star/numbers.js'
 import { DITHER_MODES } from '../lightRig'
 import { diskColors } from '../disk/spec'
 import { createStarDisk } from '../disk/view'
 import { writePalette } from '../ring/common'
 import { createCorona } from './corona'
-import { SWELL } from './frame'
 import { createKept, type Free } from './kept'
-import { tuningFor } from './looks/spec'
-import { DEGREE, beatOf, saltOf, turnOf } from './pose'
+import { DEGREE, saltOf, turnOf } from './pose'
 import { createProminences } from './prominences'
 import type { Picture } from './runtime'
 import { starFace } from './shape'
-import { loopOf, octavesFor, type Star } from './spec'
+import { loopOf, type Star } from './spec'
 import { createSpots, reseedSpots } from './spots'
 import { createSurface, type Field } from './surface'
 import { createStarShared, createSurfaceKnobs } from './uniforms'
-
-// Heat gained at Pulse 100%
-const FLUSH = 0.12
 
 export interface Draw extends Pick<Picture<Star>, 'star' | 'disk' | 'pixels' | 'dither' | 'phase'>, Partial<Pick<Picture, 'grip'>> {
     readonly first: string
@@ -78,9 +74,9 @@ export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free
         const { star, phase } = draw
         const { knobs } = star
         const loop = loopOf(knobs)
-        const beat = beatOf(star, phase)
+        const numbers = starNumbers(star, draw, draw.pixels, phase)
         const { surface, corona } = worn!
-        u.pixels.value = draw.pixels * (1 + SWELL * beat)
+        u.pixels.value = draw.pixels * numbers.swell
         u.frame.value = cells
         u.tilt.value = -star.tilt * DEGREE
         u.tip.value = star.tip * DEGREE
@@ -94,25 +90,22 @@ export const createScene = (fields: Readonly<Record<string, Field>>, free?: Free
         u.outline.value = knobs.outline
         u.squash.value = knobs.squash
         if (painted !== star.colors) { painted = star.colors; writePalette(u.colors, painted); disk.paint(diskColors(painted)) }
-        const tuning = tuningFor(draw.first, draw.second, draw.mix, star.cells)
-        const count = star.cells * tuning.cells
-        k.cells.value = count / knobs.scale
-        k.octaves.value = octavesFor(count, knobs.scale, knobs.detail, draw.pixels)
+        k.cells.value = numbers.cells
+        k.octaves.value = numbers.octaves
         for (const id of ['threads', 'contrast', 'patches', 'hatch', 'limb', 'poles'] as const) k[id].value = knobs[id]
         k.limbFloor.value = star.floor
-        k.warmth.value = knobs.warmth + tuning.heat + FLUSH * beat
+        k.warmth.value = numbers.warmth
         const marked = `${star.seed} ${star.marks}`
         if (spotted !== marked) {
             spotted = marked
-            reseedSpots(spots, star.seed)
-            for (const size of spots.sizes.array as Vector4[]) size.set(size.x * star.marks, size.y * star.marks ** 2, size.z, size.w)
+            reseedSpots(spots, star.seed, star.marks)
         }
         spots.cover.value = k.cover.value = knobs.cover
 
         if (draw.disk) disk.write(draw.disk.shape, draw.disk, draw.pixels, draw.disk.phase)
         surface.blend.value = draw.mix
         corona.write(knobs)
-        corona.knobs.pulse.value = 0.5 + 0.5 * beat
+        corona.knobs.pulse.value = 0.5 + 0.5 * numbers.beat
         ;(corona.knobs.sway.value as Vector2).set(...draw.sway)
         if (draw.show === 'all' && groups.prominences.visible) {
             const flare = `${star.seed} ${knobs.activity} ${knobs.flares}`

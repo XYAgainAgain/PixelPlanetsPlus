@@ -17,7 +17,7 @@ import type { LookPart } from './looks/spec'
 import type { Looks } from './looks/contract'
 import { faceRamp, slot } from './palettes'
 import { anglesOf, levelToStar } from './pose'
-import { MOST_EVENTS, seededQuakes, type Quake } from './quakes'
+import { seededQuakes, writeQuakes, type Quake } from './quakes'
 import { CELLS, type DeadStar } from './spec'
 import { createSurface } from './surface'
 import { createTables } from './tables'
@@ -119,12 +119,7 @@ export const createDeadScene = (looks: { readonly [Part in LookPart]: Readonly<R
         h.scars.value = knobs.cover
         h.bend.value = 1 / (1 - knobs.bend)
 
-        const events = [...draw.events, ...(star.kind === 'magnetar' ? seededQuakes(star.seed, knobs.quakes, u.seconds.value, phase).map((quake) => ({ ...quake, power: quake.power * (draw.quakes ?? 1) })) : [])].slice(0, MOST_EVENTS)
-        u.eventCount.value = events.length
-        events.forEach(({ at, age, power }, i) => {
-            ;(u.events.array![i] as Vector4).set(...at, age)
-            ;(u.powers.array![i] as Vector4).set(power, 0, 0, 0)
-        })
+        u.eventCount.value = writeQuakes(u, [...draw.events, ...(star.kind === 'magnetar' ? seededQuakes(star.seed, knobs.quakes, u.seconds.value, phase).map((quake) => ({ ...quake, power: quake.power * (draw.quakes ?? 1) })) : [])])
 
         glowGain.value = (star.kind === 'whiteDwarf' ? DWARF_GLOW : 1) * Math.min(1, knobs.strength * 5)
         // The band counts in star radii

@@ -1,8 +1,9 @@
 import { BufferAttribute, BufferGeometry } from 'three/webgpu'
 import { Fn, If, cos, float, floor, length, max, normalize, positionGeometry, sin, sqrt, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { starBulge } from '../../shared/star/shape.js'
 import { type NF, type NV2, type NV3, type NV4 } from '../common'
 import { ditherRank } from '../lighting'
-import { drift, salted, swing } from './noise'
+import { timeOf } from './looks/parts'
 import type { StarShared } from './uniforms'
 
 const TURN = 2 * Math.PI
@@ -33,9 +34,7 @@ export const toStar = (u: StarShared, level: NV3): NV3 => {
 /* Edge distance over a round star's, toward `level`. Mirrored by bulgeAt in pose.ts. */
 export const bulge = (u: StarShared, level: NV2): NF => {
     const rim = toStar(u, vec3(normalize(level.add(vec2(0.000001, 0.0))), 0.0)).toVar()
-    const wide = swing(rim.mul(1.7).add(drift(u, 1, 0.35)), salted(u, 90))
-    const fine = swing(rim.mul(5.3).add(drift(u, -2, 0.3, 1.0)), salted(u, 91))
-    return wide.mul(0.72).add(fine.mul(0.28)).mul(u.outline).add(1.0)
+    return starBulge(rim, u.salt, u.outline, timeOf(u))
 }
 
 /* xyz: a unit direction in the star's frame. w: 1 mid-disc, 0 at the edge, negative outside. Mirrored by pointOnStar in pose.ts. */

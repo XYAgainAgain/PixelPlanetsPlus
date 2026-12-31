@@ -10,7 +10,7 @@ import { atmosphereActive, canHaveAtmosphere, defaultAtmosphere, seededAtmospher
 import { seededAsh } from '../tsl/ashSpec'
 import { seededFlora } from '../tsl/planets/fungalSpec'
 import { PLANETS, type PlanetTypeId } from '../tsl/values'
-import { DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
+import { BEAM_IDS, DEFAULT_PULSAR, LOOK_NAMES, NUMBER_KNOBS, RANGES, STYLE_IDS, lookOf, samePulsar, seededPulsar, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { SEEDED_FIT, seededRing, seededRings, standingDisk } from '../tsl/ring/seeded'
 import { CURVED_KEYS, CURVES, HOST_RADIUS, PALETTES, STYLE_IDS as RING_STYLES, outerEdge, ringsFit, standingRing, type RingSpec } from '../tsl/ring/spec'
 import { createRng } from '../rng'
@@ -434,6 +434,7 @@ describe('share payloads', () => {
             if (type === 'pulsar') {
                 const pulsar = (edits: Partial<PulsarKnobs>) => check({ knobs: { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, ...edits } } })
                 for (const style of STYLE_IDS) if (style !== DEFAULT_PULSAR.style) pulsar({ style })
+                for (const beams of BEAM_IDS) if (beams !== DEFAULT_PULSAR.beams) pulsar({ beams })
                 for (const key of NUMBER_KNOBS) for (const value of RANGES[key].slice(0, 2)) if (value !== DEFAULT_PULSAR[key]) pulsar({ [key]: value })
                 for (const name of LOOK_NAMES) if (!samePulsar(lookOf(name).knobs, DEFAULT_PULSAR)) pulsar(lookOf(name).knobs)
                 pulsar({ spin: 716, star: 0.095, beamWidth: 17 })

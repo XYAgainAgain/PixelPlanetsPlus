@@ -40,7 +40,6 @@ import { createIslands, reseedIslands, setIslandsCustomTime, updateIslandsTime }
 import { createLavaWorld, reseedLavaWorld, setLavaWorldCustomTime, updateLavaWorldTime } from './planets/lavaWorld'
 import { createLegacyAsteroid, legacyAsteroidMetadata, reseedLegacyAsteroid, setLegacyAsteroidCustomTime, updateLegacyAsteroidTime } from './planets/legacyAsteroid'
 import { createNoAtmosphere, reseedNoAtmosphere, setNoAtmosphereCustomTime, updateNoAtmosphereTime } from './planets/noAtmosphere'
-import { createPulsar, pulsarMetadata } from './planets/pulsar'
 import {
     createLegacyStar, legacyStarMetadata, legacyStarPalette, reseedLegacyStar, setLegacyStarCustomTime, updateLegacyStarTime,
 } from './planets/legacyStar'
@@ -532,6 +531,12 @@ const starFactory = (type: StarTypeId) => ({ metadata: PLANETS[type], create: (s
     return runtime(PLANETS[type], { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [p.palette], seed)
 } })
 
+type PulsarMaker = typeof import('./planets/pulsar').createPulsar
+let makePulsar: PulsarMaker | null = null
+let pulsarLoading: Promise<void> | null = null
+const loadPulsar = (): Promise<void> | null => makePulsar ? null
+    : pulsarLoading ??= import('./planets/pulsar').then(({ createPulsar }) => { makePulsar = createPulsar }).finally(() => { pulsarLoading = null })
+
 type FungalMaker = typeof import('./planets/fungal').createFungal
 let makeFungal: FungalMaker | null = null
 let fungalLoading: Promise<void> | null = null
@@ -608,9 +613,10 @@ export const PLANET_FACTORIES = [
         return runtime(galaxyMetadata, p, reseedGalaxy, updateGalaxyTime, setGalaxyCustomTime,
             [arrayTargets(p.uniforms.galaxy.colors.array)], seed)
     } },
-    { metadata: pulsarMetadata, create: (seed: number) => {
-        const p = createPulsar(seed, holdWhileBuilding)
-        return runtime(pulsarMetadata, { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [uniformTargets(p.uniforms.colors)], seed)
+    { metadata: PLANETS.pulsar, create: (seed: number) => {
+        if (!makePulsar) throw new Error('loadPlanet comes before a Pulsar.')
+        const p = makePulsar(seed, holdWhileBuilding)
+        return runtime(PLANETS.pulsar, { ...p, stillOnCustomTime: true }, p.reseed, p.updateTime, p.setCustomTime, [uniformTargets(p.uniforms.colors)], seed)
     } },
     { metadata: legacyGasGiantMetadata, create: (seed: number) => {
         const p = createLegacyGasGiant(seed)
@@ -690,7 +696,7 @@ export const stillPhaseAt = (turn: number, position: number, span: number): numb
 export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = []): Promise<void> | null => {
     if (!isStarType(type)) {
         const disks = rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
-        const body = type === 'fungal' ? loadFungal() : null
+        const body = type === 'fungal' ? loadFungal() : type === 'pulsar' ? loadPulsar() : null
         return disks && body ? Promise.all([disks, body]).then(() => {}) : disks ?? body
     }
     if (starMakers[type]) return null

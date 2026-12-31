@@ -1,8 +1,8 @@
+import { SWELL } from '../../shared/star/numbers.js'
 import { prominenceReach } from './prominences/growth'
 import type { Star } from './spec'
 
-// Share the star swells at Pulse 100%
-export const SWELL = 0.07
+export { SWELL }
 
 const flares = new WeakMap<Star, number>()
 const flareReach = (star: Star): number => {

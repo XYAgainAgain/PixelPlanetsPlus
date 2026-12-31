@@ -6,7 +6,7 @@ import {
 } from '../tsl/settings'
 import { CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
-import { DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
+import { BEAM_IDS, DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type BeamId, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
 import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf } from '../tsl/planets/fungalSpec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { BUDDY_IDS, NO_BUDDY, sameBuddy, type BuddyKnobs } from '../tsl/star/buddy'
@@ -161,12 +161,13 @@ const validatePulsar = (value: unknown): PulsarKnobs | undefined => {
     if (value === undefined) return undefined
     const source = object(value, 'knobs.pulsar')
     if (!STYLE_IDS.includes(source.style as StyleId)) throw new SceneRecipeError(`expected one of ${STYLE_IDS.join(', ')}`, 'knobs.pulsar.style')
+    if (!BEAM_IDS.includes(source.beams as BeamId)) throw new SceneRecipeError(`expected one of ${BEAM_IDS.join(', ')}`, 'knobs.pulsar.beams')
     const numbers = Object.fromEntries(NUMBER_KNOBS.map((key) => {
         const path = `knobs.pulsar.${key}`
         const [low, high] = RANGES[key]
         return [key, Math.round(inRange(finite(source[key], path), [low, high], path) * UNITS[key]) / UNITS[key] + 0]
     }))
-    const pulsar = { style: source.style as StyleId, ...numbers } as PulsarKnobs
+    const pulsar = { style: source.style as StyleId, beams: source.beams as BeamId, ...numbers } as PulsarKnobs
     return samePulsar(pulsar, DEFAULT_PULSAR) ? undefined : pulsar
 }
 

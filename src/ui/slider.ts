@@ -28,11 +28,15 @@ export const wearStar = (next: StarWear | null): void => {
     star = next
     for (const refresh of starSliders) refresh()
 }
+/* Does nothing once other knobs are on, so two cards can trade places in either order */
+export const takeOffStar = (knobs: StarWear['knobs'] | undefined): void => {
+    if (star && star.knobs === knobs) wearStar(null)
+}
 
 // A new palette repaints every star knob, so only the ones near the screen pay for it.
 const enters = new WeakMap<Element, (near: boolean) => void>()
 const watcher = typeof IntersectionObserver === 'undefined' ? null
-    : new IntersectionObserver((entries) => { for (const { target, isIntersecting } of entries) enters.get(target)?.(isIntersecting) }, { rootMargin: '200px' })
+    : new IntersectionObserver((entries) => { for (const { target, isIntersecting } of entries) enters.get(target)?.(isIntersecting) }, { rootMargin: '200px', scrollMargin: '200px' })
 
 const spin = (canvas: HTMLCanvasElement): Animation => {
     const turn = canvas.animate(
@@ -78,7 +82,7 @@ export const setupSlider = (root: HTMLElement): void => {
         if (key === drawn) return
         drawn = key
         const sprite = paint()
-        root.style.setProperty('--knob', star && hasStar ? `${sprite.height / 8}rem` : '')
+        root.style.setProperty('--knob', key.startsWith('star ') ? `${sprite.height / 8}rem` : '')
         canvas.classList.toggle('is-smooth', sprite.height > SMOOTH_FROM)
         drawSprite(canvas, sprite)
     }
@@ -95,12 +99,16 @@ export const setupSlider = (root: HTMLElement): void => {
         if (steps <= 12) root.style.setProperty('--steps', String(steps))
 
         const starName = root.dataset['star']
-        if (star && starName) {
-            const { colors, knobs: { STAR_KNOBS, STRIPS, starKnobPicture, stripRate } } = star
+        const paint = starName && star?.knobs.STAR_KNOBS[starName]
+        if (star && paint) {
+            const { colors, knobs: { STRIPS, starKnobPicture, stripRate } } = star
             play(STRIPS.has(starName) ? stripRate(starName, value) : null)
-            const paint = STAR_KNOBS[starName]
-            // Another star type's hidden sliders have no drawing here
-            if (near && paint) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => paint({ at, value, colors }))
+            if (near) draw(`star ${starName} ${starKnobPicture(starName, { at, value, colors })}`, () => paint({ at, value, colors }))
+            else if (!drawn.startsWith('star ')) {
+                // Or its planet shows for a frame on the way in
+                drawn = ''
+                canvas.width = 0
+            }
             return
         }
         const name = root.dataset['planet']

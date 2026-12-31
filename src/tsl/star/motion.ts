@@ -1,7 +1,9 @@
+import { fraction } from '../../shared/star/numbers.js'
 import type { Loop } from './spec'
 
+export { fraction }
+
 type Pair = readonly [number, number]
-export const fraction = (value: number): number => value - Math.floor(value)
 
 const SHOVE = 9
 const SPRING = 46

@@ -1,23 +1,13 @@
-/* A look's outer call runs outside Fn(), so toVar() and If() stay in the inner one */
 import type { NF, NV3 } from '../../common'
 import type { CoronaKnobs, Place } from '../../star/corona/parts'
+import type { CrystalInk, Ink } from '../../../shared/deadStar/types.js'
 import type { Table } from '../tables'
 import type { DeadShared, LookKnobs } from '../uniforms'
 
-export interface Ink {
-    /* 0 (darkest) to 1 (white-hot), about 0.5 on average */
-    readonly heat: NF
-    /* 0 is none, 0.5 the Crack color, 1 white-hot */
-    readonly line?: NF
-    /* 1 is two palette steps down */
-    readonly dark?: NF
-}
-export interface CrystalInk extends Ink {
-    /* 1 where crystal has grown; all 0 at `k.grown` 0, all 1 at 1 */
-    readonly solid: NF
-}
+export type { CrystalInk, Ink }
 
-/* `at` is a unit direction in the star's frame, y through the poles, already bent by gravity */
+/* A look's outer call runs outside Fn(), so toVar() and If() stay in the inner one.
+   `at` is a unit direction in the star's frame, y through the poles, already bent by gravity. */
 type Look<Out> = (u: DeadShared, k: LookKnobs, table: Table) => (at: NV3) => Out
 export type Ripples = Look<Ink>
 export type Crystal = Look<CrystalInk>

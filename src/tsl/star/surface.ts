@@ -1,5 +1,6 @@
 import { MeshBasicNodeMaterial, Mesh } from 'three/webgpu'
-import { Fn, If, clamp, float, floor, max, min, mix, sqrt, uniform, vec4 } from 'three/tsl'
+import { Fn, If, clamp, float, floor, uniform, vec4 } from 'three/tsl'
+import { starHeat } from '../../shared/star/heat.js'
 import type { NF, NV3 } from '../common'
 import { paletteAt } from '../ring/common'
 import { RIM_CUT, artPixel, artRank, createDisc, surfacePoint } from './shape'
@@ -18,22 +19,11 @@ export const createSurface = (u: StarShared, k: SurfaceKnobs, first: Field, seco
         const out = vec4(0.0).toVar()
         const spot = surfacePoint(u)(flat).toVar()
         If(spot.w.greaterThan(RIM_CUT), () => {
-            const marks = spots ? readSpots(spot.xyz, u, spots) : null
-            const heat = float(0.0).toVar()
-            const read = (at: NV3): void => {
-                if (second) {
-                    If(blend.lessThan(1.0), () => { heat.assign(first(at, u, k)) })
-                    If(blend.greaterThan(0.0), () => { heat.assign(mix(heat, second(at, u, k), blend)) })
-                } else heat.assign(first(at, u, k))
-                heat.assign(heat.sub(0.5).mul(k.contrast.mul(1.6)).add(0.62).add(k.warmth))
-                heat.addAssign(spot.y.mul(spot.y).mul(0.62).sub(0.22).mul(k.poles))
-                heat.assign(max(heat.sub(float(1.0).sub(sqrt(spot.w)).mul(k.limb).mul(0.62)), min(heat, k.limbFloor)))
-            }
-            if (marks) {
-                const at = marks.at.toVar()
-                heat.assign(marks.heat)
-                If(marks.clear, () => { read(at); heat.addAssign(marks.glow) })
-            } else read(spot.xyz)
+            const heat = starHeat({
+                direction: spot.xyz, facing: spot.w, knobs: k, blend,
+                first: (at) => first(at, u, k), second: second && ((at) => second(at, u, k)),
+                spot: spots && readSpots(spot.xyz, u, spots),
+            })
             const step = clamp(floor(float(1.0).sub(heat).mul(RAMP).add(rank.sub(0.5).mul(k.hatch))), 0.0, RAMP - 1).toVar()
             out.assign(paletteAt(u.colors.slice(0, RAMP), step))
         })

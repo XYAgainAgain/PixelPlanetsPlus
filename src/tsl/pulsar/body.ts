@@ -3,14 +3,17 @@ import {
     Break, Discard, Fn, If, Loop, abs, clamp, depth, dot, float, floor, int, ivec2, max, min, mix, positionGeometry, screenCoordinate, select,
     sqrt, texture, uniform, uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl'
-import { deriveSeed } from '../../rng'
+import { ballValue } from '../../shared/pulsar/ball.js'
+import { beamGrain, beamLight, beamNearness, beamValue } from '../../shared/pulsar/beams.js'
+import { crossFlare, haloGlow, haloValue } from '../../shared/pulsar/flare.js'
+import { loopNoise, swing } from '../../shared/pulsar/noise.js'
+import { uniformsOf } from '../../shared/pulsar/uniforms.js'
 import type { NF, NV2, NV3, NV4, UV4 } from '../common'
 import { createDiscMesh } from '../discMesh'
 import { ditherRank } from '../lighting'
 import { createDitherMode } from '../lightRig'
 import { MOST_SAMPLES, type Exposure } from './motion'
-import { PERIOD, loopNoise, swing } from './noise'
-import { EYE, STYLE_IDS, beamLengthOf, tubeOf, type PulsarKnobs } from './spec'
+import { EYE, STYLE_IDS, type PulsarKnobs } from './spec'
 
 export { EYE }
 
@@ -20,6 +23,8 @@ const BEAM_BUDGET = 12
 const BEAM_POSES = 4
 const FOG_STEPS = 8
 const TRACE_STEPS = 12
+// Streamers draw no closed field
+const OPEN = STYLE_IDS.indexOf('streamers') - 0.5
 // Share of a step that dithers
 const HATCH = 0.7
 
@@ -28,7 +33,7 @@ export const RANK = {
     halo: 0.1, fieldDeep: 0.2, beamDeep: 0.3, star: 0.4, fieldMiddle: 0.5, beamMiddle: 0.6, field: 0.7, beam: 0.8, spark: 0.9, core: 0.95,
 } as const
 
-const poseVectors = (x: number, y: number, z: number) => {
+export const poseVectors = (x: number, y: number, z: number) => {
     const values = Array.from({ length: MOST_SAMPLES + 1 }, () => new Vector3(x, y, z))
     const node = uniformArray(values, 'vec3')
     const at = (index: Node<'int'>): NV3 => node.element(index) as unknown as NV3
@@ -75,13 +80,9 @@ export const createPulsarUniforms = () => ({
 })
 export type PulsarUniforms = ReturnType<typeof createPulsarUniforms>
 
-const turnOf = (turns: number): [number, number] => {
-    const angle = (turns - Math.floor(turns)) * 2 * Math.PI
-    return [Math.cos(angle), Math.sin(angle)]
-}
-
-export const writePulsar = (u: PulsarUniforms, spec: PulsarKnobs, seed: number, exposure: Exposure, phase: number): void => {
-    u.salt.value = deriveSeed(seed, 31)
+export const writePulsar = (u: PulsarUniforms, spec: PulsarKnobs, seed: number, exposure: Exposure, phase: number): { run: number, tail: number } => {
+    const { salt, churn, flow, pulse, flare, beam, ring, tube, run, tail } = uniformsOf(spec, seed, exposure, phase)
+    u.salt.value = salt
     u.style.value = STYLE_IDS.indexOf(spec.style)
     u.samples.value = exposure.samples
     u.beamPoses.value = Math.min(exposure.samples, BEAM_POSES)
@@ -94,21 +95,21 @@ export const writePulsar = (u: PulsarUniforms, spec: PulsarKnobs, seed: number, 
         u.starZ.values[i]!.set(...star[2])
     })
     u.starY.value.set(...exposure.poses[0]!.star[1])
-    u.churn.value.set(...turnOf(-3 * phase), ...turnOf(2 * phase))
-    u.flow.value = phase % 1 * PERIOD
-    u.pulse.value = exposure.pulse * spec.pulse
-    u.flare.value = exposure.flare
-    u.star.value = spec.star
-    u.beamLength.value = beamLengthOf(spec)
-    u.beamSpread.value = Math.tan(spec.beamWidth * Math.PI / 360)
-    u.beamFoot.value = spec.star * 0.22 + spec.beamWidth * 0.0006
+    u.churn.value.set(...churn)
+    u.flow.value = flow
+    u.pulse.value = pulse
+    u.flare.value = flare
+    u.star.value = beam.star
+    u.beamLength.value = beam.length
+    u.beamSpread.value = beam.spread
+    u.beamFoot.value = beam.foot
     u.grain.value = spec.grain
     u.field.value = spec.field
 
-    for (const [i, sign] of [[0, 1], [1, -1]] as const) quadOf(u.beamQuads[i]!, exposure, sign, u.beamLength.value, u.beamFoot.value + u.beamSpread.value * u.beamLength.value)
-    const { ring, tube } = tubeOf(spec)
+    for (const [i, sign] of [[0, 1], [1, -1]] as const) quadOf(u.beamQuads[i]!, exposure, sign, beam.length, beam.foot + beam.spread * beam.length)
     u.ring.value = ring
     u.tube.value = tube
+    return { run, tail }
 }
 
 const quadOf = (quad: PulsarUniforms['beamQuads'][number], exposure: Exposure, sign: number, length: number, widest: number): void => {
@@ -136,65 +137,10 @@ const square = (value: NF): NF => value.mul(value)
 
 const along = (spot: NV2, z: NF): NV3 => vec3(spot.mul(float(1.0).sub(z.div(EYE))), z)
 
-const beamLight = (u: PulsarUniforms, spot: NV2, axis: NV3, front: NF): { light: NF, middle: NV3 } => {
-    const light = float(0.0).toVar()
-    const middle = vec3(0.0).toVar()
-    const a = vec3(spot, 0.0)
-    const b = vec3(spot.mul(-1 / EYE), 1.0).toVar()
-    const sa = dot(a, axis).toVar()
-    const steep = dot(b, axis).toVar()
-    const sb = select(steep.lessThan(0.0), min(steep, -0.0001), max(steep, 0.0001)).toVar()
-    const k = u.beamSpread
-    const foot = u.star.mul(0.9)
-    const wide = u.beamFoot.add(k.mul(sa.sub(foot))).toVar()
-    const atFoot = foot.sub(sa).div(sb).toVar()
-    const atTip = u.beamLength.sub(sa).div(sb).toVar()
-    const lo = max(min(atFoot, atTip), front).toVar()
-    const hi = max(atFoot, atTip).toVar()
-    // Inside the cone where A z² + 2 B z + C < 0
-    const raw = dot(b, b).sub(sb.mul(sb).mul(k.mul(k).add(1.0))).toVar()
-    const A = select(abs(raw).lessThan(0.0001), float(0.0001), raw).toVar()
-    const B = dot(a, b).sub(sb.mul(sa.add(k.mul(wide)))).toVar()
-    const C = dot(a, a).sub(sa.mul(sa)).sub(wide.mul(wide)).toVar()
-    const root = B.mul(B).sub(A.mul(C)).toVar()
-    If(root.greaterThan(0.0), () => {
-        const r = sqrt(root).toVar()
-        const one = B.negate().sub(r).div(A).toVar()
-        const two = B.negate().add(r).div(A).toVar()
-        If(A.greaterThan(0.0), () => {
-            lo.assign(max(lo, one))
-            hi.assign(min(hi, two))
-        }).ElseIf(sb.greaterThan(0.0), () => { lo.assign(max(lo, one)) }).Else(() => { hi.assign(min(hi, two)) })
-    }).ElseIf(A.greaterThan(0.0), () => { hi.assign(lo.sub(1.0)) })
-    If(hi.greaterThan(lo), () => {
-        const step = hi.sub(lo).div(float(u.beamSteps)).toVar()
-        const sum = vec4(0.0).toVar()
-        Loop({ start: int(0), end: u.beamSteps, type: 'int', condition: '<' }, ({ i }) => {
-            const q = along(spot, lo.add(step.mul(float(i).add(0.5)))).toVar()
-            const s = dot(q, axis).toVar()
-            const w = u.beamFoot.add(k.mul(s.sub(foot))).max(0.001).toVar()
-            const inside = max(float(1.0).sub(dot(q, q).sub(s.mul(s)).div(w.mul(w))), 0.0)
-            const left = clamp(float(1.0).sub(s.sub(foot).div(u.beamLength.sub(foot))), 0.0, 1.0).toVar()
-            const glow = inside.mul(left.mul(1.7).min(1.0)).mul(left.mul(0.45).add(0.55)).div(w).toVar()
-            sum.addAssign(vec4(q.mul(glow), glow))
-        })
-        light.assign(sum.w.mul(step))
-        middle.assign(sum.xyz.div(max(sum.w, 0.00001)))
-    })
-    return { light, middle }
-}
+const beamOf = (u: PulsarUniforms) => ({ star: u.star, foot: u.beamFoot, spread: u.beamSpread, length: u.beamLength })
 
 interface Axes { x: NV3, y: NV3, z: NV3 }
 type NI = Node<'int'>
-
-const beamGrain = (u: PulsarUniforms, at: NV3, axes: Axes, axis: NV3, side: number): NF => {
-    const s = dot(at, axis).toVar()
-    const w = u.beamFoot.add(u.beamSpread.mul(s.sub(u.star.mul(0.9)))).max(0.01).toVar()
-    const across = vec2(dot(at, axes.x), dot(at, axes.z)).div(w).toVar()
-    const knots = swing(vec3(across.mul(0.7).add(side * 9), s.mul(11.0).sub(u.flow.mul(6.0))), u.salt)
-    const threads = swing(vec3(across.mul(2.6).add(side * 5), s.mul(4.0).sub(u.flow.mul(3.0))), u.salt)
-    return knots.mul(0.75).add(threads.mul(0.55))
-}
 
 const toMagnetic = (axes: Axes, q: NV3): NV3 => vec3(dot(q, axes.x), dot(q, axes.y), dot(q, axes.z))
 
@@ -226,9 +172,9 @@ const plasmaSkin = (u: PulsarUniforms, at: NV3, near: boolean): NF => {
         .add(square(square(pole)).mul(u.pulse.mul(0.15).add(0.25)))
 }
 
-const steps = (value: NF, rank: NF): NF => floor(value.add(rank.sub(0.5).mul(HATCH)))
+export const steps = (value: NF, rank: NF): NF => floor(value.add(rank.sub(0.5).mul(HATCH)))
 
-const pixelAt = (u: PulsarUniforms, world: NV2) => {
+export const pixelAt = (u: PulsarUniforms, world: NV2) => {
     const across = u.pixels.mul(u.frame).toVar()
     const texel = floor(vec2(world.x, world.y.negate()).add(u.frame.mul(0.5)).mul(u.pixels)).add(0.5).toVar()
     const raw = texel.div(across).toVar()
@@ -261,10 +207,9 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
         const world = positionGeometry.xy.mul(u.bodyScale).toVar()
         const { spot, away, rank, pick, share, axes, color, place, put, onStar, front } = pixelAt(u, world)
 
-        const reach = float(0.7).add(u.pulse.mul(1.5))
-        const glow = float(1.0).sub(away.div(u.star).sub(1.0).div(reach)).toVar()
+        const glow = haloGlow(away, u.star, u.pulse).toVar()
         If(glow.greaterThan(-0.2), () => {
-            const level = steps(glow.mul(u.pulse.mul(0.8).add(2.6)).add(0.2), rank).toVar()
+            const level = steps(haloValue(glow, u.pulse), rank).toVar()
             put(level, 1, halo, RANK.halo)
             put(level, 2, shade, RANK.fieldDeep + 0.01)
             put(level, 3, star, RANK.beamDeep + 0.01)
@@ -273,13 +218,8 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
         If(onStar, () => {
             const n = vec3(spot, front).div(u.star).toVar()
             const s = vec3(dot(n, u.starX.between(pick, share)), dot(n, u.starY), dot(n, u.starZ.between(pick, share))).toVar()
-            const spun = (c: NF, d: NF): NV3 => vec3(s.x.mul(c).sub(s.z.mul(d)), s.x.mul(d).add(s.z.mul(c)), s.y)
-            const coarse = swing(spun(u.churn.x, u.churn.y).mul(2.4).add(vec3(4.0, 7.0, 8.0)), u.salt)
-            const fine = swing(spun(u.churn.z, u.churn.w).mul(4.1).add(vec3(14.0, 9.0, 8.0)), u.salt)
-            const cap = max(abs(dot(n, axes.y)).sub(0.72).mul(4.5), 0.0)
-            const heat = float(1.35).add(coarse.mul(0.75)).add(fine.mul(0.5)).add(cap.mul(1.6)).add(u.pulse.mul(1.3))
-                .sub(square(away.div(u.star)).mul(0.6))
-            const level = steps(heat, rank).toVar()
+            const value = ballValue(s, u.salt, { polar: dot(n, axes.y), edge: away.div(u.star), pulse: u.pulse }, u.churn)
+            const level = steps(value, rank).toVar()
             color.assign(shade!)
             If(level.greaterThanEqual(1.0), () => { color.assign(star!) })
             If(level.greaterThanEqual(2.0), () => { color.assign(core!) })
@@ -287,7 +227,7 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
         })
 
         const outer = u.ring.add(u.tube).toVar()
-        If(away.lessThan(outer.mul(1.08)).and(u.field.greaterThan(0.0)), () => {
+        If(away.lessThan(outer.mul(1.08)).and(u.field.greaterThan(0.0)).and(u.style.lessThan(OPEN)), () => {
             const b = vec3(spot.mul(-1 / EYE), 1.0).toVar()
             const from = toMagnetic(axes, vec3(spot, 0.0)).toVar()
             const way = toMagnetic(axes, b).toVar()
@@ -350,12 +290,9 @@ export const createPulsarLayer = (u: PulsarUniforms): Mesh => {
             })
         })
 
-        const glint = u.flare.mul(u.pulse.mul(0.6).add(0.4))
-        const shine = float(1.0).sub(max(abs(spot.x), abs(spot.y)).div(glint.mul(0.75).max(0.001))).toVar()
-        const arm = max(abs(spot.x), abs(spot.y))
-        const width = min(shine.mul(shine).mul(0.022), arm.mul(0.3)).max(u.texelArt.div(u.pixels))
-        If(shine.greaterThan(0.0).and(min(abs(spot.x), abs(spot.y)).lessThan(width)), () => {
-            const level = steps(shine.mul(3.2), rank).toVar()
+        const { shine, value, across, width } = crossFlare(spot, u.flare, u.pulse, u.texelArt.div(u.pixels))
+        If(shine.greaterThan(0.0).and(across.lessThan(width)), () => {
+            const level = steps(value, rank).toVar()
             put(level, 1, beamMiddle, RANK.beamMiddle)
             put(level, 2, beam, RANK.beam)
             put(level, 3, core, RANK.core)
@@ -386,7 +323,7 @@ export const createBeamLayer = (u: PulsarUniforms, sign: 1 | -1, bakedLight: Tex
         const total = float(0.0).toVar()
         const most = float(0.0).toVar()
         const picked = vec4(0.0).toVar()
-        // Named, because the beam's inner loop uses `i`
+        // Named, because the loop inside beamLight uses `i`
         Loop({ start: int(0), end: u.beamPoses, type: 'int', condition: '<', name: 'stratum' } as unknown as { start: NI, end: NI }, (inputs) => {
             const stratum = (inputs as unknown as { stratum: NI }).stratum
             // Rank picks the place in each stratum, so a full turn dithers into one cone
@@ -398,9 +335,9 @@ export const createBeamLayer = (u: PulsarUniforms, sign: 1 | -1, bakedLight: Tex
             const off = spot.sub(tip.mul(onAxis)).toVar()
             const widest = u.beamFoot.add(u.beamSpread.mul(u.beamLength)).div(float(1.0).sub(max(tipZ, 0.0).div(EYE))).add(0.03)
             If(dot(off, off).lessThan(widest.mul(widest)), () => {
-                const { light, middle } = beamLight(u, spot, axis, front)
-                const nearness = middle.z.mul(0.45).add(0.9).add(select(middle.z.greaterThan(0.0), u.flare.mul(1.6), 0.0))
-                const bright = light.mul(nearness).toVar()
+                const ray = { from: vec3(spot, 0.0), way: vec3(spot.mul(-1 / EYE), 1.0).toVar(), at: (z: NF) => along(spot, z), behind: front }
+                const { light, middle } = beamLight(ray, axis, beamOf(u), u.beamSteps)
+                const bright = light.mul(beamNearness(middle.z, u.flare)).toVar()
                 total.addAssign(bright)
                 most.assign(max(most, bright))
                 If(picked.w.lessThanEqual(0.0), () => { picked.assign(vec4(middle, light)) })
@@ -432,10 +369,8 @@ export const createBeamLayer = (u: PulsarUniforms, sign: 1 | -1, bakedLight: Tex
                 If(baked.not(), () => { light.assign(lightOf(at.spot, rank, at.front)) })
                 const mean = light.w
                 If(mean.greaterThan(0.0), () => {
-                    const grainy = u.grain.mul(1.9).mul(beamGrain(u, light.xyz, axes, axes.y.mul(sign), side)).add(1.0).max(0.4)
-                    // Capped before the grain, so a beam seen end-on keeps its texture
-                    const bright = min(mean.mul(u.pulse.mul(0.8).add(3.2)), 4.4)
-                    const level = min(steps(bright.mul(grainy).add(0.15), rank), 4.0).toVar()
+                    const noise = beamGrain(light.xyz, axes, axes.y.mul(sign), side, beamOf(u), u.flow, u.salt)
+                    const level = min(steps(beamValue(mean, noise, u.grain, u.pulse), rank), 4.0).toVar()
                     put(level, 1, beamDeep, RANK.beamDeep)
                     put(level, 2, beamMiddle, RANK.beamMiddle)
                     put(level, 3, beam, RANK.beam)

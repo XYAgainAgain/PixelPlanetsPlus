@@ -2,6 +2,7 @@ import {
     Group, FloatType, LinearSRGBColorSpace, NearestFilter, PerspectiveCamera, RenderTarget, type Camera, type Mesh, type Object3D, type Scene,
     type WebGPURenderer,
 } from 'three/webgpu'
+import type { FlowOptions } from '../../shared/pulsar/entry.js'
 import { bodyFrameCells } from '../../export/layout'
 import { buildFailed } from '../../gpu'
 import { Color } from '../../palette'
@@ -9,21 +10,33 @@ import { calm, calmChanges } from '../calm'
 import { DEFAULT_KNOBS, type LayerTuning, type PlanetKnobs } from '../knobs'
 import { createBeamLayer, createPulsarLayer, createPulsarUniforms, writePulsar } from '../pulsar/body'
 import { MOST_ARCS, MOST_LINES, buildArcs, buildField } from '../pulsar/field'
-import { CALM_LOOP, LIVE_LOOP, calmed, liveExposure, loopExposure, loopOf, type Exposure } from '../pulsar/motion'
-import { DEFAULT_PULSAR, pulsarReach, seededColors, type PulsarSpec } from '../pulsar/spec'
+import { CALM_LOOP, LIVE_LOOP, SHUTTER, calmed, liveExposure, loopExposure, loopOf, openFor, type Exposure } from '../pulsar/motion'
+import { createFlow } from '../pulsar/flow'
+import { DEFAULT_PULSAR, flares, hasFlow, pulsarReach, seededColors, sweepOf, type PulsarSpec } from '../pulsar/spec'
 import { createStrokes } from '../pulsar/strokes'
 import type { FrameTiming } from '../registry'
 import { PLANETS } from '../values'
 
 export const pulsarMetadata = PLANETS.pulsar
 
-// Per loop
-const SPARK_RUNS = 3
 const BODY_SCALE = 2
+// Seconds; PHASE_WRAP in main.ts
+const LIVE_WRAP = 1000
 // Texels a side, the live view's cap; a bake takes 128 MiB there
 const BAKE_LIMIT = pulsarMetadata.beamBake.largestSide
 
 const TUNING: LayerTuning = { layers: pulsarMetadata.layers, setSeed: () => false, set: () => false }
+
+interface Moment {
+    readonly exposure: Exposure
+    // 0–1 over the loop
+    readonly phase: number
+    readonly seconds: number
+    // The beams' turn, and turns a second
+    readonly turn: number
+    readonly rate: number
+    readonly options: FlowOptions
+}
 
 type Clock = { live: true, seconds: number } | { live: false, phase: number }
 
@@ -49,7 +62,8 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     const arcs = createStrokes(strokeHost, MOST_ARCS, true)
     lines.meshes.forEach((mesh) => { mesh.renderOrder = 1 })
     arcs.meshes.forEach((mesh) => { mesh.renderOrder = 2 })
-    const layer = new Group().add(body, ...beams.map(({ live }) => live), ...lines.meshes, ...arcs.meshes, ...beams.map(({ bake }) => bake))
+    const flow = createFlow(u)
+    const layer = new Group().add(body, ...beams.map(({ live }) => live), ...lines.meshes, ...arcs.meshes, ...beams.map(({ bake }) => bake), ...flow.meshes)
 
     let seed = rootSeed
     let knobs = DEFAULT_PULSAR
@@ -58,7 +72,15 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     let built = ''
     let baked = ''
     let bakedBy: WebGPURenderer | null = null
-    const bakeBuilds = new WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>()
+    // Paused views draw again once a build ends
+    let redraws = 0
+    let back = false
+    type Bake = readonly { readonly meshes: readonly Mesh[], readonly target: RenderTarget }[]
+    type BuildState = 'building' | 'ready' | 'failed'
+    type Builds = WeakMap<WebGPURenderer, BuildState>
+    const beamBake: Bake = beams.map(({ bake: mesh }, i) => ({ meshes: [mesh], target: targets[i]! }))
+    const flowBake: Bake = [{ meshes: flow.baked, target: flow.target }]
+    const builds = new Map<Bake, Builds>([[beamBake, new WeakMap()], [flowBake, new WeakMap()]])
 
     const extent = (): number => 2 * pulsarReach(knobs)
     const shown = (): PulsarSpec => {
@@ -69,14 +91,21 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
     const fraction = (value: number): number => value - Math.floor(value)
 
     /* `phase` is 0–1. A still at phase p is the live view at p seconds. */
-    const moment = (timing: FrameTiming | undefined): { exposure: Exposure, phase: number } => {
+    const moment = (timing: FrameTiming | undefined): Moment => {
         const spec = shown()
+        const still = clock.live && calm()
         if (clock.live || !timing) {
             const seconds = clock.live ? clock.seconds : clock.phase
             const loop = clock.live && calm() ? CALM_LOOP : loopOf(spec.spin, LIVE_LOOP).seconds
-            return { exposure: liveExposure(spec, seconds), phase: fraction(seconds / loop) }
+            const rate = Math.abs(spec.spin)
+            return { exposure: liveExposure(spec, seconds), phase: fraction(seconds / loop), seconds, turn: seconds * spec.spin, rate, options: { calm: still, open: spec.shutter / SHUTTER, loop: LIVE_WRAP, back } }
         }
-        return { exposure: loopExposure(spec, clock.phase, timing.loopSeconds, timing.frameSeconds), phase: fraction(clock.phase) }
+        const { loopSeconds: loop, frameSeconds: open } = timing
+        const { turns } = loopOf(spec.spin, loop)
+        return {
+            exposure: loopExposure(spec, clock.phase, loop, open), phase: fraction(clock.phase),
+            seconds: clock.phase * loop, turn: clock.phase * turns, rate: Math.abs(turns) / loop, options: { open: openFor(spec, open), loop, back },
+        }
     }
 
     const floatTargets = (renderer: WebGPURenderer): boolean => {
@@ -84,51 +113,54 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         return !gl || gl.getExtension('EXT_color_buffer_float') !== null
     }
 
-    const bake = (renderer: WebGPURenderer, camera: Camera, scene: Object3D, side: number): void => {
+    const bake = (renderer: WebGPURenderer, camera: Camera, scene: Object3D, side: number, bakes: Bake): void => {
         const before = layer.children.map(({ visible }) => visible)
         const target = renderer.getRenderTarget()
         try {
             for (const child of layer.children) child.visible = false
-            beams.forEach(({ bake: mesh }, i) => {
-                targets[i]!.setSize(side, side)
-                mesh.visible = true
-                renderer.setRenderTarget(targets[i]!)
+            for (const { meshes, target: into } of bakes) {
+                into.setSize(side, side)
+                for (const mesh of meshes) mesh.visible = true
+                renderer.setRenderTarget(into)
                 renderer.setClearColor(0x000000, 0)
                 renderer.render(scene, camera)
-                mesh.visible = false
-            })
+                for (const mesh of meshes) mesh.visible = false
+            }
         } finally {
             layer.children.forEach((child, i) => { child.visible = before[i]! })
             renderer.setRenderTarget(target)
         }
     }
 
-    const bakeReady = (renderer: WebGPURenderer, camera: Camera, scene: Object3D): boolean => {
-        const state = bakeBuilds.get(renderer)
-        if (state) return state === 'ready'
-        bakeBuilds.set(renderer, 'building')
+    const bakeState = (renderer: WebGPURenderer, camera: Camera, scene: Object3D, bakes: Bake): BuildState => {
+        const states = builds.get(bakes)!
+        const state = states.get(renderer)
+        if (state) return state
+        states.set(renderer, 'building')
         const { depth } = renderer
         const target = renderer.getRenderTarget()
+        const meshes = bakes.flatMap((each) => each.meshes)
         try {
-            renderer.setRenderTarget(targets[0]!)
+            renderer.setRenderTarget(bakes[0]!.target)
             // Must match the target's depth, as in liveView.ts.
             renderer.depth = false
-            const builds = beams.map(({ bake: mesh }) => {
+            const running = meshes.map((mesh) => {
                 mesh.visible = true
                 const build = renderer.compileAsync(mesh, camera, scene as Scene).then(() => buildFailed(renderer, mesh.material as object))
                 mesh.visible = false
                 return build
             })
             // Not Promise.all: the hold must outlast every compile, even after one rejects
-            const done = Promise.allSettled(builds).then((results) => {
-                bakeBuilds.set(renderer, results.every((result) => result.status === 'fulfilled' && !result.value) ? 'ready' : 'failed')
+            const done = Promise.allSettled(running).then((results) => {
+                states.set(renderer, results.every((result) => result.status === 'fulfilled' && !result.value) ? 'ready' : 'failed')
+                redraws += 1
             })
-            beams.forEach(({ bake: mesh }) => { hold(mesh, done) })
+            meshes.forEach((mesh) => { hold(mesh, done) })
         } finally {
             renderer.depth = depth
             renderer.setRenderTarget(target)
         }
-        return false
+        return 'building'
     }
 
     const prepareFrame = (
@@ -143,25 +175,38 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         u.texelArt.value = cells / side
         u.ditherCropOffset.value = tiled ? 0 : Math.round((fullCells - cells) * (side / cells) / 2)
         const spec = shown()
-        const { exposure, phase } = moment(timing)
-        writePulsar(u, spec, seed, exposure, phase)
+        const { exposure, phase, seconds, turn, rate, options } = moment(timing)
+        const { run, tail } = writePulsar(u, spec, seed, exposure, phase)
         const seeded = { ...spec, seed }
         const key = [seed, spec.style, spec.field, spec.size, spec.thickness, spec.twist, spec.star].join()
         if (key !== built) {
             buildField(seeded, lines)
             built = key
         }
-        lines.run.value = phase * SPARK_RUNS % 1
-        lines.tail.value = 1 / (0.08 + 0.14 * spec.field)
+        lines.run.value = run
+        lines.tail.value = tail
         buildArcs(seeded, phase, u.pulse.value, arcs)
-        lines.show(exposure.samples, frame, true)
-        arcs.show(exposure.samples, frame, true)
+        const closed = spec.style !== 'streamers'
+        lines.show(exposure.samples, frame, closed)
+        arcs.show(exposure.samples, frame, closed)
 
         let scene: Object3D = layer
         while (scene.parent) scene = scene.parent
+        if (hasFlow(spec) && layer.visible) {
+            const meshes = flow.write(spec, seed, seconds, turn, rate, options, { run, tail })
+            if (flares(spec) || spec.sweeps > 0) {
+                const state = !floatTargets(renderer) ? 'failed' : clock.live ? bakeState(renderer, camera, scene, flowBake) : 'ready'
+                flow.lit.visible = state !== 'failed'
+                // Straight beams stand in where a browser can't add up light, or can't build its shaders
+                if (flares(spec)) for (const { live: cone } of beams) cone.visible = state === 'failed'
+                // The frame has no room for more
+                if (flares(spec) && state === 'failed') u.beamLength.value = Math.min(u.beamLength.value, sweepOf(spec))
+                if (state !== 'failed') bake(renderer, camera, scene, side, [{ meshes: state === 'ready' ? meshes : [], target: flow.target }])
+            }
+        }
         // Exports build inside render(), under the export's error scopes
-        const wanted = exposure.whole && (tiled ? fullCells : side) <= bakeLimit && layer.visible && floatTargets(renderer)
-            && (!clock.live || bakeReady(renderer, camera, scene))
+        const wanted = exposure.whole && !flares(spec) && (tiled ? fullCells : side) <= bakeLimit && layer.visible && floatTargets(renderer)
+            && (!clock.live || bakeState(renderer, camera, scene, beamBake) === 'ready')
         u.beamsBaked.value = wanted ? 1 : 0
         if (!wanted) {
             if (bakedBy) for (const target of targets) target.setSize(1, 1)
@@ -175,7 +220,7 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
         ].join()
         // An export's bake is judged only by its frame's error scopes, so it is never reused
         if (bakeKey === baked && bakedBy === renderer && clock.live) return
-        bake(renderer, camera, scene, side)
+        bake(renderer, camera, scene, side, beamBake)
         baked = bakeKey
         bakedBy = renderer
     }
@@ -189,19 +234,24 @@ export const createPulsar = (rootSeed: number, hold: (mesh: Mesh, build: Promise
             const across = (to.x - from.x) * Math.cos(roll) - (to.y - from.y) * Math.sin(roll)
             return -across / extent() / hertz()
         },
+        // Its blurs and wakes lie behind the way it turns
+        pulse: (falls: boolean): void => { back = falls },
         phasePerQuad: () => -1 / extent() / hertz(),
         phasePerTurn: () => 1 / hertz(),
         spinsRigid: true,
-        revision: calmChanges,
+        revision: () => calmChanges() + redraws,
         paletteForSeed: (next: number) => seededColors(next).map((hex) => Color.fromHex(hex)),
         onKnobs: (next: PlanetKnobs) => {
             planetKnobs = next
             knobs = next.pulsar ?? DEFAULT_PULSAR
+            const cones = !flares(knobs)
+            for (const { live } of beams) live.visible = cones
+            flow.wear(knobs)
         },
         prepareFrame,
         reseed: (_: unknown, next: number) => { seed = next },
         updateTime: (_: unknown, seconds: number) => { clock = { live: true, seconds } },
         setCustomTime: (_: unknown, phase: number) => { clock = { live: false, phase } },
-        dispose: () => { for (const target of targets) target.dispose() },
+        dispose: () => { for (const target of [...targets, flow.target]) target.dispose() },
     }
 }

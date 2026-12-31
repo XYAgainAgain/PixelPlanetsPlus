@@ -1,5 +1,6 @@
 import { TEXTURE_CEILING } from '../gpu'
 import { isStarType, type PlanetKnobs } from '../tsl/settings'
+import { DEFAULT_PULSAR, flares, hasFlow } from '../tsl/pulsar/spec'
 import { isRocky } from '../tsl/ring/spec'
 import { isBodysDisk } from '../tsl/star/family'
 import { PLANETS, isSelfLit, type PlanetTypeId, type PlanetValues } from '../tsl/values'
@@ -54,11 +55,13 @@ const GIF_KEPT_FRAMES_LIMIT = 96 * 1024 * 1024
 const GIF_BYTES_PER_INDEX = 1.51
 const pngBound = (bytes: number): number => Math.ceil(bytes * 1.01) + 1024
 
-/* The beam bake counts twice, as the live view keeps one too. */
+/* The pulsar's bakes count twice, as the live view keeps them too. */
 const frameTargetBytes = (celestialType: PlanetTypeId, side: number, knobs?: PlanetKnobs): number => {
     const metadata: PlanetValues = PLANETS[celestialType]
     const { solid, depthBuffer, beamBake } = metadata
-    const bake = beamBake && side <= beamBake.largestSide ? 2 * side * side * beamBake.texelBytes : 0
+    const pulsar = beamBake ? knobs?.pulsar ?? DEFAULT_PULSAR : null
+    const baked = beamBake && pulsar ? (hasFlow(pulsar) ? beamBake.flowBytes : 0) + (!flares(pulsar) && side <= beamBake.largestSide ? beamBake.texelBytes : 0) : 0
+    const bake = 2 * side * side * baked
     // A ring adds a depth buffer and, on a lit body, a shadow target.
     const ringed = ringsOf(metadata, knobs).length > 0
     return side * side * 4 * (solid || depthBuffer || ringed ? 3 : 2) + (ringed && !isSelfLit(celestialType) ? side * side * 4 : 0) + bake

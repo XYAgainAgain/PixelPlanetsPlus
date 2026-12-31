@@ -1,31 +1,23 @@
-import { bubbly } from './bubbly'
-import { envelope } from './envelope'
-import { glow } from './glow'
-import { createBand, createCoronaKnobs, type Style } from './parts'
-import { soot } from './soot'
-import { streamers } from './streamers'
-import { wind } from './wind'
+import { bubbly } from '../../../shared/star/corona/bubbly.js'
+import { envelope } from '../../../shared/star/corona/envelope.js'
+import { glow } from '../../../shared/star/corona/glow.js'
+import { soot } from '../../../shared/star/corona/soot.js'
+import { streamers } from '../../../shared/star/corona/streamers.js'
+import type { CoronaShape } from '../../../shared/star/corona/types.js'
+import { wind } from '../../../shared/star/corona/wind.js'
 import type { CoronaStyle, StarKnobs } from '../spec'
 import type { StarShared } from '../uniforms'
+import { createBand, createCoronaKnobs, flattenTone } from './parts'
 
-/* `front`: star radii above the edge; null is the full reach */
-const STYLES: Record<CoronaStyle, { style: Style, front: [number, number | null] }> = {
-    Glow: { style: glow, front: [-0.12, 0.004] },
-    Streamers: { style: streamers, front: [-0.12, 0.004] },
-    Bubbly: { style: bubbly, front: [-0.35, null] },
-    Wind: { style: wind, front: [-0.16, 0.004] },
-    Soot: { style: soot, front: [-1.001, null] },
-    Envelope: { style: envelope, front: [-1.001, 0] },
-}
+const SHAPES: Record<CoronaStyle, CoronaShape> = { Glow: glow, Streamers: streamers, Bubbly: bubbly, Wind: wind, Soot: soot, Envelope: envelope }
 
 export const createCorona = (u: StarShared, style: CoronaStyle) => {
     const knobs = createCoronaKnobs()
-    const { style: paint, front: [from, to] } = STYLES[style]
-    const behind = createBand(u, knobs, paint, false, null, null)
-    const front = createBand(u, knobs, paint, true, from, to)
+    const { style: shape, front: [from, to] } = SHAPES[style]
+    const ink = flattenTone(u)
     return {
-        behind,
-        front,
+        behind: createBand(u, knobs, shape, false, null, null, ink),
+        front: createBand(u, knobs, shape, true, from, to, ink),
         knobs,
         write: ({ reach, strength }: Pick<StarKnobs, 'reach' | 'strength'>): void => {
             knobs.reach.value = Math.max(reach, 0.001)

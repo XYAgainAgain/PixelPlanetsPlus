@@ -26,6 +26,7 @@ export const TIPS: Readonly<Record<string, string>> = {
     magneticInclination: "How far the magnetic poles (where the beams come out) sit from the spin axis.",
     starRadius: "How big the neutron star is next to its field.",
     pulse: "How brightly the star flares as a beam sweeps past.",
+    shutter: "How long each frame stays open. Longer smears a fast spin, and zero freezes it.",
 
     // World Tab: Gas Giant
     gasPreset: "Ready-made giants to start from! These set the seed, the pose, the colors, and every slider. Edit to taste.",
@@ -169,9 +170,16 @@ export const TIPS: Readonly<Record<string, string>> = {
     fieldSpread: "From one thin shell to field lines filling the whole magnetosphere.",
     twist: "Winds the field lines around the poles, as in a magnetar.",
     reconnection: "Field lines snapping and rejoining in arcs of light.",
+    swooshes: "Broad sweeps of light that whip around the outside of the field and die away. Each step adds a set on another side.",
+    swooshWidth: "How much of the field a swoosh covers, from a thin ribbon to nearly pole to pole.",
+    swooshLight: "How bright the swooshes get.",
+    beamShape: "Straight cones, or trumpets that hug the field from the poles to the rims.",
     beamWidth: "The opening angle of each beam.",
     beamLength: "How far the beams reach.",
     plasmaKnots: "Smooth light, or clumps streaming outward.",
+    hourglassGlow: "None leaves two sweeping beams. All of it is one steady hourglass.",
+    wobble: "How far the hourglass pinches, leans, and crosses itself.",
+    wobbleSpeed: "How fast it does that. Zero holds the pose.",
 
     // Surface Tab: Ring, on the legacy ringed giant
     ringRoll: "Turns the ring without tipping the planet.",

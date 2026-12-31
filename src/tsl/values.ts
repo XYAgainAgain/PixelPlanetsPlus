@@ -95,8 +95,8 @@ export interface PlanetValues {
     reachFrame?: 'beams'
     // Sizes the frame through modelOf in star/family.ts
     starType?: StarTypeId
-    // texelBytes sums all the float targets
-    beamBake?: { largestSide: number, texelBytes: number }
+    // Bytes a texel: both beams' targets, up to that side, and the light in pulsar/flow.ts, at any side
+    beamBake?: { largestSide: number, texelBytes: number, flowBytes: number }
     // A planet fills its quad; hostBody in export/layout.ts measures a star
     ringHost?: boolean
     // Passes sort by depth, so each is drawn cut by the ones below it
@@ -649,7 +649,7 @@ export const PLANETS = {
         layerMenu: [],
         reachFrame: 'beams',
         depthBuffer: true,
-        beamBake: { largestSide: 2048, texelBytes: 32 },
+        beamBake: { largestSide: 2048, texelBytes: 32, flowBytes: 8 },
         layers: [{ node: 'Pulsar', shader: 'none', quadScale: 2, pixels: 100.0, colors: PULSAR_COLORS }],
     },
 } as const satisfies Record<string, PlanetValues>

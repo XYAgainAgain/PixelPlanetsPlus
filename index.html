@@ -298,6 +298,7 @@
                                     <option value="seeded">Seeded</option>
                                     <option value="Average Pulsar">Average Pulsar</option>
                                     <option value="Lighthouse">Lighthouse</option>
+                                    <option value="NJ12">NJ12</option>
                                     <option value="Down the Barrel">Down the Barrel</option>
                                     <option value="Magnetar">Magnetar</option>
                                     <option value="Night Light">Night Light</option>
@@ -324,6 +325,7 @@
                                     <option value="absinthe">Absinthe</option>
                                     <option value="ghost">Ghost</option>
                                     <option value="custom">Custom</option>
+                                    <option value="nj12">NJ12</option>
                                 </select>
                             </div>
                             <div class="ui-field">
@@ -332,7 +334,7 @@
                                     <button type="button" class="ui-tip" data-tip="spinRate" aria-label="About Spin Rate">?</button>
                                     <output id="pulsar-spin-value" class="ui-readout" for="pulsar-spin">1.0 Hz, 60 RPM</output>
                                 </div>
-                                <div class="ui-slider" data-planet="orbit">
+                                <div class="ui-slider" data-star="spin" data-planet="orbit">
                                     <input id="pulsar-spin" type="range" min="0" max="1000" step="1" value="239" autocomplete="off">
                                 </div>
                             </div>
@@ -342,7 +344,7 @@
                                     <button type="button" class="ui-tip" data-tip="magneticInclination" aria-label="About Magnetic Inclination">?</button>
                                     <output id="pulsar-lean-value" class="ui-readout" for="pulsar-lean">24°</output>
                                 </div>
-                                <div class="ui-slider" data-planet="tilt">
+                                <div class="ui-slider" data-star="lean" data-planet="tilt">
                                     <input id="pulsar-lean" type="range" min="0" max="90" step="1" value="24" autocomplete="off">
                                 </div>
                             </div>
@@ -352,8 +354,8 @@
                                     <button type="button" class="ui-tip" data-tip="starRadius" aria-label="About Star Radius">?</button>
                                     <output id="pulsar-star-value" class="ui-readout" for="pulsar-star">22%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="globe">
-                                    <input id="pulsar-star" type="range" min="0.06" max="0.24" step="0.005" value="0.11" autocomplete="off">
+                                <div class="ui-slider" data-star="radius" data-planet="globe">
+                                    <input id="pulsar-star" type="range" min="0.02" max="0.24" step="0.005" value="0.11" autocomplete="off">
                                 </div>
                             </div>
                             <div class="ui-field">
@@ -362,8 +364,18 @@
                                     <button type="button" class="ui-tip" data-tip="pulse" aria-label="About Pulse">?</button>
                                     <output id="pulsar-pulse-value" class="ui-readout" for="pulsar-pulse">70%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="intensity">
+                                <div class="ui-slider" data-star="pulse" data-planet="intensity">
                                     <input id="pulsar-pulse" type="range" min="0" max="1" step="0.01" value="0.7" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-shutter">Shutter</label>
+                                    <button type="button" class="ui-tip" data-tip="shutter" aria-label="About Shutter">?</button>
+                                    <output id="pulsar-shutter-value" class="ui-readout" for="pulsar-shutter">17 ms</output>
+                                </div>
+                                <div class="ui-slider" data-star="shutter" data-planet="clouds">
+                                    <input id="pulsar-shutter" type="range" min="0" max="24" step="1" value="4" autocomplete="off">
                                 </div>
                             </div>
                         </div>
@@ -974,6 +986,7 @@
                                     <option value="lines">Field Lines</option>
                                     <option value="coil">Poloidal Loops</option>
                                     <option value="attractor">Strange Attractor</option>
+                                    <option value="streamers">Streamers</option>
                                 </select>
                                 <p id="pulsar-style-about" class="ui-hint ui-hint--plain">Currents crackling through the closed field, bursting out of the polar caps</p>
                             </div>
@@ -983,7 +996,7 @@
                                     <button type="button" class="ui-tip" data-tip="fieldStrength" aria-label="About Field Strength">?</button>
                                     <output id="pulsar-field-value" class="ui-readout" for="pulsar-field">70%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="nebula">
+                                <div class="ui-slider" data-star="field" data-planet="nebula">
                                     <input id="pulsar-field" type="range" min="0" max="1" step="0.01" value="0.7" autocomplete="off">
                                 </div>
                             </div>
@@ -993,8 +1006,8 @@
                                     <button type="button" class="ui-tip" data-tip="magnetosphere" aria-label="About Magnetosphere">?</button>
                                     <output id="pulsar-size-value" class="ui-readout" for="pulsar-size">120%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="globe">
-                                    <input id="pulsar-size" type="range" min="0.25" max="0.75" step="0.01" value="0.6" autocomplete="off">
+                                <div class="ui-slider" data-star="magnetosphere" data-planet="globe">
+                                    <input id="pulsar-size" type="range" min="0.25" max="0.9" step="0.01" value="0.6" autocomplete="off">
                                 </div>
                             </div>
                             <div class="ui-field">
@@ -1003,7 +1016,7 @@
                                     <button type="button" class="ui-tip" data-tip="fieldSpread" aria-label="About Field Spread">?</button>
                                     <output id="pulsar-thickness-value" class="ui-readout" for="pulsar-thickness">97%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="clouds">
+                                <div class="ui-slider" data-star="spread" data-planet="clouds">
                                     <input id="pulsar-thickness" type="range" min="0" max="1" step="0.01" value="0.97" autocomplete="off">
                                 </div>
                             </div>
@@ -1013,7 +1026,7 @@
                                     <button type="button" class="ui-tip" data-tip="twist" aria-label="About Twist">?</button>
                                     <output id="pulsar-twist-value" class="ui-readout" for="pulsar-twist">None</output>
                                 </div>
-                                <div class="ui-slider" data-planet="tilt">
+                                <div class="ui-slider" data-star="twist" data-planet="tilt">
                                     <input id="pulsar-twist" type="range" min="0" max="1" step="0.01" value="0" autocomplete="off">
                                 </div>
                                 <p id="pulsar-twist-hint" class="ui-hint" hidden>For Field Lines and Poloidal Loops</p>
@@ -1024,9 +1037,41 @@
                                     <button type="button" class="ui-tip" data-tip="reconnection" aria-label="About Reconnection">?</button>
                                     <output id="pulsar-arcs-value" class="ui-readout" for="pulsar-arcs">60%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="highlight">
+                                <div class="ui-slider" data-star="arcs" data-planet="highlight">
                                     <input id="pulsar-arcs" type="range" min="0" max="1" step="0.01" value="0.6" autocomplete="off">
                                 </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-sweeps">Swooshes</label>
+                                    <button type="button" class="ui-tip" data-tip="swooshes" aria-label="About Swooshes">?</button>
+                                    <output id="pulsar-sweeps-value" class="ui-readout" for="pulsar-sweeps">None</output>
+                                </div>
+                                <div class="ui-slider" data-star="sweeps" data-planet="ring-roll">
+                                    <input id="pulsar-sweeps" type="range" min="0" max="3" step="1" value="0" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-sweep-width">Swoosh Width</label>
+                                    <button type="button" class="ui-tip" data-tip="swooshWidth" aria-label="About Swoosh Width">?</button>
+                                    <output id="pulsar-sweep-width-value" class="ui-readout" for="pulsar-sweep-width">50%</output>
+                                </div>
+                                <div class="ui-slider" data-star="sweep-width" data-planet="globe">
+                                    <input id="pulsar-sweep-width" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
+                                </div>
+                                <p id="pulsar-sweep-width-hint" class="ui-hint" hidden>Turn on Swooshes first</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-sweep-light">Swoosh Brightness</label>
+                                    <button type="button" class="ui-tip" data-tip="swooshLight" aria-label="About Swoosh Brightness">?</button>
+                                    <output id="pulsar-sweep-light-value" class="ui-readout" for="pulsar-sweep-light">50%</output>
+                                </div>
+                                <div class="ui-slider" data-star="sweep-light" data-planet="intensity">
+                                    <input id="pulsar-sweep-light" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
+                                </div>
+                                <p id="pulsar-sweep-light-hint" class="ui-hint" hidden>Turn on Swooshes first</p>
                             </div>
                         </div>
                     </details>
@@ -1037,13 +1082,25 @@
                             <p id="sec-beams-locked" class="ui-hint" data-part="locked" hidden>Locked in the Pulsar section</p>
                             <div class="ui-field">
                                 <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-beams">Shape</label>
+                                    <button type="button" class="ui-tip" data-tip="beamShape" aria-label="About Shape">?</button>
+                                </div>
+                                <select id="pulsar-beams" class="ui-select" autocomplete="off">
+                                    <option value="cones">Cones</option>
+                                    <option value="hourglass">Hourglass</option>
+                                </select>
+                                <p id="pulsar-beams-about" class="ui-hint ui-hint--plain">Two straight beams</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
                                     <label class="ui-label" for="pulsar-beam-width">Beam Width</label>
                                     <button type="button" class="ui-tip" data-tip="beamWidth" aria-label="About Beam Width">?</button>
                                     <output id="pulsar-beam-width-value" class="ui-readout" for="pulsar-beam-width">12°</output>
                                 </div>
-                                <div class="ui-slider" data-planet="focus">
+                                <div class="ui-slider" data-star="beam-width" data-planet="focus">
                                     <input id="pulsar-beam-width" type="range" min="4" max="40" step="1" value="12" autocomplete="off">
                                 </div>
+                                <p id="pulsar-beam-width-hint" class="ui-hint" hidden>Turn Hourglass Glow below 100% first</p>
                             </div>
                             <div class="ui-field">
                                 <div class="ui-row">
@@ -1051,7 +1108,7 @@
                                     <button type="button" class="ui-tip" data-tip="beamLength" aria-label="About Beam Length">?</button>
                                     <output id="pulsar-beam-length-value" class="ui-readout" for="pulsar-beam-length">60%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="star-size">
+                                <div class="ui-slider" data-star="beam-length" data-planet="star-size">
                                     <input id="pulsar-beam-length" type="range" min="0" max="1" step="0.01" value="0.6" autocomplete="off">
                                 </div>
                             </div>
@@ -1061,9 +1118,42 @@
                                     <button type="button" class="ui-tip" data-tip="plasmaKnots" aria-label="About Plasma Knots">?</button>
                                     <output id="pulsar-grain-value" class="ui-readout" for="pulsar-grain">50%</output>
                                 </div>
-                                <div class="ui-slider" data-planet="lava">
+                                <div class="ui-slider" data-star="grain" data-planet="lava">
                                     <input id="pulsar-grain" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
                                 </div>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-glow">Hourglass Glow</label>
+                                    <button type="button" class="ui-tip" data-tip="hourglassGlow" aria-label="About Hourglass Glow">?</button>
+                                    <output id="pulsar-glow-value" class="ui-readout" for="pulsar-glow">50%</output>
+                                </div>
+                                <div class="ui-slider" data-star="glow" data-planet="nebula">
+                                    <input id="pulsar-glow" type="range" min="0" max="1" step="0.01" value="0.5" autocomplete="off">
+                                </div>
+                                <p id="pulsar-glow-hint" class="ui-hint" hidden>For Hourglass beams</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-wobble">Wobble</label>
+                                    <button type="button" class="ui-tip" data-tip="wobble" aria-label="About Wobble">?</button>
+                                    <output id="pulsar-wobble-value" class="ui-readout" for="pulsar-wobble">100%</output>
+                                </div>
+                                <div class="ui-slider" data-star="wobble" data-planet="tilt">
+                                    <input id="pulsar-wobble" type="range" min="0" max="2" step="0.01" value="1" autocomplete="off">
+                                </div>
+                                <p id="pulsar-wobble-hint" class="ui-hint" hidden>For Hourglass beams and Streamers</p>
+                            </div>
+                            <div class="ui-field">
+                                <div class="ui-row">
+                                    <label class="ui-label" for="pulsar-wobble-speed">Wobble Speed</label>
+                                    <button type="button" class="ui-tip" data-tip="wobbleSpeed" aria-label="About Wobble Speed">?</button>
+                                    <output id="pulsar-wobble-speed-value" class="ui-readout" for="pulsar-wobble-speed">1×</output>
+                                </div>
+                                <div class="ui-slider" data-star="wobble-speed" data-planet="orbit">
+                                    <input id="pulsar-wobble-speed" type="range" min="0" max="3" step="0.01" value="1" autocomplete="off">
+                                </div>
+                                <p id="pulsar-wobble-speed-hint" class="ui-hint" hidden>For Hourglass beams and Streamers</p>
                             </div>
                         </div>
                     </details>

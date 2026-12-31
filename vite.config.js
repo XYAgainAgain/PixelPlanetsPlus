@@ -5,6 +5,8 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   base: './',
   plugins: [tailwindcss()],
+  // A file that another program holds open crashes the watcher on Windows
+  server: { watch: { ignored: ['**/.dev/**'] } },
   build: {
     rolldownOptions: {
       output: {

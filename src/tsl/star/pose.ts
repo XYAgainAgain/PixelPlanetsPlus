@@ -1,3 +1,5 @@
+import { spreadSeed } from '../../shared/rng.js'
+import { beatOf, turnOf } from '../../shared/star/numbers.js'
 import type { AnyStar } from './choice'
 import type { Point } from './prominences/growth'
 import { SWELL } from './frame'
@@ -5,12 +7,12 @@ import { fraction } from './motion'
 import { RIM_CUT } from './shape'
 import { loopOf, type Star } from './spec'
 
+export { beatOf, turnOf }
+
 export const DEGREE = Math.PI / 180
 const TAU = 2 * Math.PI
 
-export const turnOf = (star: Pick<AnyStar, 'pivot' | 'knobs'>, phase: number): number => fraction(star.pivot / 360 + loopOf(star.knobs).turns * phase) * TAU
-export const beatOf = ({ knobs }: Star, phase: number): number => knobs.pulse * Math.sin(fraction(phase * loopOf(knobs).pulses) * TAU)
-export const saltOf = (star: Pick<AnyStar, 'seed'>): number => Math.imul(star.seed, 0x9E3779B1) >>> 0
+export const saltOf = (star: Pick<AnyStar, 'seed'>): number => spreadSeed(star.seed)
 
 const hashOf = (x: number, y: number, z: number, salt: number): number => {
     let h = Math.imul(x, 0x9E3779B1) ^ Math.imul(y, 0x85EBCA77) ^ Math.imul(z, 0xC2B2AE3D) ^ Math.imul(salt, 0x27D4EB2F)
@@ -18,12 +20,12 @@ const hashOf = (x: number, y: number, z: number, salt: number): number => {
     h = Math.imul(h ^ (h >>> 12), 0x297A2D39)
     return (h ^ (h >>> 15)) >>> 0
 }
-/* Mirrors hashCell in ../layers/gasNoise.ts, bit for bit */
+/* Mirrors hashCell in ../../shared/noise.js, bit for bit */
 export const cellAt = (x: number, y: number, z: number, salt: number): readonly [number, number, number, number] => {
     const h = hashOf(x, y, z, salt)
     return [(h & 1023) / 1024, (h >>> 10 & 1023) / 1024, (h >>> 20 & 1023) / 1024, (h >>> 31) * 2 - 1]
 }
-/* Mirrors solidNoise in ../layers/gasNoise.ts */
+/* Mirrors solidNoise in ../../shared/noise.js */
 const noiseAt = (at: readonly number[], salt: number): number => {
     const cell = at.map(Math.floor)
     const ease = at.map((value, i) => { const f = value - cell[i]!; return f * f * (3 - 2 * f) })
@@ -33,7 +35,7 @@ const noiseAt = (at: readonly number[], salt: number): number => {
     return mix(row(0), row(1), ease[1]!)
 }
 interface Edge { readonly tip: number, readonly turn: number, readonly phase: number, readonly churns: number, readonly outline: number, readonly salt: number }
-/* Mirrors bulge() in shape.ts */
+/* Mirrors starBulge in ../../shared/star/shape.js */
 const bulgeAt = (x: number, y: number, { tip, turn, phase, churns, outline, salt }: Edge): number => {
     const long = Math.hypot(x, y)
     if (outline === 0 || long === 0) return 1

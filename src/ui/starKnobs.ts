@@ -61,7 +61,7 @@ export const paintCells = (sprite: Sprite, shade: (cell: Cell) => number | null,
 const paintSwatch = (shade: (x: number, y: number, nx: number, ny: number) => number): Sprite =>
     outline(paintCells(createSprite(SIZE), ({ x, y, dx, dy }) => Math.abs(dx) + Math.abs(dy) > 13.5 ? null : shade(x, y, dx / 7.5, dy / 7.5)), INK)
 
-const buildStrip = (size: number, paintFrame: (phase: number) => Sprite): Sprite => {
+export const buildStrip = (size: number, paintFrame: (phase: number) => Sprite): Sprite => {
     const strip = createSprite(size * STRIP_FRAMES, size)
     for (let frame = 0; frame < STRIP_FRAMES; frame++) {
         const piece = paintFrame(frame / STRIP_FRAMES)

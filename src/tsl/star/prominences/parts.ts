@@ -1,14 +1,11 @@
-import { Discard, Fn, If, abs, attribute, clamp, cos, float, floor, length, mix, mod, normalize, select, sin, smoothstep, sqrt, uint, uvec4, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Discard, Fn, If, abs, clamp, cos, float, length, normalize, select, sin, sqrt, varying, vec2, vec3 } from 'three/tsl'
 import type { NF, NV2, NV3, NV4 } from '../../common'
-import { every, four } from '../../layers/gasNoise'
 import { bulge, toLevel } from '../shape'
 import type { Point } from './growth'
 import type { StarShared } from '../uniforms'
 
-// Cells per lap; the noise repeats after this many, so the flow closes
-export const LAP = 16
+export { LAP, flowNoise } from '../../../shared/star/prominences/parts.js'
 
-export const read = (name: string): NV4 => attribute<'vec4'>(name, 'vec4') as NV4
 export const flat = (node: NV4): NV4 => varying(node).setInterpolation('flat') as unknown as NV4
 /* `corner` is in art pixels */
 export const placeCorner = (u: StarShared, corner: NV2): { raw: NV2, position: NV3 } => ({
@@ -18,24 +15,6 @@ export const placeCorner = (u: StarShared, corner: NV2): { raw: NV2, position: N
         return vec3(at.x.sub(0.5), float(0.5).sub(at.y), 0.0)
     })(),
 })
-
-/* Value noise, 0–1, that repeats along x every LAP cells. y must stay above −512. */
-export const flowNoise = Fn(([at, salt]: [NV2, NF]) => {
-    const cell = floor(at).toVar()
-    const f = at.sub(cell).toVar()
-    const ease = f.mul(f).mul(vec2(3.0).sub(f.mul(2.0))).toVar()
-    const x0 = mod(cell.x, LAP).toVar()
-    const x1 = mod(x0.add(1.0), LAP)
-    const xs = uvec4(uint(x0), uint(x1), uint(x0), uint(x1)).mul(uvec4(0x9E3779B1))
-    const y = cell.y.add(512.0).toVar()
-    const ys = uvec4(uint(y), uint(y), uint(y.add(1.0)), uint(y.add(1.0))).mul(uvec4(0x85EBCA77))
-    const h = four(xs).bitXor(four(ys)).bitXor(four(uvec4(uint(salt).mul(uint(0x27D4EB2F))))).toVar()
-    h.assign(h.bitXor(h.shiftRight(every(15))).mul(every(0x2C1B3C6D)))
-    h.assign(h.bitXor(h.shiftRight(every(12))).mul(every(0x297A2D39)))
-    const corners = vec4(h.bitXor(h.shiftRight(every(15))).shiftRight(every(16)) as unknown as NV4).toVar()
-    const row = mix(corners.xz, corners.yw, ease.x).toVar()
-    return mix(row.x, row.y, ease.y).div(65536) as NF
-}).setLayout({ name: 'plasmaNoise', type: 'float', inputs: [{ name: 'at', type: 'vec2' }, { name: 'salt', type: 'float' }] })
 
 /* Star's frame → level: x and y as on the disc, z toward the viewer */
 export const starToLevel = (u: StarShared, at: NV3): NV3 => {
@@ -50,10 +29,6 @@ export const starToLevel = (u: StarShared, at: NV3): NV3 => {
 /* `at` is a unit direction; 1 faces the viewer, 0 is the edge of the disc */
 export const facingOf = (u: StarShared, at: NV3): NF => starToLevel(u, normalize(at.div(vec3(1.0, u.squash, 1.0)))).z
 
-/* 0 is seen from the side, as arcs; 1 comes at the viewer, as a burst */
-export const headOn = (facing: NF): NF => smoothstep(SEEN_FROM, 0.7, facing)
-export const SEEN_FROM = 0.46
-
 /* Mirrors facingOf() on the CPU */
 export const facingAt = (u: StarShared, [x, y, z]: Point): number => {
     const [turn, tip, up] = [u.turn.value, u.tip.value, y / u.squash.value]
@@ -65,7 +40,7 @@ export const levelToArt = (u: StarShared, level: NV2): NV2 => {
     return vec2(level.x.mul(c).add(level.y.mul(s)), level.y.mul(c).sub(level.x.mul(s))).mul(u.pixels.mul(0.5)).add(u.frame.mul(0.5))
 }
 
-/* Height over width of the disc's outline. Mirrored by tallOf() in ../corona/parts.ts. */
+/* Height over width of the disc's outline. Mirrored by tallOf() in ../../../shared/star/corona/source.js. */
 export const discTall = (u: StarShared): NF => {
     const [c, s] = [cos(u.tip), sin(u.tip)]
     return sqrt(c.mul(c).mul(u.squash).mul(u.squash).add(s.mul(s)))

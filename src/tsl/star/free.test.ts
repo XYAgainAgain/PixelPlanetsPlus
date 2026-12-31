@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-const sources = import.meta.glob<string>('/src/**/*.ts', { query: '?raw', import: 'default', eager: true })
+const sources = import.meta.glob<string>('/src/**/*.{ts,js}', { query: '?raw', import: 'default', eager: true })
 // These land in the app's first download, so three.js must stay out
 const FREE = [
     'star/choice', 'star/classes', 'star/frame', 'star/looks/spec', 'star/motion', 'star/palettes', 'star/presets', 'star/prominences/growth', 'star/spec', 'disk/spec',
@@ -13,6 +13,7 @@ const importsOf = (path: string): string[] => {
 }
 const resolve = (from: string, name: string): string => {
     const path = new URL(name, `file://${from}`).pathname
+    if (path in sources) return path
     return `${path}.ts` in sources ? `${path}.ts` : `${path}/index.ts`
 }
 const reaches = (start: string): string[] => {

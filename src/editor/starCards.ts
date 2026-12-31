@@ -7,7 +7,7 @@ import { parseHex } from '../ui/color'
 import { setDescribed } from '../ui/dom'
 import { setAvailable } from '../ui/hint'
 import { setupSelects } from '../ui/select'
-import { refreshSlider, setupSliders, wearStar, type StarWear } from '../ui/slider'
+import { refreshSlider, setupSliders, takeOffStar, wearStar, type StarWear } from '../ui/slider'
 import { $, fieldMarkup, moveSlider, percent, showReadout, signed } from './controls'
 import { createSectionLock } from './sectionLock'
 
@@ -317,7 +317,7 @@ export const setupStarShell = ({ palette, moved, release }: StarShellOptions) =>
             for (const [id, label] of [['scale', 'Scale'], ['detail', 'Detail']] as const) nameField(id, label, type ? `star-${id}` : id)
             // main.ts sets Cover's tip for each type
             nameField('cover', 'Cover')
-            if (worn) wearStar(null)
+            if (up) takeOffStar(drawings[up.type])
             worn = ''
         }
         up = next

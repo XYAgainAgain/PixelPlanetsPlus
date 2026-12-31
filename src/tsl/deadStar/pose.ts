@@ -4,9 +4,7 @@ import { RIM_CUT } from '../star/shape'
 import type { Direction } from './quakes'
 import type { DeadStar } from './spec'
 
-// Spin axis to magnetic axis
-const LEAN = 28 * DEGREE
-export const POLE: Direction = [Math.sin(LEAN), Math.cos(LEAN), 0]
+export { POLE } from '../../shared/deadStar/numbers.js'
 
 /* Radians */
 export interface Angles { readonly tilt: number, readonly tip: number, readonly turn: number }
@@ -33,7 +31,7 @@ export const placeInView = (star: DeadStar, phase: number, next: () => number): 
     return levelToStar(anglesOf(star, phase), [Math.cos(turn) * out, Math.sin(turn) * out, Math.sqrt(1 - out * out)])
 }
 
-/* `x` and `y` in disc radii from the center, y down; null off the disc */
+/* Mirrors seenPoint in ../../shared/deadStar/bending.js. `x` and `y` in disc radii from the center, y down; null off the disc. */
 export const pointOnDead = (x: number, y: number, star: DeadStar, pixels: number, phase: number): Direction | null => {
     const ball = ballOf(star.knobs.size, pixels)
     const angles = anglesOf(star, phase)

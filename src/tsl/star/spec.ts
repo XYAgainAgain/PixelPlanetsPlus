@@ -92,7 +92,7 @@ interface Traits extends StarKnobs {
     readonly cells: number
     // Least heat of the edge shade; a seventh is one palette step
     readonly floor: number
-    // Multiplies the spot sizes from spots.ts
+    // Multiplies the spot sizes from ../../shared/star/spots.js
     readonly marks: number
 }
 const BASE: Traits = {
@@ -364,34 +364,7 @@ export const resolveStar = (settings: StarSettings, calm = false): Star => {
     }
 }
 
-const MOST_OCTAVES = 7
-// Assumed frequency step between octaves
-const OCTAVE_STEP = 2.17
-export const octavesFor = (cells: number, scale: number, detail: number, pixels: number): number => {
-    const finest = 1 + Math.floor(Math.log(pixels / 2 / (cells / scale) / 1.6) / Math.log(OCTAVE_STEP))
-    return Math.max(1, Math.min(MOST_OCTAVES, finest, 4 + detail + (cells < 2 ? 1 : 0)))
-}
-
-// Seconds
-const STILL_LOOP = 24
-const PULSE_BEAT = 9
-export interface Loop {
-    // One turn, or one churn cycle on a star that doesn't turn
-    readonly seconds: number
-    readonly churns: number
-    readonly pulses: number
-    // 1, −1, or 0
-    readonly turns: number
-}
-export const loopOf = ({ rotation, churn }: Pick<StarKnobs, 'rotation' | 'churn'>): Loop => {
-    const turning = Math.abs(rotation) > 0.001
-    const seconds = turning ? 60 / Math.abs(rotation) : churn > 0 ? 60 / churn : STILL_LOOP
-    return {
-        seconds, turns: turning ? Math.sign(rotation) : 0,
-        churns: churn > 0 ? Math.max(1, Math.round(churn * seconds / 60)) : 0,
-        pulses: Math.max(1, Math.round(seconds / PULSE_BEAT)),
-    }
-}
+export { loopOf, octavesFor, type Loop } from '../../shared/star/numbers.js'
 
 type Classed = Pick<Star, 'kind' | 'kelvin' | 'luminosity'>
 // Kelvin; the nitrogen-rich Wolf-Rayets are mostly the cooler ones

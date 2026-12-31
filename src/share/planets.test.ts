@@ -12,7 +12,7 @@ import { PRESETS } from '../tsl/star/presets'
 import { resolveStar } from '../tsl/star/spec'
 import { FACTS, SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
 
-beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar'), loadPlanet('fungal')]) })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar'), loadPlanet('fungal'), loadPlanet('pulsar')]) })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 

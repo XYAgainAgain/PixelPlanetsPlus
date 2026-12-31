@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { rollEruption, type Eruption } from './growth'
-import { KNOT, drawEruption } from './shapes'
+import { KNOT, drawEruption } from '../../../shared/star/prominences/shapes.js'
 
 const knotsOf = (eruption: Eruption, clock: number, fade: number): Map<number, Float32Array> => {
     const parts = new Map<number, Float32Array>()
