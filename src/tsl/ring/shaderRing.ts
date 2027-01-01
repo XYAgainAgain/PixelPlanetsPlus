@@ -5,26 +5,27 @@ import {
     vec3, vec4,
 } from 'three/tsl'
 import { createRng, deriveSeed } from '../../rng'
-import type { NF, NV2, NV3 } from '../common'
+import type { NF, NI, NV2, NV3 } from '../common'
 import {
-    FLATTEST, coverThreshold, createPalette, createShadowMaterial, depthOf, gridPoint, lightPoint, paletteAt, paletteIndex, starHeight, writePalette, type SceneUniforms,
+    FLATTEST, beyondDepth, coverThreshold, createPalette, createShadowMaterial, depthOf, gridPoint, lightPoint, paletteAt, paletteIndex, starHeight, writePalette, type Leg, type RingLens, type SceneUniforms,
 } from './common'
 import { createFieldUniforms } from './noise'
 import { isRocky, STRANDS, braidStrands, halfHeight, innerEdge, outerEdge, tiltOf, turnsPerLoop, type Host, type RingSpec, type SheetStyle } from './spec'
 import { SHADER_STYLES, braidFit, type Matter, type Style } from './styles'
 
-// Steps through both sides of a ring at most, against the style's count for one
+// For both sides of a ring, against the style's count for one
 const MOST_STEPS = 1.3
 const SHADOW_STEPS = 4
 // Art pixels
 const SHORTEST_STEP = 3
 const FLAT_STEP = 20
-// Sine of the pitch where a thick ring becomes sheets
+// Sines of the pitch: a thick ring becomes sheets over the first, and grows more solid under the second
 const SHEET_TIP = 0.12
-// Sine of the pitch under which a ring grows more solid
 const THIN_VIEW = 0.15
 // Sine of the light's height over the ring's plane, either side, where the far face's dimming eases in
 const FACE_EASE = 0.1
+// Most horizon radii that gravity moves a ring's edge outward
+const BENT = 1
 
 const createUniforms = () => ({
     ...createFieldUniforms(),
@@ -57,18 +58,18 @@ interface Ray {
     stop: NF
     most: NF
     stride: NF
-    // Share of a step that the samples sit at, 0–1
+    // Where in a step the samples sit, 0–1
     offset: NF
     // Optical depth where the walk stops; null walks it all
     needed: NF | null
+    spread?: Leg['spread']
 }
 
-/* dz per planet width across the picture on the ring's midplane, signed so a ring tipped toward the viewer keeps its pixel footprint */
+/* dz per planet width across the picture on the ring's midplane */
 const surfaceSlope = (u: RingUniforms): NV2 =>
     u.pole.xy.negate().div(select(u.pole.z.lessThan(0.0), min(u.pole.z, -0.05), max(u.pole.z, 0.05))).toVar()
 
-/* Skips the hole, so every step lands between the rims */
-const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, stride: wanted, offset, needed }: Ray) => {
+const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, stride: wanted, offset, needed, spread }: Ray) => {
     const across = cross(u.pole, u.along).toVar()
     const built = float(0.0).toVar()
     const met = float(0.0).toVar()
@@ -77,8 +78,10 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
 
     const height = dot(from, u.pole).toVar()
     const slope = dot(way, u.pole).toVar()
-    const steep = select(slope.lessThan(0.0), min(slope, -1e-4), max(slope, 1e-4)).toVar()
-    // Each ray decides alone: a shadow ray along the ring's plane steps between sheets and misses them all
+    // A bent path can run along the plane, and a coarser limit tilts it out of a flat ring
+    const level = spread ? 1e-7 : 1e-4
+    const steep = select(slope.lessThan(0.0), min(slope, -level), max(slope, level)).toVar()
+    // Each ray decides alone: one along the ring's plane steps between the sheets and misses them
     const sheeted = u.sheets.greaterThan(0.5).and(abs(slope).greaterThan(SHEET_TIP)).toVar()
     const middle = height.negate().div(steep).toVar()
     const reach = u.half.div(abs(steep)).toVar()
@@ -105,7 +108,7 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
         const count = select(sheeted, most, clamp(ceil(path.div(wanted)), 1.0, most)).toVar()
         const stride = path.div(count).toVar()
         const place = select(count.lessThan(1.5), 0.5, offset).toVar()
-        // Ice blends its sheet weight into the chord-normalized walk across SHEET_TIP, so thick rings never pop near edge-on
+        // Eased in across SHEET_TIP, so a thick ring never pops near edge-on
         const share = (style.sheeted
             ? (() => {
                 const chord = min(u.half.mul(2.0).div(max(abs(steep), THIN_VIEW)), u.width.div(sqrt(max(float(1.0).sub(steep.mul(steep)), 1e-4))))
@@ -116,6 +119,7 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
             : sheeted.select(1.0, stride.div(u.half.mul(2.0).div(max(abs(steep), THIN_VIEW))))
         ).toVar()
         const lean = surfaceSlope(u)
+        const moves = spread?.map((aside) => aside.sub(way.mul(dot(aside, u.pole).div(select(steep.lessThan(0.0), min(steep, -FLATTEST), max(steep, FLATTEST))))).toVar())
         Loop({ start: int(0), end: int(count), type: 'int', condition: '<' }, ({ i }) => {
             const walked = first.add(float(i).add(place).mul(stride)).toVar()
             walked.addAssign(step(holeFrom, walked).mul(holeSpan))
@@ -127,7 +131,7 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
                     walked.assign(level.mul(u.half).sub(height).div(steep))
                 })
             }
-            // Cutting the walk short, not shortening its steps, keeps the pattern even across the host's edge
+            // Cut short at full stride, so the pattern stays even across the host's edge
             If(walked.greaterThanEqual(stop), () => { Break() })
             const plane = flatFrom.add(flatWay.mul(walked)).toVar()
             const radius = length(plane).toVar()
@@ -136,14 +140,15 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
             const lift = height.add(slope.mul(walked)).toVar()
             const rise = lift.div(u.half).toVar()
             if (style.sheeted) If(sheeted.not().and(u.round.greaterThan(0.0)), () => { sheet.assign(floor(rise.mul(0.5).add(0.5).mul(style.steps))) })
-            // A box when flat, easing to an ellipse so a thick ring's rims taper
             const brim = padded ? where.mul(2.0).sub(1.0).div(1 + 2 * style.pad!) : where.mul(2.0).sub(1.0)
             const inBody = rise.mul(rise).add(brim.mul(brim).mul(u.round)).lessThan(1.0)
                 .and(abs(brim).lessThan(1.0)).and(walked.greaterThanEqual(start))
             If(inBody, () => {
-                // A thick ring seen face-on can put a step on the axis, at radius 0
+                // A thick ring seen face-on can put a step at radius 0
                 const out = u.along.mul(plane.x).add(across.mul(plane.y)).div(max(radius, 1e-6)).toVar()
-                const change = vec2(out.x.add(out.z.mul(lean.x)), out.y.add(out.z.mul(lean.y)))
+                const change = moves
+                    ? vec2(dot(out, moves[0]!), dot(out, moves[1]!))
+                    : vec2(out.x.add(out.z.mul(lean.x)), out.y.add(out.z.mul(lean.y)))
                 const blur = max(length(change), 0.6).mul(u.texel).toVar()
                 const turn = fract(select(radius.greaterThan(1e-6), atan(plane.y, plane.x), 0.0).div(2 * Math.PI).add(1.0)).toVar()
                 const matter: Matter = style.matter({ radius, turn, across: where, height: rise, sheet, blur, lift, plane, shadow: !needed })
@@ -158,7 +163,45 @@ const walk = (u: RingUniforms, style: Style, { from, way, start, stop, most, str
             })
         })
     })
-    return { built, met, dark, at, across, middle }
+    return { built, met, dark, at, across, middle, beyond: float(0.0), offsetTo: null }
+}
+
+const walkBent = (u: RingUniforms, style: Style, lens: RingLens, spot: NV2, ray: Pick<Ray, 'offset' | 'needed'>) => {
+    const [met, dark, at, beyond] = [float(0.0).toVar(), float(0.5).toVar(), vec3(0.0).toVar(), float(0.0).toVar()]
+    const steps = style.glint ? [vec3(0.0).toVar(), vec3(0.0).toVar(), vec3(0.0).toVar()] as const : null
+    const edge = u.inner.add(u.width).add(style.pad === undefined ? 0.0 : u.width.mul(style.pad)).add(u.half).add(float(BENT).div(lens.scale))
+    If(length(spot).lessThan(edge), () => {
+        const { meets, leg: legOf } = lens.trace(spot, u.pole, u.half)
+        // Named, or the walk's counter hides it; three.js's types leave `name` out
+        Loop(Object.assign({ start: int(0), end: int(2), type: 'int', condition: '<' } as const, { name: 'leg' }), (({ leg }: { leg: NI }) => {
+            const first = leg.equal(int(0))
+            If(met.lessThan(0.5).and(meets(first)), () => {
+                const { beyond: late, ...path } = legOf(first)
+                const found = walk(u, style, { ...path, ...ray, most: u.most, stride: u.stride })
+                If(found.met.greaterThan(0.5), () => {
+                    met.assign(1.0)
+                    dark.assign(found.dark)
+                    at.assign(found.at)
+                    beyond.assign(late)
+                    steps?.forEach((step, i) => step.assign([...path.spread, path.way][i]!))
+                })
+            })
+        }) as never)
+    })
+    /* Art pixels on the screen from the place that was met to one `away` from it */
+    const offsetTo = steps && ((away: NV3, pixels: NF): NV2 => {
+        const [outward, aside, way] = steps
+        const slope = dot(way, u.pole).toVar()
+        const along = way.div(select(slope.lessThan(0.0), min(slope, -FLATTEST), max(slope, FLATTEST)))
+        const across = cross(u.pole, u.along)
+        const onPlane = (v: NV3): NV2 => { const flat = v.sub(along.mul(dot(v, u.pole))); return vec2(dot(flat, u.along), dot(flat, across)).toVar() }
+        const [e, f, d] = [onPlane(outward), onPlane(aside), onPlane(away)]
+        const size = e.x.mul(f.y).sub(e.y.mul(f.x)).toVar()
+        const [x, y] = [d.x.mul(f.y).sub(d.y.mul(f.x)).div(size), e.x.mul(d.y).sub(e.y.mul(d.x)).div(size)]
+        const out = spot.div(max(length(spot), 1e-6))
+        return out.mul(x).add(vec2(out.y.negate(), out.x).mul(y)).mul(pixels)
+    })
+    return { met, dark, at, beyond, offsetTo, across: cross(u.pole, u.along).toVar(), middle: float(0.0) }
 }
 
 const quadVertex = (u: RingUniforms) => Fn(() => {
@@ -168,7 +211,6 @@ const quadVertex = (u: RingUniforms) => Fn(() => {
     return cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(spot, 0.0, 1.0))
 })()
 
-/* One material per style, so each style costs only what it draws */
 const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring: number): Mesh => {
     const style = SHADER_STYLES[id](u)
     const material = new MeshBasicNodeMaterial({ transparent: true })
@@ -178,18 +220,19 @@ const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring:
         const spot = gridPoint(cell, scene.pixels).toVar()
         const threshold = coverThreshold(cell, scene.rig.ditherMode, ring).toVar()
         const needed = log(float(1.0).sub(threshold)).negate().toVar()
-        // A second pattern breaks up a thick ring's steps; sheets need it only near edge-on
+        // Breaks up a thick ring's steps; sheets need it only near edge-on
         const offset = mix(coverThreshold(cell.add(vec2(2.0, 1.0)), scene.rig.ditherMode, ring), 0.5, u.settled)
         const globe = scene.face ? null : scene.radius.mul(scene.radius).mul(0.99996).sub(dot(spot, spot)).toVar()
         const stop = globe ? select(globe.greaterThan(0.0), sqrt(max(globe, 0.0)).negate(), scene.depth)
             : starHeight(scene, cell).negate()
-        const { met, dark, at, across, middle } = walk(u, style, {
+        const bent = scene.lens && scene.bent
+        const { met, dark, at, across, middle, beyond, offsetTo } = scene.lens && scene.bent ? walkBent(u, style, scene.lens, screenCoordinate.xy.sub(scene.origin).div(scene.pixels).sub(0.5).mul(vec2(1.0, -1.0)).toVar(), { offset, needed }) : walk(u, style, {
             from: vec3(spot, 0.0), way: vec3(0.0, 0.0, -1.0), start: scene.depth.negate(), stop,
             most: u.most, stride: u.stride, offset, needed,
         })
         If(met.lessThan(0.5), () => { Discard() })
-        // The walk leaves a flat ring's middle at its rims and near edge-on, and rings of two stars in one plane would swap
-        depth.assign(depthOf(scene, scene.share ? select(u.round.lessThan(0.001).and(abs(u.pole.z).greaterThanEqual(FLATTEST)), middle.negate(), at.z) : at.z)).toStack()
+        // A flat ring's walk leaves its middle at the rims, and there the rings of two stars in one plane swap
+        depth.assign(depthOf(scene, scene.share ? select(u.round.lessThan(0.001).and(abs(u.pole.z).greaterThanEqual(FLATTEST)), middle.negate(), at.z) : bent ? beyondDepth(scene.depth, beyond, at.z) : at.z)).toStack()
 
         const out = at.div(max(length(at), 1e-6)).toVar()
         const flatAt = u.along.mul(dot(at, u.along)).add(across.mul(dot(at, across))).toVar()
@@ -197,14 +240,14 @@ const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring:
         const shell = at.sub(flat.mul(u.inner.add(u.width.mul(0.5)))).div(u.width.mul(0.5)).toVar()
         const lean = surfaceSlope(u)
         const lit = lightPoint(cell, at, scene, lean, (toLight, toHandle) => {
-            // Positive on the face the viewer sees. The handle's side, not the light's, so dragging through the plane never snaps.
+            // Above 0 on the face the viewer sees. By the handle, because the light snaps as it crosses the plane.
             const above = dot(toHandle, u.pole).mul(select(u.pole.z.lessThan(0.0), -1.0, 1.0))
             const farSide = float(1.0).sub(smoothstep(-FACE_EASE, FACE_EASE, above))
             return float(0.34).sub(dot(out, toLight).mul(0.2)).add(farSide.mul(0.1)).sub(dot(shell, toLight).mul(u.round).mul(0.3))
         }, style)
         const rawIndex = style.pick?.(dark, lit.distance) ?? paletteIndex(lit.distance.add(dark.sub(0.5).mul(0.62)))
         const index = style.glint
-            ? select(style.glint({ at, across, cell, frag: floor(screenCoordinate.xy), tiled: u.tiledGlints, dark, lean, rank: lit.rank, scene }).greaterThan(0.5), float(0.0), rawIndex)
+            ? select(style.glint({ at, offsetTo, across, cell, frag: floor(screenCoordinate.xy), tiled: u.tiledGlints, dark, lean, rank: lit.rank, scene }).greaterThan(0.5), float(0.0), rawIndex)
             : rawIndex
         return vec4(lit.shade(paletteAt(u.colors, clamp(index, 0.0, 5.0)).xyz), 1.0)
     })()
@@ -214,7 +257,7 @@ const createView = (u: RingUniforms, scene: SceneUniforms, id: SheetStyle, ring:
     return mesh
 }
 
-/* One hard, dithered channel per light. `coverOf` is the share of a light the ring stops, 0–1. */
+/* One hard, dithered channel per light. coverOf: the share of a light that the ring stops, 0–1. */
 export const createShadow = (scene: SceneUniforms, ring: number, coverOf: (point: NV3, toLight: NV3, reach: NF) => NF): Mesh => {
     const material = createShadowMaterial()
     material.fragmentNode = Fn(() => {
@@ -245,11 +288,10 @@ export const createShadow = (scene: SceneUniforms, ring: number, coverOf: (point
 }
 
 export type AfterBuilds = (meshes: readonly Mesh[], free: () => void) => void
-/* Built on first use. `peers` adds the shadows of other rings. */
 export const createViews = <Id extends string>(
     scene: SceneUniforms, afterBuilds: AfterBuilds, viewOf: (id: Id, scene: SceneUniforms) => Mesh, shadowOf: (id: Id) => Mesh,
 ) => {
-    const solo = { ...scene, peerShadows: [] }
+    const solo = { ...scene, peerShadows: [], bent: false }
     const built = new Map<string, { view: Mesh, shadow: Mesh, peers: SceneUniforms['peerShadows'] }>()
     const shadows = new Map<Id, Mesh>()
     const free = (mesh: Mesh): void => {
@@ -325,8 +367,12 @@ export const createShaderRing = (scene: SceneUniforms, slot: number, afterBuilds
             const level = Math.sqrt(1 - tip * tip)
             const outer = outerEdge(ring, host)
             u.quad.value.set(outer + half + 2 / fragments, outer * tip + half * level + 2 / fragments, 0)
+            // The far half arches up to this, and the near half's second image as low
+            if (scene.lens?.bends()) {
+                u.quad.value.x += BENT / scene.lens.scale.value
+                u.quad.value.y = Math.min(u.quad.value.x, scene.lens.arch(outer + half, tip) + half + 2 / fragments)
+            }
             const { steps, sheeted } = styles[ring.style]
-            // Near edge-on, the eye runs along the sheets and misses them
             const sheets = !!sheeted && ring.thickness > 0 && tip > SHEET_TIP
             u.sheets.value = sheets ? 1 : 0
             u.settled.value = sheets ? Math.min(1, Math.max(0, (tip - SHEET_TIP) / 0.15)) : 0
@@ -340,7 +386,7 @@ export const createShaderRing = (scene: SceneUniforms, slot: number, afterBuilds
             }
             writePalette(u.colors, ring.colors)
             if (ring.style === 'braid') {
-                // Whole beats close the loop in both the live clock and exports
+                // Whole beats close the loop
                 u.braidBeats.value = u.turns.value === 0 ? 0 : Math.round(stretch)
                 const strandCount = braidStrands(ring.detail)
                 const turns = u.turns.value

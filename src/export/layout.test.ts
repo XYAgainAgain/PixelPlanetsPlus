@@ -102,9 +102,8 @@ describe('export layout', () => {
         expect(bodyFrameSize('terranWet', 100, 4, undefined, 1)).toBe(400)
         expect(bodyFrameSize('legacyRingedGasGiant', 100, 2, undefined, 1)).toBe(600)
         expect(bodyFrameSize('legacyStar', 33, 8, undefined, 1)).toBe(528)
-        // The accretion disk quad is 3× the core
-        expect(canonicalFrameSize('blackHole', 12, undefined, 1)).toBe(36)
-        expect(canonicalFrameSize('blackHole', 100, undefined, 1)).toBe(300)
+        expect(canonicalFrameSize('legacyBlackHole', 12, undefined, 1)).toBe(36)
+        expect(canonicalFrameSize('legacyBlackHole', 100, undefined, 1)).toBe(300)
         // Twice the reach: 0.98 body widths by default, 1.64 at full beam length
         expect(canonicalFrameSize('pulsar', 100, undefined, 1)).toBe(196)
         expect(canonicalFrameSize('pulsar', 100, { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, beamLength: 1 } }, 1)).toBe(328)

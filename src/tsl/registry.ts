@@ -28,7 +28,6 @@ import { disposeMeshes } from './dispose'
 import { loadSystems } from './group/systems'
 import type { Pose, System } from './group/system'
 import { createAsteroid, asteroidMetadata } from './planets/asteroid'
-import { createBlackHole, blackHoleMetadata, reseedBlackHole, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
 import { FUNGAL_SPAN } from './planets/fungalSpec'
 import { fungalPalette } from './planets/fungalPalette'
 import { createEvaporite, reseedEvaporite, setEvaporiteCustomTime, updateEvaporiteTime } from './planets/evaporite'
@@ -68,7 +67,6 @@ interface NumberUniform {
 
 export interface PlanetLights {
     get: () => readonly LightSource[]
-    /* Throws past MAX_LIGHTS */
     set: (lights: readonly LightSource[]) => void
 }
 
@@ -95,15 +93,17 @@ export interface PlanetRuntime {
     dragPhase: (from: QuadPoint, to: QuadPoint) => number
     phasePerQuad: () => number
     turnsAsDisc: boolean
-    // Phase per second at Speed 0.1
-    phaseRate: number
+    // Phase per second at Rotation 0.1
+    readonly phaseRate: number
     /* Phase per second for a type that ignores Rotation; runs on under a drag */
     phasePerSecond?: () => number
     /* For what runs one way whatever the Rotation: whether the phase falls, and a phase to move it alone. Stills and exports pass 0. */
     pulse?: (falls: boolean, drift: number) => void
-    /* What trails behind a turn. `step` runs once a live frame, and pulsar/trail.ts has its terms. `reset` drops one that no release will end. */
+    /* `step` runs once a live frame, with pulsar/trail.ts's terms; `reset` drops a trail that no release will end */
     trail?: { readonly step: (dt: number, pace: number, hand: boolean, settled: boolean) => void, readonly reset: () => void }
-    /* Phase of one turn about the spin axis (Pivot degrees on a star); absent on a body that turns in the picture plane */
+    /* A drag turns its Pivot, and the phase runs on */
+    byPivot?: boolean
+    /* Phase of one turn about the spin axis (Pivot degrees on a star or with byPivot); absent on a body that turns in the picture plane */
     phasePerTurn?: () => number
     /* `spin` is the trackball's turn about the axis in degrees. Present with phasePerTurn. */
     spinPhase?: (from: QuadPoint, to: QuadPoint, before: Tilted, after: Tilted, spin: number) => number
@@ -139,22 +139,21 @@ export interface StarLive {
     /* Art pixels a side, with room for clicked eruptions and the scale buddy. `pixels` is for a group, which can draw at fewer than its Pixels. */
     frameCells: (pixels?: number) => number
     buddy: () => BuddyPlace | null
-    /* A group with each star's place, for a link */
+    /* With each star's place, for a link */
     saved?: () => System
-    /* A group's rings, each with its clock's place, for a link */
+    /* Each with its clock's place, for a link */
     savedRings?: () => readonly RingSpec[]
     /* For a group's export passes: one ring by its place in the list, null for none, or undefined for all */
     showRings?: (only: number | null | undefined) => void
     stars?: GroupStars
-    /* A group never draws finer than the screen: takes the art pixels that fit across the widest star, and gives the Pixels it draws at */
+    /* Takes the art pixels that fit across a group's widest star on the screen, and gives the Pixels it draws at */
     fit?: (most: number) => number
-    /* A group's stage calls it before it looks for unbuilt shaders, since the orbit decides what shows. Extras that aren't `ready` stay hidden, so they never hold a picture back. */
+    /* A group's stage calls it before it looks for unbuilt shaders. Extras that aren't `ready` stay hidden, so they never hold a picture back. */
     arrange?: (ready?: (mesh: Mesh) => boolean) => void
     /* Hidden meshes that a group can still show, to build behind its first picture */
     hidden?: () => readonly Mesh[]
 }
 
-/* The stars of a group, by ID */
 export interface GroupStars {
     /* The front star at a place, or else one within `slack` widths of it */
     at: (point: QuadPoint, slack: number) => string | null
@@ -208,7 +207,9 @@ interface CreatedPlanet<U> {
     // Turns in the picture plane, one turn per phase unit
     turns?: boolean
     phasePerTurn?: () => number
-    phaseRate?: number
+    // A getter where the knobs change it
+    readonly phaseRate?: number
+    byPivot?: boolean
     phasePerSecond?: () => number
     solid?: SolidBody
     star?: StarLive
@@ -498,7 +499,8 @@ const runtime = <U extends CommonUniforms>(
         // A turning body's rim travels π quad widths per turn.
         phasePerQuad: () => created.turns ? 1 / Math.PI : created.phasePerQuad?.() ?? STILL_PHASE_PER_QUAD,
         turnsAsDisc: created.turns === true || (created.dragPhase !== undefined && !created.spinsRigid),
-        phaseRate: created.phaseRate ?? 1,
+        get phaseRate() { return created.phaseRate ?? 1 },
+        ...(created.byPivot && { byPivot: true }),
         ...(created.phasePerSecond && { phasePerSecond: created.phasePerSecond }),
         ...(created.pulse && { pulse: created.pulse }),
         ...(created.trail && { trail: created.trail }),
@@ -560,7 +562,6 @@ const uniformTargets = (uniforms: readonly { value: Vector4 }[]): PaletteTarget[
 
 const arrayTargets = (array: readonly unknown[] | null): PaletteTarget[] => vectorTargets(array as readonly Vector4[])
 
-// Few visits open a star, so its shaders stay out of the first download.
 const STAR_CODE = {
     star: () => import('./planets/star').then(({ createStar, createStarScene }) => ({ create: createStar, scene: createStarScene })),
     deadStar: () => import('./planets/deadStar').then(({ createDeadStar, createDeadStarScene }) => ({ create: createDeadStar, scene: createDeadStarScene })),
@@ -606,6 +607,14 @@ let makePulsar: PulsarMaker | null = null
 let pulsarLoading: Promise<void> | null = null
 const loadPulsar = (): Promise<void> | null => makePulsar ? null
     : pulsarLoading ??= import('./planets/pulsar').then(({ createPulsar }) => { makePulsar = createPulsar }).finally(() => { pulsarLoading = null })
+
+type HoleMaker = typeof import('./planets/blackHole').createBlackHole
+let makeHole: HoleMaker | null = null
+let holeLoading: Promise<void> | null = null
+const loadBlackHole = (): Promise<void> | null => makeHole ? null
+    : holeLoading ??= Promise.all([import('./planets/blackHole'), loadModel('blackHole')]).then(([{ createBlackHole }]) => { makeHole = createBlackHole }).finally(() => { holeLoading = null })
+let oldHole: typeof import('./planets/legacyBlackHole') | null = null
+const loadOldHole = (): Promise<void> | null => oldHole ? null : import('./planets/legacyBlackHole').then((loaded) => { oldHole = loaded })
 
 type FungalMaker = typeof import('./planets/fungal').createFungal
 let makeFungal: FungalMaker | null = null
@@ -673,10 +682,11 @@ export const PLANET_FACTORIES = [
     } },
     starFactory('star'),
     starFactory('deadStar'),
-    { metadata: blackHoleMetadata, create: (seed: number) => {
-        const p = createBlackHole(seed)
-        return runtime(blackHoleMetadata, p, reseedBlackHole, updateBlackHoleTime, setBlackHoleCustomTime,
-            [uniformTargets(p.uniforms.core.colors), uniformTargets(p.uniforms.disk.colors)], seed)
+    { metadata: PLANETS.blackHole, create: (seed: number) => {
+        if (!makeHole) throw new Error('loadPlanet comes before a Black Hole.')
+        const p = makeHole(seed)
+        // Not spread: phaseRate is a getter
+        return runtime(PLANETS.blackHole, p, p.reseed, p.updateTime, p.setCustomTime, [vectorTargets(p.colors)], seed, p.wear)
     } },
     { metadata: galaxyMetadata, create: (seed: number) => {
         const p = createGalaxy(seed)
@@ -712,6 +722,12 @@ export const PLANET_FACTORIES = [
         return runtime(legacyStarMetadata, { ...p, paletteForSeed: legacyStarPalette }, reseedLegacyStar, updateLegacyStarTime, setLegacyStarCustomTime,
             [uniformTargets(p.uniforms.blobs.colors), uniformTargets(p.uniforms.surface.colors), uniformTargets(p.uniforms.flares.colors)], seed)
     } },
+    { metadata: PLANETS.legacyBlackHole, create: (seed: number) => {
+        if (!oldHole) throw new Error('loadPlanet comes before a Legacy Black Hole.')
+        const p = oldHole.createLegacyBlackHole(seed)
+        return runtime(PLANETS.legacyBlackHole, p, oldHole.reseedLegacyBlackHole, oldHole.updateLegacyBlackHoleTime, oldHole.setLegacyBlackHoleCustomTime,
+            [uniformTargets(p.uniforms.core.colors), uniformTargets(p.uniforms.disk.colors)], seed)
+    } },
 ] as const
 
 const loopOf = ({ timeK }: { timeK: number }): number => 1 / timeK
@@ -732,7 +748,8 @@ const STILL_SPANS: Record<PlanetTypeId, number> = {
     legacyStar: 25,
     star: 1,
     deadStar: 1,
-    blackHole: 25,
+    blackHole: 1,
+    legacyBlackHole: 25,
     galaxy: 1000 / 89,
     asteroid: 1,
     legacyAsteroid: 1,
@@ -766,7 +783,7 @@ export const stillPhaseAt = (turn: number, position: number, span: number): numb
 export const loadPlanet = (type: PlanetTypeId, rings: readonly RingSpec[] = [], group?: System): Promise<void> | null => {
     if (!isStarType(type)) {
         const disks = rings.some((ring) => ring.on && isDisk(ring)) ? loadDisks() : null
-        const body = type === 'fungal' ? loadFungal() : type === 'pulsar' ? loadPulsar() : null
+        const body = type === 'fungal' ? loadFungal() : type === 'pulsar' ? loadPulsar() : type === 'blackHole' ? loadBlackHole() : type === 'legacyBlackHole' ? loadOldHole() : null
         return disks && body ? Promise.all([disks, body]).then(() => {}) : disks ?? body
     }
     if (!group) return loadStar(type)

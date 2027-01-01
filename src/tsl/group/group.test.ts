@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { createPlanet, holdWhileBuilding, loadPlanet } from '../registry'
 import { DEFAULT_KNOBS } from '../settings'
 import { SEEDED_DEAD } from '../deadStar/choice'
@@ -26,6 +26,11 @@ const meshesOf = (planet: ReturnType<typeof createPlanet>): Mesh[] => {
     return meshes
 }
 
+const arrived = async (...files: readonly Promise<unknown>[]): Promise<void> => {
+    await Promise.all(files)
+    await new Promise((resolve) => { setTimeout(resolve) })
+}
+
 describe('a group of stars', () => {
     it('comes with about 1 seed in 8 and 3 stars with 1 in 40, but not with an opening seed', () => {
         const rolled = Array.from({ length: 40_000 }, (_, seed) => rollGroup(seed)).filter((each) => each !== null)
@@ -49,7 +54,6 @@ describe('a group of stars', () => {
 
     it('frees a star that leaves only after its shader builds, and keeps the others', async () => {
         const planet = createPlanet('Star', a.seed, { ...DEFAULT_KNOBS, group: triple })
-        // The glows' copies share their geometry
         for (const mesh of planet.star!.hidden!()) mesh.visible = false
         const before = meshesOf(planet)
         let finish = (): void => {}
@@ -77,12 +81,15 @@ describe('a group of stars', () => {
         const planet = createPlanet('Star', a.seed, { ...DEFAULT_KNOBS, group: feeder })
         planet.updateTime(0.1)
         planet.star!.arrange!()
-        await vi.waitFor(() => { planet.star!.arrange!(); expect(meshesOf(planet).length).toBeGreaterThan(20) })
+        await arrived(import('./novas/blast'))
+        planet.star!.arrange!()
+        expect(meshesOf(planet).length).toBeGreaterThan(20)
         const built = new Set(meshesOf(planet))
         const shown = (): Mesh[] => meshesOf(planet).filter(({ visible }) => visible)
         const before = shown()
         planet.setKnobs({ ...DEFAULT_KNOBS, group: { ...feeder, streamLook: 'braid', novaLook: 'plain' } })
-        await vi.waitFor(() => { expect(meshesOf(planet).filter((mesh) => !built.has(mesh)).length).toBeGreaterThan(4) })
+        await arrived(import('./streams/braid'), import('./novas/plain'))
+        expect(meshesOf(planet).filter((mesh) => !built.has(mesh)).length).toBeGreaterThan(4)
         planet.star!.arrange!((mesh) => built.has(mesh))
         expect(shown()).toEqual(before)
         planet.star!.arrange!()
@@ -93,8 +100,7 @@ describe('a group of stars', () => {
         planet.setKnobs({ ...DEFAULT_KNOBS, group: { ...feeder, novaLook: 'petals' } })
         planet.dispose()
         const left = meshesOf(planet).length
-        await import('./novas/petals')
-        await new Promise((resolve) => { setTimeout(resolve) })
+        await arrived(import('./novas/petals'))
         expect(meshesOf(planet).length).toBe(left)
         finish()
     })

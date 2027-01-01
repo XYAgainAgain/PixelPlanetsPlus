@@ -1,4 +1,5 @@
 import { STAGE_HEIGHT, atmosphereOf, buddyOf, hostBody, overhangOf, ringsOf, starOn } from '../export/layout'
+import { holeCode } from '../tsl/blackHole/code'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { HOST_RADIUS, halfHeight, outerEdge, tiltOf } from '../tsl/ring/spec'
 import { groupCells, groupFrame } from '../tsl/group/systems'
@@ -48,12 +49,11 @@ export interface StageZoomMetrics {
     readonly fitHalf?: SceneHalfExtents
 }
 
-/* Flags, since the Fit and default zooms can coincide (a Black Hole's do). */
+/* Flags, since the Fit and default zooms can coincide */
 export interface ZoomMode {
     readonly fitZoom: number
     readonly fitted: boolean
     readonly atDefault: boolean
-    /* False while an ease, a wheel settle, or a pinch is pending. */
     readonly resting: boolean
     /* The frame moved, not the zoom that was asked for */
     readonly gliding: boolean
@@ -62,7 +62,6 @@ export interface ZoomMode {
 export interface StageZoomOptions {
     readonly metrics: () => StageZoomMetrics
     readonly reducedMotion: () => boolean
-    /* An ease waits while this is true */
     readonly held?: () => boolean
     readonly onChange: (zoom: number, target: number, bounds: readonly [number, number], mode: ZoomMode) => void
 }
@@ -74,7 +73,7 @@ export interface StageZoom {
     readonly bounds: () => readonly [number, number]
     readonly fitZoom: () => number
     readonly syncMetrics: () => void
-    /* After the default frame changed by `ratio`: the picture keeps its size on the stage, then eases to the zoom it had */
+    /* Keeps the picture's size after the default frame changed by `ratio`, then eases to the zoom it had */
     readonly glide: (ratio: number) => void
     readonly wheel: (deltaY: number, deltaMode: number, ctrlKey: boolean) => void
     readonly pinch: (factor: number) => void
@@ -129,12 +128,18 @@ export const visibleSceneHalfExtents = (
     }
     let x = baseHalf
     let y = baseHalf
+    const hole = metadata.reachFrame === 'hole' ? holeCode().holeOf(seed, knobs) : null
+    if (hole) {
+        const [, disk, , jets] = metadata.layers.map((_, index) => layerVisible(index))
+        ;({ x, y } = holeCode().holeHalves({ ...hole, look: disk ? hole.look : null, jetsOn: hole.jetsOn && jets! }, tiltDegrees, knobs?.tip ?? 0))
+    }
     for (const ring of ringsOf(metadata, knobs)) {
         const { along, pole } = tiltOf(ring, host)
         const outer = outerEdge(ring, host)
         const half = halfHeight(ring, host)
-        x = Math.max(x, outer * Math.hypot(along[0], -pole[2] * along[1]) + half * Math.abs(pole[0]))
-        y = Math.max(y, outer * Math.hypot(along[1], pole[2] * along[0]) + half * Math.abs(pole[1]))
+        const minor = hole?.bend ? holeCode().archOf(hole, outer, pole[2]) : outer * pole[2]
+        x = Math.max(x, Math.hypot(outer * along[0], minor * along[1]) + half * Math.abs(pole[0]))
+        y = Math.max(y, Math.hypot(outer * along[1], minor * along[0]) + half * Math.abs(pole[1]))
     }
     const buddy = buddyOf(metadata, pixels, knobs, seed)
     if (buddy) {
@@ -240,7 +245,7 @@ export const wheelZoomFactor = (deltaY: number, deltaMode: number, ctrlKey: bool
     if (!Number.isFinite(deltaY) || deltaY === 0) return 1
     const scale = deltaMode === 1 ? WHEEL_LINE_PX : deltaMode === 2 ? WHEEL_PAGE_PX : 1
     const px = deltaY * scale
-    // Trackpad pinches arrive as ctrl+wheel with small pixel deltas; Ctrl+mouse-wheel uses large deltas.
+    // Trackpad pinches arrive as Ctrl+wheel with small pixel deltas
     const sensitivity = ctrlKey && deltaMode === 0 && Math.abs(px) < 50 ? CTRL_WHEEL_SENSITIVITY : WHEEL_SENSITIVITY
     const logStep = Math.max(-MAX_WHEEL_LOG_STEP, Math.min(MAX_WHEEL_LOG_STEP, -px * sensitivity))
     return Math.exp(logStep)
@@ -301,7 +306,6 @@ export const pointerToBodyUv = (
 export const isOnPlanetDisc = (uv: { readonly x: number, readonly y: number }): boolean =>
     Math.hypot(uv.x - 0.5, uv.y - 0.5) <= 0.5
 
-/* Returns the point unchanged before the stage has a size */
 export const clampBodyLocalToStage = (
     position: readonly [number, number],
     rect: Pick<StageRect, 'width' | 'height'>,

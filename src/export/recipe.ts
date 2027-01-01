@@ -6,6 +6,8 @@ import {
 } from '../tsl/settings'
 import { EVERYONE, CURVED_KEYS, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type RingSpec, type StyleId as RingStyle, type Swatches } from '../tsl/ring/spec'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from '../tsl/values'
+import { holeCode } from '../tsl/blackHole/code'
+import type { HoleKnobs } from '../tsl/blackHole/choice'
 import { BEAM_IDS, DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, samePulsar, type BeamId, type PulsarKnobs, type StyleId } from '../tsl/pulsar/spec'
 import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf } from '../tsl/planets/fungalSpec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, sameGas, type GasKnobs } from '../tsl/planets/gasGiantSpec'
@@ -25,7 +27,7 @@ export const MAX_EXPORT_PIXELS = 268_435_456
 // Matches the controls' range
 export const MIN_FRAMES_PER_SECOND = 1
 export const MAX_FRAMES_PER_SECOND = 100
-// Well above anything the app writes.
+// Well above anything the app writes
 export const SCENE_LIMITS = {
     paletteGroups: 8,
     paletteColors: 64,
@@ -225,6 +227,11 @@ const validateStar = (knobs: Record<string, unknown>, type: PlanetTypeId, seed: 
     return choiceKnob(type, modelOf(type).fields(recipeFields(at), seed, object(knobs[CHOICE_KEYS[type]], at) as unknown as AnyChoice))
 }
 
+const validateHole = (value: unknown, seed: number): HoleKnobs | undefined => {
+    const { holeFields, holeKnob, seededHole } = holeCode()
+    return holeKnob(seed, holeFields(recipeFields('knobs.hole'), seededHole(seed).hole, object(value, 'knobs.hole') as unknown as HoleKnobs))
+}
+
 const validateGroup = (value: unknown, type: StarTypeId, seed: number): System => {
     const at = 'knobs.group'
     try {
@@ -288,6 +295,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
     const rings = (PLANETS[type] as PlanetValues).ringHost === true && source.rings !== undefined
         ? list(source.rings, 'knobs.rings', MAX_RINGS).map((ring, index) => validateRing(ring, `knobs.rings[${index}]`)) : []
     if (rings.filter(isDisk).length > 1) throw new SceneRecipeError('expected at most 1 Disk', 'knobs.rings')
+    if (type === 'blackHole' && rings.some(isDisk)) throw new SceneRecipeError('expected no Disk around a black hole', 'knobs.rings')
     const gas = type === 'gasGiant1' ? validateGas(source.gas) : undefined
     const star = validateStar(source, type, seed)
     const buddy = isStarType(type) && source.buddy !== undefined ? validateBuddy(source.buddy) : undefined
@@ -320,6 +328,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
             ...(haze !== undefined && { haze: decimalKnob(haze, 'haze', [0, 1]) }),
         })
     })() : undefined
+    const hole = type === 'blackHole' && source.hole !== undefined ? validateHole(source.hole, seed) : undefined
     const rawAtmosphere = source.atmosphere === undefined ? undefined : boolean(source.atmosphere, 'knobs.atmosphere')
     const atmosphere = canHaveAtmosphere(type) && rawAtmosphere !== undefined && rawAtmosphere !== defaultAtmosphere(type)
         ? rawAtmosphere
@@ -335,6 +344,7 @@ const validateKnobs = (value: unknown, type: PlanetTypeId, seed: number): Planet
         ...(atmosphere !== undefined && { atmosphere }),
         ...(ash && { ash }),
         ...(flora && { flora }),
+        ...(hole && { hole }),
         ...(pulsar && { pulsar }),
         ...(rings.length && { rings }),
         ...(gas && { gas }),

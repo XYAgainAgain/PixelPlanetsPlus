@@ -27,17 +27,19 @@ interface RingCardOptions {
     readonly standingDisk: (look?: DiskLookId, ring?: RingSpec) => DiskRing
     readonly picker: ColorPicker
     readonly ring: () => RingSpec | undefined
-    /* settled: false mid-drag */
     readonly setRing: (ring: RingSpec, settled: boolean) => void
-    // What the ring circles, or a new one would; null if the type takes no ring
-    readonly host: (ring?: RingSpec) => 'planet' | 'star' | 'orbit' | null
-    /* The choices of Circles in a group, or null. `no` says why a place can't take the ring. */
+    // What the ring circles, or a new one would; null if the type takes none
+    readonly host: (ring?: RingSpec) => 'planet' | 'star' | 'orbit' | 'hole' | null
+    // Horizon radii in a planet's width
+    readonly horizons: () => number
+    /* null outside a group; `no` says why a place can't take the ring */
     readonly places: (index: number) => readonly RingPlace[] | null
     /* Why a ring of a group doesn't show, or null */
     readonly missing: (index: number) => string | null
     // Degrees, of what the ring circles
     readonly tip: (ring?: RingSpec) => number
-    readonly planetSpeed: () => number
+    /* Whether the phase falls */
+    readonly planetBack: () => boolean
     readonly isSeeded: (ring: RingSpec) => boolean
     readonly seededColors: (ring?: RingSpec) => Swatches
     readonly onEdit: OnEdit
@@ -68,7 +70,7 @@ const READ_DISK: Record<DiskKnobId, (value: number) => string> = {
     speed: (v) => (v ? `${minus(v.toFixed(2))} turns a loop` : 'Still'),
     pitch: (v) => minus(degrees(v)),
 }
-// Which drawing in ui/ringKnobs.ts Scale and Detail wear, by style
+// Drawings in ui/ringKnobs.ts
 const SCALE_ART: Readonly<Record<StyleId, string>> = { classic: 'swirl', dust: 'swirl', bands: 'lane', braid: 'strand', rubble: 'rock', broken: 'rock', ice: 'wake', disk: 'swirl' }
 const DETAIL_ART: Readonly<Record<StyleId, string>> = { classic: 'edge', dust: 'wisp', bands: 'lane', braid: 'strand', rubble: 'rock', broken: 'rock', ice: 'glint', disk: 'edge' }
 const loadOnce = <T>(load: () => Promise<T>) => {
@@ -94,9 +96,10 @@ const DISK_SLIDERS = { width: 'orbit', thickness: 'clouds', density: 'nebula', d
 type DiskSlider = keyof typeof DISK_SLIDERS
 const DISK_SLIDER_IDS = DISK_KNOB_IDS.filter((id): id is DiskSlider => id !== 'pitch')
 
-const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTaken, standingDisk, picker, ring, setRing, host, places, missing, tip, planetSpeed, isSeeded, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
+const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTaken, standingDisk, picker, ring, setRing, host, places, missing, tip, horizons, planetBack, isSeeded, seededColors, onEdit, onLock }: RingCardOptions): RingCard => {
     const field = <T extends HTMLElement = HTMLElement>(id: string): T => $(card.id + '-' + id)
     const style = field<HTMLSelectElement>('ring-style')
+    const styles = [...style.options]
     const palette = field<HTMLSelectElement>('ring-palette')
     const on = field<HTMLInputElement>('ring-on')
     const equator = field<HTMLInputElement>('ring-equator')
@@ -123,6 +126,8 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
     })
     const customOption = new Option('Custom', 'custom')
     let customColors: Swatches | null = null
+    // The last set that Colors named
+    let named: Swatches | null = null
     // True at boot and after a link, so an unmatched palette becomes Custom once
     let adoptCustom = true
     setupCard(card)
@@ -156,22 +161,23 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
     const tipped = (current: RingSpec): number | null => current.equatorial && !isDisk(current) ? tip(current) : null
     const pitchOf = (current: RingSpec): number => tipped(current) ?? current.pitch
 
-    // At rising phase (planetSpeed() <= 0), negative ring speed turns clockwise (↻).
+    // At rising phase, negative ring speed turns clockwise (↻).
     const showRotation = (input: HTMLInputElement, value: number): void => {
         if (matchesPlanet(value)) {
-            showReadout(input, `Matches ${host(ring())}`)
+            showReadout(input, `Matches ${host(ring()) === 'hole' ? 'disk' : host(ring())}`)
             return
         }
-        const effective = planetSpeed() > 0 ? -value : value
+        const effective = planetBack() ? -value : value
         const amount = percent(Math.abs(value))
         $(`${input.id}-value`).textContent = value === 0 ? '0' : `${effective < 0 ? '↻' : '↺'} ${amount}`
         input.setAttribute('aria-valuetext', value === 0 ? '0, still' : `${amount}, ${effective < 0 ? 'clockwise' : 'counterclockwise'}`)
     }
 
     const showPalette = (colors: Swatches): void => {
-        const named = (Object.keys(PALETTES) as PaletteId[]).find((id) => PALETTES[id].join() === colors.join())
-        const match = seededColors(ring()).join() === colors.join() ? 'seeded' : named ?? (lock.locked() && isSeeded(ring()!) ? 'seeded' : null)
-        if (match === null && adoptCustom) customColors = colors
+        const fixed = (Object.keys(PALETTES) as PaletteId[]).find((id) => PALETTES[id].join() === colors.join())
+        const match = seededColors(ring()).join() === colors.join() ? 'seeded' : fixed ?? (lock.locked() && isSeeded(ring()!) ? 'seeded' : null)
+        if (match !== null) named = colors
+        else if (adoptCustom) customColors = colors
         adoptCustom = false
         const showCustom = customColors !== null || match === null
         if (showCustom && !customOption.parentElement) palette.append(customOption)
@@ -187,7 +193,6 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         const art = ringArt.now
         if (!current || !art) return
         const { style: id, colors } = current
-        // Around a star, the star dresses the Disk's sliders
         const onStar = host(current) === 'star'
         const diskSet = isDisk(current) && !onStar ? diskArt.now : undefined
         const next = `${id} ${colors.join()} ${onStar} ${diskSet !== undefined}`
@@ -224,6 +229,7 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         for (const { key, input } of curved) {
             if (key === 'speed') showRotation(input, current.speed)
             else if (key === 'detail' && current.style === 'braid') showReadout(input, String(braidStrands(current.detail)))
+            else if (host(current) === 'hole' && SHOWN[key] === widths) showReadout(input, `${(current[key] * horizons()).toFixed(1)}×`)
             else showReadout(input, SHOWN[key](current[key], host(current)!))
         }
         showReadout(shape, current.shape === 0 ? 'Rounded' : current.shape === 1 ? 'Sharp' : percent(current.shape))
@@ -271,7 +277,9 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         showPlaces(current)
         const info = STYLES[current.style]
         const disk = isDisk(current) ? current : null
-        style.querySelector<HTMLOptionElement>('[value="disk"]')!.disabled = !disk && diskTaken()
+        styles.find(({ value }) => value === 'disk')!.disabled = !disk && diskTaken()
+        const offered = body === 'hole' ? styles.filter(({ value }) => value !== 'disk') : styles
+        if (style.options.length !== offered.length) style.replaceChildren(...offered)
         style.value = current.style
         field('ring-style-about').textContent = info.about
         field('ring-scale-label').textContent = info.scaleIs
@@ -287,7 +295,6 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         on.checked = current.on
         equator.checked = current.equatorial
         shadow.checked = current.shadow
-        // Only a planet's rings cast shadows
         field('ring-shadow-field').hidden = body !== 'planet'
         for (const { key, input } of curved) {
             input.max = String(cap(key, current))
@@ -298,7 +305,7 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
         moveSlider(shape, Math.round(current.shape * 100))
         diskFields.hidden = !disk
         for (const part of card.querySelectorAll<HTMLElement>('[data-part="sheet"]')) part.hidden = disk !== null
-        // Around a star, the star sets where a Disk starts and what palette it wears.
+        // A star sets where its Disk starts and what palette it wears
         for (const id of ['ring-distance-field', 'ring-colors-field']) field(id).hidden = disk !== null && body === 'star'
         field('ring-card-pitch').closest('.ui-field')!.querySelector<HTMLElement>('.ui-tip')!.dataset['tip'] = disk ? 'disk-pitch' : 'ringCardPitch'
         if (disk) {
@@ -377,7 +384,7 @@ const createRingCard = ({ card, number, remove, cap, accepts, widestDisk, diskTa
     for (const input of [roll, pitch]) input.addEventListener('change', () => { change({}) })
     swatches.forEach((swatch, i) => {
         swatch.addEventListener('click', () => {
-            const reset = PALETTES.sand[i]!
+            const reset = (named ?? seededColors(ring()))[i]!
             picker.open(swatch, {
                 title: `Ring ${number()} color ${i + 1}`, color: swatch.value, reset, quickPicks: ring()?.colors ?? [],
                 onChange: (color) => {

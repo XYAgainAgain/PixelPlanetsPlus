@@ -13,7 +13,7 @@ import { createRubble } from './rubble'
 import { createShaderRing } from './shaderRing'
 import { HOST_RADIUS, LONG_LOOP, PLANET_BODY, farthest, halfHeight, isDisk, isRocky, matchesPlanet, outerEdge, tiltOf, type Host, type RingSpec, type SheetStyle } from './spec'
 
-// Few planets wear a Disk, so its shaders stay out of the first download
+// Kept out of the first download, because few planets wear a Disk
 let disks: typeof import('../disk/view') | null = null
 let disksLoading: Promise<void> | null = null
 /* Null once loaded. Until then a planet's Disk stays empty. */
@@ -23,7 +23,7 @@ export const loadDisks = (): Promise<void> | null => disks ? null
 // Live units
 const LIVE_WRAP = 1000
 
-/* Host loops the live view plays as one, so a slow ring creeps. Always divides the wrap's loop count. */
+/* Host loops that the live view plays as one, so a slow ring creeps. It must divide the wrap's loop count. */
 export const liveStretch = (span: number): number => {
     const loops = Math.max(1, Math.round(LIVE_WRAP / span))
     for (let stretch = LONG_LOOP; stretch <= loops; stretch += 1) if (loops % stretch === 0) return stretch
@@ -31,10 +31,9 @@ export const liveStretch = (span: number): number => {
 }
 
 export interface RingSystemOptions {
-    // For a planet; a star passes `star`
     readonly rig?: LightRig
     readonly star?: StarHost
-    // For a planet whose meshes sort against its rings; the rings write it
+    // For a planet whose meshes sort against its rings, which write it
     readonly depth?: UF
     // Live units in one host loop
     readonly span: number
@@ -56,15 +55,14 @@ export interface RingSystem {
     setLiveTime: (time: number) => void
     /* One host loop per unit of phase; the rings' motion spans `loops` of them */
     setLoopPhase: (phase: number, loops?: number) => void
-    /* Keeps every shadow. Only `only` stays visible, and `cut` draws the rings before it for depth alone. */
+    /* Keeps every shadow. `cut` draws the rings before `only` for depth alone. */
     setRingHidden: (hidden: boolean, only?: number, cut?: boolean) => void
     present: () => boolean
     shown: () => boolean
     warmMesh: (style: SheetStyle) => Mesh | null
-    /* Builds to warm for each solo ring beside a shadow-casting one */
     warmPeers: () => { readonly mesh: Mesh, readonly material: Material }[]
     shadowPending: () => boolean
-    /* A live frame never waits on a shadow build: it draws without the shadow until the build lands */
+    /* A live frame draws without a shadow until its build lands */
     prepareFrame: (renderer: WebGPURenderer, camera: Camera, side: number, live: boolean, windowCells?: number) => void
     revision: () => number
     dispose: () => void
@@ -84,7 +82,7 @@ const crosses = (a: RingSpec, b: RingSpec, host: Host): boolean => {
     return aPole.cross(bPole).lengthSq() >= 1e-8
 }
 
-// Rubble and Broken share their shaders, and each look of a Disk has separate ones
+// Mirrors the shaders: Rubble and Broken share theirs, and each look of a Disk has separate ones
 const kindOf = (ring: RingSpec): string => isRocky(ring.style) ? 'rock' : isDisk(ring) ? ring.disk.look : ring.style
 
 export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, rotation, frameCells, afterBuilds, hold, tip }: RingSystemOptions): RingSystem => {
@@ -92,7 +90,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
     const shadowTarget = createShadowTarget()
     if (rig?.ringShadow) rig.ringShadow.value = shadowTarget.texture
 
-    // The host's layers are flat, so this writes its near half into the depth buffer and resets the rest of the frame
+    // The host's layers are flat, so this writes its near half into the depth and resets the rest of the frame
     const globeMaterial = new MeshBasicNodeMaterial({ transparent: true, colorWrite: false, depthFunc: AlwaysDepth })
     globeMaterial.fragmentNode = Fn(() => {
         const cell = floor(screenCoordinate.xy).sub(scene.origin)
@@ -111,10 +109,10 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
     globe.name = 'Ring depth'
 
     const object = new Group()
-    // Ahead of a star's Disk, which draws ahead of the rings; three.js sorts by the innermost group's order
+    // Ahead of a star's Disk and the rings; three.js sorts by the innermost group's order
     const reset = Object.assign(new Group(), { renderOrder: 1000 })
     const share = star?.share
-    if (!share) {
+    if (!share && !star?.lens) {
         reset.add(globe)
         object.add(reset)
     }
@@ -132,7 +130,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
             shadowMaps: null as { renderer: WebGPURenderer, key: string } | null,
         }
     })
-    // The star draws its Disk, but the rings' depth range must hold it
+    // The star draws it, but the rings' depth range must hold it
     let hostDisk: RingSpec | undefined
     let ringHidden = false
     let only: number | undefined
@@ -179,7 +177,6 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
     }
 
     const castersOf = (receiver: Slot): Slot[] => slots.filter((caster) => caster !== receiver && caster.ring?.on && (!isDisk(caster.ring) || caster.disk))
-    // Covers every caster choice baked into peerShadows, so a matching key needs no rebuild
     const keyOf = (casters: readonly Slot[]): string => casters.map(({ index, ring }) => index + kindOf(ring!)).join()
     const bindPeers = (receiver: Slot, casters: readonly Slot[]): void => {
         const key = keyOf(casters)
@@ -234,7 +231,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
         return root
     }
 
-    /* Builds the pipeline in the background; true once it is ready */
+    /* Starts the build in the background; true once it is ready */
     const shadowReady = (renderer: WebGPURenderer, camera: Camera, mesh: Mesh, target = shadowTarget): boolean => {
         const material = mesh.material
         const states = builds.get(material) ?? new WeakMap<WebGPURenderer, 'building' | 'ready' | 'failed'>()
@@ -313,6 +310,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
                 const ring = star && !share?.suns && given && isDisk(given) ? undefined : given
                 if (ring?.on && isDisk(ring) && disks) slot.disk ??= disks.createPlanetDisk(slot.scene, slot.index, afterBuilds)
                 if (!ring?.on || !slot.ring || kindOf(ring) !== kindOf(slot.ring)) slot.peered = false
+                if (star?.lens) slot.peered = star.lens.bends()
                 slot.ring = ring
                 slot.shadowMaps = null
             }
@@ -322,7 +320,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
             syncVisibility()
             for (const { ring, rubble } of slots) {
                 if (ring?.on && isRocky(ring.style)) {
-                    // Written here because the live view finds visible meshes before its first frame
+                    // Here, because the live view looks for visible meshes before its first frame
                     rubble.write(ring, currentHost(), clock.live ? liveStretch(span) : clock.loops)
                 } else rubble.release()
                 if (!ring?.on || !ring.shadow || !isRocky(ring.style)) rubble.shadow.shrink(0)
@@ -392,7 +390,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
                 (view ? (view.fullWidth - fragments) / 2 - view.offsetX : origin) + aside!,
                 (view ? (view.fullHeight - fragments) / 2 - view.offsetY : origin) + below!,
             )
-            scene.depth.value = share?.depth() ?? Math.max(1, ...[...active.map(({ spec }) => spec), ...hostDisk ? [hostDisk] : []].map((spec) => {
+            scene.depth.value = share?.depth() ?? Math.max(1, star?.lens?.reach() ?? 0, ...[...active.map(({ spec }) => spec), ...hostDisk ? [hostDisk] : []].map((spec) => {
                 const height = isRocky(spec.style) || isDisk(spec) ? halfHeight(spec, host) : spec.width * spec.thickness + spec.scale
                 return outerEdge(spec, host) + height
             })) + 1
@@ -405,7 +403,7 @@ export const createRingSystem = ({ rig, star, depth: hostDepth, span, pixels, ro
             const masks: Mesh[] = []
             for (const { spec, slot } of active) {
                 const { scene: local, shader, rubble, disk } = slot
-                // The slot's offset is fixed, so a still only needs the host's clock
+                // The slot's offset is fixed, so a still needs only the host's clock
                 const time = matchesPlanet(spec.speed) ? turn : loop
                 const phase = clock.live ? time / (stretch * span) + slot.index / MAX_RINGS : time / clock.loops
                 writeLightPlaces(local, working, tiltOf(spec, host).pole, HOST_RADIUS)

@@ -1,6 +1,6 @@
 import { AddEquation, CustomBlending, MeshBasicNodeMaterial, OneFactor, Vector2, Vector3, Vector4, type Node } from 'three/webgpu'
 import { If, dot, float, floor, length, max, mix, mod, pow, select, sign, sqrt, uniform, vec2, vec3 } from 'three/tsl'
-import type { NF, NV2, NV3, UF, UV3, UV4 } from '../common'
+import type { NB, NF, NV2, NV3, UF, UV3, UV4 } from '../common'
 import { MAX_LIGHTS, createLightRig, type DitherModeUniform, type LightSource } from '../lightRig'
 import { bayer2, createLighting, ditherRank, type Lighting } from '../lighting'
 import type { HostBody } from './spec'
@@ -10,13 +10,11 @@ export type PeerShadow = (cell: NV2, point: NV3, toLight: NV3, reach: NF, light:
 /* Host loops, then host turns */
 export type RingClock = readonly [number, number]
 
-/* One star that lights a ring around a whole group. `at` is in host widths, y up. `light`: its linear color with a peak of 1, and its share of all the light. */
+/* One star that lights a ring around a whole group. at: host widths, y up. light: linear color with a peak of 1, and its share of all the light. */
 export interface Sun { readonly at: UV3, readonly light: UV4 }
-/* What a ring in a group shares with the rings of the other stars */
 interface RingShare {
     // Host widths that the host stands toward the viewer; with `suns`, how far each half of the ring stands off from the group
     readonly away: UF
-    // Half the depth the picture holds, in host widths
     readonly depth: () => number
     // Art pixels from the picture's middle to the host's, y down
     readonly spot: () => readonly [number, number]
@@ -24,9 +22,29 @@ interface RingShare {
     readonly suns?: readonly Sun[]
 }
 
+/* A black hole. Its depth is in the buffer before its rings draw. */
+export interface RingLens {
+    readonly bends: () => boolean
+    // Horizon radii in a planet's width
+    readonly scale: UF
+    // Toward the disk's brightest side, as long as the light it adds there
+    readonly bright: UV3
+    // Planet widths from the middle to a ring's far half, for its outer edge and the sine of its pitch
+    readonly arch: (outer: number, lean: number) => number
+    /* Planet widths from the middle that the hole itself draws */
+    readonly reach: () => number
+    /* `late` is the image from around the far side */
+    readonly image: (center: NV3, late: boolean) => RockImage
+    readonly late: (center: NV3) => NB
+    /* Two pieces at most, the first before the hole. `meets`: which can touch a ring of this half height. `spot`: planet widths, y up. */
+    readonly trace: (spot: NV2, pole: NV3, half: NF) => { readonly meets: (first: NB) => NB, readonly leg: (first: NB) => Leg }
+}
+/* A straight piece of a light path. spread: how the place moves with one step outward on the screen, and one aside. beyond: its half turns past the first. */
+export interface Leg { readonly beyond: NF, readonly from: NV3, readonly way: NV3, readonly start: NF, readonly stop: NF, readonly spread: readonly [NV3, NV3] }
+
 export interface StarHost {
     body: () => HostBody
-    /* For a ring with a set speed, then one that matches the star. Neither jumps when the star's loop changes. */
+    /* For a ring with a set speed, then one that matches the star. Neither may jump when the star's loop changes. */
     clocks: (phase: number) => RingClock
     // Hex
     color: () => string
@@ -34,13 +52,12 @@ export interface StarHost {
     face: (middle: NV2) => NV2
     depth: UF
     share?: RingShare
+    lens?: RingLens
 }
 
-/* One fragment is one art pixel unless the live view caps its target */
-export const createScene = ({ face, depth, share }: Partial<Pick<StarHost, 'face' | 'depth' | 'share'>> = {}) => ({
-    // Set only around a star, where it picks the star's light over the rig's
-    face, share,
-    // The ring's place in the list
+export const createScene = ({ face, depth, share, lens }: Partial<Pick<StarHost, 'face' | 'depth' | 'share' | 'lens'>> = {}) => ({
+    // Only around a star or a hole, where `face` picks the host's light over the rig's
+    face, share, lens,
     slot: 0,
     // Art pixels per fragment
     step: uniform(1),
@@ -53,21 +70,39 @@ export const createScene = ({ face, depth, share }: Partial<Pick<StarHost, 'face
     // Half the depth the picture holds, in quad widths
     depth: depth ?? uniform(10),
     peerShadows: [] as PeerShadow[],
+    // False on the solo views: around a lens, only the peered ones bend
+    bent: true,
     rig: createLightRig(),
     // In planet widths from the planet's center: x right, y up, z toward the viewer
     lights: Array.from({ length: MAX_LIGHTS }, () => uniform(new Vector3(0, 0, 1))),
-    // The same before the standoffs, for what must change smoothly as a light crosses the ring's plane
+    // Before the standoffs, for what must change smoothly as a light crosses the ring's plane
     handles: Array.from({ length: MAX_LIGHTS }, () => uniform(new Vector3(0, 0, 1))),
 })
 export type SceneUniforms = ReturnType<typeof createScene>
 
-// Least of a plane's axis that faces the viewer; under it, the plane has no depth to give a pixel
+// Least of a plane's axis that faces the viewer, for a depth per pixel
 export const FLATTEST = 0.05
-// Art pixels, so rings of two stars in one plane keep the list's order where they tie
+// Art pixels, so rings of two stars in one plane keep the list's order
 const TIE = 0.25
 /* 0 near to 1 far, for a height toward the viewer in host widths */
 export const depthOf = ({ depth, share, slot, pixels }: SceneUniforms, z: NF): NF =>
     depth.sub(share ? z.add(share.suns ? sign(z).mul(share.away) : share.away).add(float(slot * TIE).div(pixels)) : z).div(depth.mul(2.0))
+
+/* Where a hole shows a rock. up and way: directions at the rock that run outward and into the picture. grow: its size outward and aside. */
+export interface RockImage {
+    // Planet widths
+    readonly spot: NV2
+    readonly out: NV2
+    readonly up: NV3
+    readonly way: NV3
+    readonly grow: NV2
+    // 0 where its light can't reach the viewer
+    readonly size: NF
+    /* Height toward the viewer that sorts the part at `offset` from the center. `half` as in beyondDepth. */
+    readonly depth: (offset: NV3, way: NV3, half: NF) => NF
+}
+/* Light that has gone half around the hole comes from behind all that it passed before. `half` leaves a planet width free there. */
+export const beyondDepth = (half: NF, beyond: NF, z: NF): NF => select(beyond.greaterThan(0.0), half.sub(1.0).add(beyond).negate(), z)
 
 // Planet widths in front of the picture plane
 const LIGHT_HEIGHT = 0.55
@@ -101,7 +136,7 @@ export const gridPoint = (cell: NV2, pixels: NF): NV2 => {
 
 /* Planet widths toward the viewer; −depth where the star doesn't cover the pixel */
 export const starHeight = ({ face, pixels, step, depth }: SceneUniforms, cell: NV2): NF => {
-    // On the star's art grid, so the ring meets the star's edge even in a capped live frame
+    // On the star's art grid, so the ring meets its edge even in a capped live frame
     const at = face!(floor(cell.add(0.5).sub(pixels.mul(0.5)).mul(step))).toVar()
     return select(at.y.greaterThan(0.5), at.x.div(pixels.mul(step)), depth.negate())
 }
@@ -110,7 +145,7 @@ export const starHeight = ({ face, pixels, step, depth }: SceneUniforms, cell: N
 const PATTERN_SHIFT = [[0, 0], [1, 0], [2, 1]] as const
 
 export const coverThreshold = (cell: NV2, mode: DitherModeUniform, ring: number): NF => {
-    // Floored: a capped live frame puts the planet at a fractional fragment, and the checker needs whole cells
+    // A capped live frame puts the planet at a fractional fragment, and the checker needs whole cells
     const at = mod(floor(cell).add(vec2(...PATTERN_SHIFT[ring % 3]!)), 8.0).toVar()
     const checker = select(mod(at.x.add(at.y), 2.0).lessThan(0.5), 0.33, 0.67)
     const b4 = bayer2(at).add(bayer2(at.mul(0.5)).mul(0.25)).toVar()
@@ -124,7 +159,7 @@ export const umbraDepth = (point: NV3, toLight: NV3, reach: NF, radius: NF, slop
     const off = point.add(toLight.mul(behind)).toVar()
     const aside = length(off).toVar()
     const outward = off.div(max(aside, 1e-6)).toVar()
-    // The ray pivots on the light, so its gap past the planet moves slower than the point: the cone widens
+    // The ray pivots on the light, so the shadow's cone widens
     const pivot = float(1.0).sub(behind.div(reach))
     const perPixel = length(vec2(outward.x.add(outward.z.mul(slope.x)), outward.y.add(outward.z.mul(slope.y)))).mul(texel).mul(pivot)
     return select(behind.greaterThan(0.0).and(behind.lessThan(reach)), radius.sub(aside).div(max(perPixel, texel.mul(0.05))), -1e4)
@@ -136,9 +171,8 @@ const DITHERED = 0.5
 // Art pixels the shadow's edge dithers across, or PENUMBRA of the planet's width if that is wider
 const SHADOW_SEAM = 4
 const PENUMBRA = 0.04
-/* In umbraDepth's units, where a pixel of this dither rank falls into shadow */
 export const shadowCut = (rank: NF, pixels: NF, penumbra = PENUMBRA): NF => rank.sub(0.5).mul(max(pixels.mul(penumbra), SHADOW_SEAM))
-// The shadow sits a step past the lit ring and at least at the floor; a flat push clamps it to the darkest swatch
+// Past the lit ring and at least at the floor, because a flat push clamps to the darkest swatch
 const UMBRA_STEP = 0.12
 const UMBRA_FLOOR = 0.75
 
@@ -150,13 +184,11 @@ export const peerCoverage = (scene: SceneUniforms, cell: NV2, point: NV3, toLigh
     return covered
 }
 
-// Light distance added from the star's edge to very far away
+// Light distance from the star's edge to very far away
 const STARLIGHT_FALL = 0.6
-// Flat steps between two stars' colors
 const BLENDS = 5
-// Past 0, a star that comes close lights the ring more than its inner edge
+// Below 0, a star that comes close can light the ring more than its inner edge
 const NEAREST = -0.3
-/* Each star counts by its light over its distance squared */
 const sunlight = (cell: NV2, point: NV3, scene: SceneUniforms, suns: readonly Sun[], turned: (toLight: NV3) => NF, seam: number): Lighting => {
     const rank = ditherRank(cell.add(0.5).div(scene.pixels), scene.pixels, scene.rig.ditherMode).toVar()
     const [sum, dark] = [float(0.0).toVar(), float(0.0).toVar()]
@@ -168,16 +200,14 @@ const sunlight = (cell: NV2, point: NV3, scene: SceneUniforms, suns: readonly Su
         dark.addAssign(pull.mul(turned(toward.div(reach))))
         return pull
     })
-    // Checker's ranks are 0 and 1, which would count a star that gives next to no light
+    // Checker's ranks are 0 and 1, which count a star that gives next to no light
     const { ditherMode } = scene.rig
     const fair = select(ditherMode.greaterThan(0.5).and(ditherMode.lessThan(1.5)), rank.mul(0.5).add(0.25), rank).toVar()
-    // The dither runs against the ring's other one, so the two never line up
     const steps = pulls.map((pull) => floor(pull.div(sum).mul(BLENDS).add(float(1.0).sub(fair))).toVar())
     const mixed = suns.reduce<NV3>((total, { light }, i) => total.add(light.xyz.mul(steps[i]!)), vec3(0.0)).toVar()
     // Mirrors encodedTint in ../lightRig.ts
     const hue = mixed.div(max(max(mixed.x, max(mixed.y, mixed.z)), 1e-3))
     const blend = pow(mix(vec3(1.0), hue, scene.rig.tintStrength), vec3(1 / 2.2)).toVar()
-    // With all the light at the center, this is `fall` below
     const fall = max(float(1.0).sub(scene.radius.mul(sqrt(sum))), NEAREST).mul(STARLIGHT_FALL)
     return {
         distance: max(dark.div(sum).add(fall).add(float(0.5).sub(rank).mul(seam)), 0.0).toVar(),
@@ -191,15 +221,16 @@ export const starlight = (cell: NV2, point: NV3, scene: SceneUniforms, turned: (
     const rank = ditherRank(cell.add(0.5).div(scene.pixels), scene.pixels, scene.rig.ditherMode).toVar()
     const reach = max(length(point), 1e-4).toVar()
     const fall = float(1.0).sub(scene.radius.div(reach)).mul(STARLIGHT_FALL)
+    const shaded = turned(point.div(reach).negate()).add(fall)
     return {
-        distance: max(turned(point.div(reach).negate()).add(fall).add(float(0.5).sub(rank).mul(seam)), 0.0).toVar(),
+        distance: max((scene.lens ? shaded.sub(dot(point.div(reach), scene.lens.bright)) : shaded).add(float(0.5).sub(rank).mul(seam)), 0.0).toVar(),
         mean: float(0.0),
         rank,
         shade: (color) => color.mul(scene.rig.single.xyz),
     }
 }
 
-/* `turned` is how far the point faces away from a light, 0–1 or a little past. `toHandle` ignores the light's standoffs. */
+/* turned: how far the point faces away from a light, 0–1 or a little past. toHandle ignores the light's standoffs. */
 export const lightPoint = (
     cell: NV2, point: NV3, scene: SceneUniforms, slope: NV2, turned: (toLight: NV3, toHandle: NV3) => NF, look: RingLook,
 ): Lighting => {

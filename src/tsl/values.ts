@@ -22,7 +22,7 @@ export interface LayerValues {
     slots?: readonly number[]
     // Drawing order; the layer's index when absent
     order?: number
-    // The node whose eye also rules this layer. It gets no row, so it must have no colors.
+    // The node whose eye also rules this layer, or this one's for no switch at all; such a layer must have no colors
     follows?: string
     darkColors?: readonly Vec4Tuple[]
     // The layer adds this to the tilt; recipes pass bare tilt
@@ -80,7 +80,7 @@ export interface LayerValues {
 }
 
 export interface PlanetValues {
-    // From GUI.gd:19–32 labels; keys the registry and palettes
+    // Keys the registry and palettes
     name: string
     scene: string
     relativeScale: number
@@ -89,20 +89,17 @@ export interface PlanetValues {
     layerMenu?: readonly number[]
     // Content past the largest layer's quad, in base-quad units per side
     frameOverhang?: number
-    // A 3D mesh: it needs a depth buffer, and Scale and Detail reach it through rock/field.ts
+    // A 3D mesh that reads Scale and Detail through rock/field.ts
     solid?: boolean
     depthBuffer?: boolean
-    reachFrame?: 'beams'
-    // Sizes the frame through modelOf in star/family.ts
+    reachFrame?: 'beams' | 'hole'
     starType?: StarTypeId
-    // Bytes a texel: both beams' targets, up to that side, and the light in pulsar/flow.ts, at any side
+    // Bytes a texel: both beams' targets up to largestSide, and the light in pulsar/flow.ts at any side
     beamBake?: { largestSide: number, texelBytes: number, flowBytes: number }
-    // A planet fills its quad; hostBody in export/layout.ts measures a star
     ringHost?: boolean
     // Passes sort by depth, so each is drawn cut by the ones below it
     cutPasses?: boolean
     legacy?: boolean
-    // Color names by palette slot
     slotNames?: readonly string[]
     layers: readonly LayerValues[]
 }
@@ -280,7 +277,6 @@ export const PLANETS = {
                 // Size and octaves only mark Scale and Detail as live; the layer reads both knobs as uniforms.
                 node: 'Clouds', shader: 'none', quadScale: 1,
                 pixels: 100.0, lightOrigin: [0.16, 0.18], size: 2.7, octaves: 3,
-                // gasGiantSpec.ts recolors each seed
                 colors: GAS_COLORS,
             },
         ],
@@ -467,8 +463,9 @@ export const PLANETS = {
             },
         ],
     },
-    blackHole: {
-        name: 'Black Hole',
+    legacyBlackHole: {
+        name: 'Legacy Black Hole',
+        legacy: true,
         scene: 'BlackHole/BlackHole.tscn',
         relativeScale: 2.0,
         guiZoom: 2.0,
@@ -527,7 +524,6 @@ export const PLANETS = {
         depthBuffer: true,
         ringHost: true,
         layers: [
-            // Size and octaves only say that Scale and Detail work here. Seed 1's colors; the star's class recolors each seed.
             { node: 'Surface', shader: 'none', quadScale: 1, pixels: 100.0, order: 1, size: 5, octaves: 4, colors: STAR_COLORS.slice(0, 7) },
             { node: 'Corona', shader: 'none', quadScale: 1, pixels: 100.0, order: 3, colors: STAR_COLORS.slice(7, 10) },
             { node: 'Prominences', shader: 'none', quadScale: 1, pixels: 100.0, order: 2, colors: STAR_COLORS.slice(10) },
@@ -614,7 +610,6 @@ export const PLANETS = {
         relativeScale: 1.0,
         guiZoom: 1.0,
         layers: [
-            // Seed 1's colors; evaporitePalette.ts recolors each seed
             { ...PLAYA, node: 'SaltFlats', colors: EVAPORITE_COLORS.slice(0, 7) },
             { ...PLAYA, node: 'Cracks', colors: EVAPORITE_COLORS.slice(7, 9) },
             { ...PLAYA, node: 'Terraces', colors: EVAPORITE_COLORS.slice(9, 17) },
@@ -632,13 +627,25 @@ export const PLANETS = {
         cutPasses: true,
         slotNames: SLOT_NAMES,
         layers: [
-            // Seed 1's colors; fungalPalette.ts recolors each seed. Size and octaves only mark Scale and Detail as live.
             { node: 'Ground', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], size: 5, octaves: 3, colors: [...FUNGAL_COLORS.slice(0, 12), FUNGAL_COLORS[22]!], slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 22] },
             { node: 'Pools', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], colors: FUNGAL_COLORS.slice(12, 16), slots: [12, 13, 14, 21] },
             { node: 'Mycelia', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], colors: FUNGAL_COLORS.slice(16, 22), slots: [15, 16, 17, 18, 19, 20] },
             // After the ring system's depth reset at 1000, and before its rings
             { node: 'Caps', shader: 'none', quadScale: 1, pixels: 100.0, lightOrigin: [0.32, 0.34], order: 500.5, colors: FUNGAL_COLORS.slice(23), slots: [23, 24, 25, 26, 27] },
         ],
+    },
+    blackHole: {
+        name: 'Black Hole',
+        scene: 'none',
+        relativeScale: 1.0,
+        guiZoom: 1.0,
+        reachFrame: 'hole',
+        ringHost: true,
+        cutPasses: true,
+        // blackHole/choice.ts names the slots and colors each seed
+        layers: ([['Shadow', 0], ['Disk', 8], ['PhotonRing', 1], ['Jets', 5]] as const).map(([node, count]) => ({
+            node, shader: 'none', quadScale: 1, pixels: 100.0, colors: Array<Vec4Tuple>(count).fill([1, 1, 1, 1]), ...(count === 0 && { follows: node }),
+        })),
     },
     pulsar: {
         name: 'Pulsar',
@@ -656,6 +663,6 @@ export const PLANETS = {
 
 export type PlanetTypeId = keyof typeof PLANETS
 
-const SELF_LIT: readonly PlanetTypeId[] = ['blackHole', 'galaxy', 'star', 'deadStar', 'legacyStar', 'pulsar']
+const SELF_LIT: readonly PlanetTypeId[] = ['blackHole', 'legacyBlackHole', 'galaxy', 'star', 'deadStar', 'legacyStar', 'pulsar']
 /* No light rig, so nothing casts a shadow on it or its rings */
 export const isSelfLit = (type: PlanetTypeId): boolean => SELF_LIT.includes(type)

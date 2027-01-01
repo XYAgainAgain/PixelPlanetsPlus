@@ -7,30 +7,30 @@ import { createStar } from './star.js'
 import { createClock, createTurner, loopOf } from './turn.js'
 import { createWardrobe } from './wardrobe.js'
 
-// Seconds a trade takes
+// Seconds
 const TRADE_IN = 0.33
 const TRADE_OUT = 1
-// Seconds over which a far star eases off the pulse that its near one had
+// Seconds over which a far star eases off its near one's pulse
 const SETTLE = 0.5
-// Seconds a near star stays dressed after it is small again
+// Seconds before a near star that got small is undressed
 const KEEP = 4
-// Seconds a new far star takes to light up
+// Seconds
 const LIGHT_UP = 0.6
 // Seconds; a longer frame is a stall
 const LONGEST = 0.1
-// The order of builds: the star that the view opens on, a hint and then its live corona, stars that came close, a pulsar, and quiet moments
+// Ranks of builds, lowest first; NEAR reaches up to 4
 const [FIRST, HINT, HINT_FAR, NEAR, PULSAR, IDLE] = [0, 1, 2, 3, 5, 6]
-// A star that shrank below this share of BUILD before it was done isn't built any further
+// Share of BUILD under which an unfinished star is dropped
 const PASSED = 0.8
-// Pixels across a star that a flight to another one passes, from which it builds before the camera rests
+// Pixels; from this size a star builds even while a flight to another one passes it
 const PASSING = 160
-// Seconds that the camera has to hold still before shaders nobody asked for get built
+// Seconds that the camera holds still before unasked builds start
 const QUIET = 0.25
-// Turned by this many radians, or moved by this share of the way to the nearest star, the camera isn't still
+// Radians turned, or share of the way to the nearest star
 const MOVED = 0.001
-// Pixels across a ball from which its corona's motion shows
+// Pixels across a ball; a corona's motion shows from here
 const LIVELY = 20
-// Share of a near star's slot in the drawing order that its meshes take, before the cards that go over it
+// Share of a near star's slot in the drawing order; the cards over it take the rest
 const BODY = 0.85
 // Star radii between the eye and a ball's highest ground that a far card needs, because it stands in front of the ball
 const ROOM = 0.12
@@ -45,7 +45,7 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
     const far = createFarStars(THREE, renderer, stars.map(({ entry }) => entry), saved)
     group.add(far.group)
     far.group.renderOrder = order
-    // The farthest cards, then each star by distance with the cards over it, all inside one whole number
+    // The farthest cards, then each star with the cards over it, all inside one whole number
     const slot = 1 / (stars.length + 1)
     const orderAfter = (rank) => (rank < 0 ? order : order + (rank + 1 + (1 + BODY) / 2) * slot)
     const [eye, camAt, turn, matrix, way] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Quaternion(), new THREE.Matrix4(), new THREE.Matrix4()]
@@ -58,14 +58,11 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
     })
     const clock = createClock()
     const [view, seen, ball] = [new THREE.Frustum(), new THREE.Matrix4(), new THREE.Sphere()]
-    // Settles whatever a host still waits for when the field goes
     let end = null
     const ended = new Promise((resolve) => { end = () => { resolve([]) } })
     const queue = createQueue()
     let [last, gone, host, loading, warming] = [null, false, null, null, null]
-    // `arrived` once the camera rested at the hinted star
     let [hinted, arrived] = [null, false]
-    // By place: the build of a live corona, and the rank it has without a hint
     const enlivening = new Map()
     // `kindled` once the prominences' shader was tried
     let [quiet, kindled, stocking] = [0, false, null]
@@ -76,7 +73,6 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
     const rankOf = (star) => {
         if (star.first) return FIRST
         if (star === hinted) return HINT
-        // The bigger one first
         return star.entry.type === 'pulsar' ? PULSAR : NEAR + 1 / (1 + star.across)
     }
     const build = (star, flames = false) => {
@@ -88,7 +84,6 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
             star.holder.add(near.group)
             Object.assign(star, { state: 'ready', opening: star.first })
         }).catch((error) => {
-            // A failed build leaves the far star up
             near.dispose()
             if (gone || star.near !== near) return
             Object.assign(star, { near: null, state: 'failed' })
@@ -96,14 +91,13 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         })
     }
     const isWanted = (star) => star.first || star === hinted
-    /* A star that builds because it came close. The next one waits for it. */
+    /* The next star that comes close waits for it */
     const isComing = (star) => star.state === 'building' && star.entry.type !== 'pulsar' && !isWanted(star)
     const undress = (star) => {
         star.near.dispose()
         Object.assign(star, { near: null, state: 'far', idle: 0 })
     }
     const dropPassed = (star) => { if (isComing(star) && star.across < BUILD * PASSED) undress(star) }
-    /* The biggest on screen first, and those without light last */
     const bySize = (camera) => {
         camera.updateWorldMatrix(true, false)
         camAt.setFromMatrixPosition(camera.matrixWorld)
@@ -115,12 +109,12 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         return all.map((_, i) => i).sort((a, b) => sizes[b] - sizes[a])
     }
     const isLit = ({ from }) => (from.light ?? 1) > 0
-    // Places of stars that kept a saved corona, because a live one failed
+    // Places whose live corona failed, so the saved one stays
     const still = new Set()
-    /* Builds a star with its flames, and gives back whether all of it worked */
+    /* Whether all of it worked, flames included */
     const readyUp = async (star) => {
         if (star.state === 'far') build(star, true)
-        // It may be on its way already, and then without flames
+        // A build on its way may be without flames
         const { near } = star
         const [whole] = await Promise.all([near?.prepare(host, { flames: true }).catch(() => false), star.work])
         return !gone && near !== null && star.near === near && whole
@@ -141,11 +135,11 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
             shown?.(i)
         }, () => gone)
         const near = all[first] ? openOn(all[first]) : true
-        // Without the cards' shader no far star can draw, and that is the one failure a host has to know
+        // No far star can draw without the cards' shader, the one failure a host has to know
         try { await lost } catch (error) { if (!gone) throw error }
         const whole = await near
         if (gone) return []
-        // Last, because it takes many shaders and shows nothing until they are all done
+        // Last, because it takes many shaders and shows nothing until all are done
         const pulsar = all.find((star) => star.entry.type === 'pulsar')
         if (pulsar?.state === 'far' && isLit(pulsar)) build(pulsar)
         return whole ? lost : [...new Set([...await lost, first])]
@@ -161,7 +155,7 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         enlivening.set(i, one)
         const run = () => far.enliven(i, () => gone)
         const rank = () => (all[i] === hinted ? HINT_FAR : one.asked ? IDLE : null)
-        // Its files first, so that no other build waits for the network
+        // Files first, so that no other build waits for the network
         one.work = far.fetch(i).then(() => (atOnce ? run() : queue.ask(run, rank))).then((live) => {
             enlivening.delete(i)
             if (live) still.delete(i)
@@ -180,13 +174,13 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         } else quiet += gap
         return quiet >= QUIET
     }
-    /* The prominences go first, because every star that has them shares their one shader */
+    /* The prominences first, because every star that has them shares their one shader */
     const getAhead = (calm) => {
         if (loading || warming || stocking || enlivening.size || all.some(({ state }) => state === 'building')) return
         const fire = kindled ? null : all.filter(isLit).map(({ entry }) => partsOf(entry).fire).find(Boolean)
         if (fire) {
             kindled = true
-            // A star that came close meanwhile waits for it, and lends it its rank
+            // Takes the rank of a star that came close meanwhile and waits for it
             const rank = () => Math.min(IDLE, ...all.filter(({ near, entry }) => near && partsOf(entry).fire).map(rankOf))
             stocking = wardrobe.stock('fire', fire, (piece) => queue.ask(() => wardrobe.compile(piece, host), rank))
                 .catch((error) => { if (!gone) console.error(error) }).finally(() => { stocking = null })
@@ -195,7 +189,7 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
             if (next === undefined) return
             enliven(next)
         }
-        // So that short builds don't start back to back
+        // Short builds must not start back to back
         quiet = 0
     }
     const warmUp = async (atOnce) => {
@@ -230,6 +224,8 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         }
         const work = async () => { while (waiting.length && !gone) await make(waiting.shift()) }
         await Promise.all(Array.from({ length: Math.min(atOnce, waiting.length) }, work))
+        // Last, and on their stars, because the wardrobe keeps no parts of a pulsar
+        for (const i of bySize(host.camera)) if (!gone && all[i].entry.type === 'pulsar' && isLit(all[i]) && !await readyUp(all[i])) lost.add(i)
         return gone ? [] : [...lost]
     }
     const step = (star, i, camera, height, { seconds, shown, gap, calm, crowd }) => {
@@ -245,7 +241,7 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
             if (star.state === 'far' && light > 0 && !loading) build(star)
             if (star.state !== 'ready') return
             star.opening = false
-            // Inside a ball there is nothing to see, and no way toward the eye to draw with
+            // Inside a ball there is no way toward the eye to draw with
             star.near.group.visible = light > 0 && holder.worldToLocal(eye.copy(camAt)).length() > 1
             if (!star.near.group.visible) return
             star.near.fade(1, light)
@@ -256,7 +252,7 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         eye.copy(camAt).applyMatrix4(way.copy(matrix).invert()).y *= -1
         const across = star.across = acrossOf(eye, camera, height)
         ball.center.setFromMatrixPosition(holder.matrixWorld)
-        // Room for the ball, prominences up to 1.8 star radii tall, and the corona's reach on top
+        // The ball, prominences up to 1.8 star radii tall, and the corona's reach
         ball.radius = holder.matrixWorld.getMaxScaleOnAxis() * (2.9 + (entry.corona?.reach ?? 0)) + star.away / height
         const { squash, outline } = entry.settings
         const out = Math.hypot(eye.x, eye.y / (squash ?? 1), eye.z) / star.swell - 1
@@ -269,7 +265,6 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
             // The map holds the star's first moment, so the near one starts there
             if (star.share === 1) star.near.restart()
             star.state = 'near'
-            // The view opens on it, so there is no far picture to trade with
             if (star.opening) star.share = 0
             star.opening = false
         } else if (star.state === 'near' && across < FARTHER) star.state = 'ready'
@@ -293,7 +288,7 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         load: (camera, scene, shown, { first = null } = {}) => {
             if (gone) return Promise.resolve([])
             host = { renderer, camera, scene, target }
-            // A load that already runs doesn't know of this star
+            // A running load doesn't know of this star
             if (loading && all[first]) {
                 return Promise.race([ended, loading.then(async (lost) => (gone || await openOn(all[first]) ? lost : [...new Set([...lost, first])]))])
             }

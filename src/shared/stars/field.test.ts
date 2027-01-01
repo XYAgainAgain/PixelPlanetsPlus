@@ -162,7 +162,6 @@ it('uses the geometry of a ball that was thrown away again', async () => {
     const { wardrobe } = createField(async () => {}).field
     const { ball } = wardrobe.partsOf(entry)
     if (!ball) throw new Error('No ball')
-    // One more than it keeps
     const wear = () => Promise.all(Array.from({ length: 4 }, () => wardrobe.take('ball', ball)))
     const first = await wear()
     first.forEach(wardrobe.give)
@@ -197,4 +196,29 @@ it('goes on with the whole saved picture when its coronas cannot be copied', asy
     field.far.refresh()
     await nextTasks()
     expect(saved.image.close).toHaveBeenCalledTimes(1)
+})
+
+it('waits in warm() for a pulsar, and reports one that lost a layer', async () => {
+    const pulsar: AnyStar = {
+        type: 'pulsar', look: { style: 'streamers', beams: 'cones' }, corona: null, pose: { tilt: 0, tip: 0, pivot: 0 },
+        colors: ['#e3fcff', '#92d4ff', '#4496e1', '#093663', '#97d7ff', '#3b7dcf', '#12294f', '#64b3ff', '#2059b4', '#0b1e40', '#c4f2ff'],
+        settings: { arcs: 0.25, beamLength: 1, beamWidth: 0.2, field: 0.7, glow: 0.5, grain: 0.5, lean: 0.4, pulse: 0.5, seed: 12, shutter: 8, size: 0.76, spin: 4.2, star: 0.025, sweepLight: 0.5, sweepWidth: 0.5, sweeps: 2, thickness: 0.97, twist: 0, wobble: 1, wobbleSpeed: 1 },
+    }
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let refused = 0
+    const { field } = createField(async (name) => {
+        if (!name.startsWith('pulsar')) return
+        await held
+        if (refused++ === 0) throw new Error('Refused')
+    }, [entry, pulsar])
+    await field.load(camera, scene)
+    const done = vi.fn()
+    const warm = field.warm().then(done)
+    await nextTasks()
+    expect(done).not.toHaveBeenCalled()
+    release()
+    await warm
+    expect(done).toHaveBeenCalledWith([1])
+    expect(field.stars[1]?.state).toBe('ready')
 })

@@ -12,7 +12,7 @@ import { DEFAULT_KNOBS } from './tsl/settings'
 import { PLANETS, type PlanetTypeId, type PlanetValues } from './tsl/values'
 import { loadModel } from './tsl/star/family'
 
-beforeAll(async () => { await loadModel('deadStar') })
+beforeAll(async () => { await Promise.all([loadModel('deadStar'), loadModel('blackHole')]) })
 
 describe('live body target', () => {
     it('uses the export frame exactly for every type, so live and exported pixels line up', () => {

@@ -1,12 +1,12 @@
 /* By data-tip key. While a star is up, "planet" reads as "star". */
 export const TIPS: Readonly<Record<string, string>> = {
-    // World Tab: Body
+    // Body Tab: Body
     celestialBody: "Pick a world, a star, or something weirder! Deep-Fold's originals: Archipelago World is Islands, Temperate World is Terran Wet, Desert World is Terran Dry, and Legacy Star is Standard Star.",
     background: "What's behind your planet. Exports can use a different one.",
     seed: "The number this world grew from. Same seed, same planet, every time.",
     reroll: "Roll a brand-new seed. If you love this one, copy its number first!",
 
-    // World Tab: Star
+    // Body Tab: Star
     'star-preset': "Real & invented stars! These set the seed, the pose, the colors, and every slider. Edit to taste.",
     'star-kind': "What sort of star it is. Reroll keeps what you picked, and Seeded lets RNG decide.",
     'star-kelvin': "From coolest to hottest per star type. The colors and every untouched slider follow it.",
@@ -16,10 +16,16 @@ export const TIPS: Readonly<Record<string, string>> = {
     'star-buddy': "Puts something you know next to the star, true to scale. A switch in the Export tab puts it in your pictures too.",
     'star-buddy-pick': "Best Fit picks whatever reads best beside this star. Or pick a silly one!",
 
-    // World Tab: Dead Star
+    // Body Tab: Dead Star
     'dead-size': "How big the ball is inside its glow. For scale, it's a city that weighs more than the Sun.",
 
-    // World Tab: Pulsar
+    // Body Tab: Black Hole
+    'hole-preset': "Six kinds of black hole to start from! Each one sets the seed, the pose, the colors, and the disk.",
+    'hole-colors': "Every color set the six presets wear, open to all of them. True Color is how hot gas would really glow.",
+    'hole-kelvin': "How hot the innermost gas burns, from ember red to blue-white. The rest cools off on its way out.",
+    'hole-size': "How big the whole thing is, disk, jets, and all.",
+    'hole-ring': "Light that loops around the hole, maybe more than once, before it gets away.",
+    // Body Tab: Pulsar
     pulsarLook: "Famous looks to start from! These set the seed, the pose, the colors, and every slider. Edit to taste.",
     pulsarColors: "Color sets made for pulsars. Seeded is randomized.",
     spinRate: "Spins per second at normal Rotation. The Rotation slider multiplies this. The fastest known pulsar makes 716! Fast spins blur into cones, like a long exposure.",
@@ -28,11 +34,11 @@ export const TIPS: Readonly<Record<string, string>> = {
     pulse: "How brightly the star flares as a beam sweeps past.",
     shutter: "How long each frame stays open. Longer smears a fast spin, and zero freezes it.",
 
-    // World Tab: Gas Giant
+    // Body Tab: Gas Giant
     gasPreset: "Ready-made giants to start from! These set the seed, the pose, the colors, and every slider. Edit to taste.",
     gasColors: "Color sets made for gas giants, with cloud tops first and the storm colors last. Seeded is randomized.",
 
-    // World Tab: Pose. Roll, Pitch, and Yaw are the Asteroid's.
+    // Body Tab: Pose. Roll, Pitch, and Yaw are the Asteroid's.
     tilt: "Turns the planet like a steering wheel. Extra fun with rings!",
     tip: "Leans the north pole toward you or away. A ring locked to the equator leans with it.",
     pivot: "Turns the planet about its own axis, to bring another side around.",
@@ -40,7 +46,7 @@ export const TIPS: Readonly<Record<string, string>> = {
     pitch: "Tumbles it head over heels.",
     yaw: "Spins it like a top.",
 
-    // World Tab: Pixels & Motion
+    // Body Tab: Pixels & Motion
     pixels: "How many pixels wide your planet is. Low = chunky, high = smooth.",
     speed: "How fast it turns, and which way. ↺ is Earth-style, counterclockwise when viewed from above the north pole. Zero is a perfectly fine speed.",
     'star-rotation': "How fast it turns, and which way. ↺ turns like Earth, seen from above its north pole.",
@@ -50,7 +56,7 @@ export const TIPS: Readonly<Record<string, string>> = {
     'dead-churn-neutronStar': "How fast the surface shimmers.",
     'dead-churn-magnetar': "How fast the cracks split open and heal shut.",
 
-    // World Tab: Look
+    // Body Tab: Look
     dither: "Blends color bands with various patterns. Off gives clean, hard bands.",
     chromaticAberration: "Splits the colors at the edges, like a cheap old lens or those red/blue 3D glasses from the early 2000s.",
 
@@ -96,7 +102,8 @@ export const TIPS: Readonly<Record<string, string>> = {
     'cover-deadStar-magnetar': "How much hotter the crust gets around its magnetic poles.",
     'cover-legacyStar': "A more active star, with more blobs around its rim and wider flares.",
     'cover-pulsar': "Pulsars have no cover. Field Strength and Reconnection fill the field instead.",
-    'cover-blackHole': "A fuller accretion disk. Nearly empty at 0.",
+    'cover-blackHole': "Black holes have no cover.",
+    'cover-legacyBlackHole': "A fuller accretion disk. Nearly empty at 0.",
     'cover-galaxy': "More dust in the arms, so they reach further.",
 
     // Surface Tab: Surface, on a star
@@ -129,6 +136,24 @@ export const TIPS: Readonly<Record<string, string>> = {
     'dead-bend': "Its gravity bends light so hard, you can see around to the back.",
     'dead-cracks': "How far the crust has split.",
     'dead-limb': "How dark the edge gets.",
+
+    // Surface Tab: Disk, on a black hole
+    'hole-look': "How the falling gas is drawn. None leaves just the hole and its ring of light.",
+    'hole-width': "How far out the gas spreads, measured in black holes.",
+    'hole-inner': "How close the gas gets before it falls in, also in black holes.",
+    'hole-brightness': "From a dying ember to way too bright.",
+    'hole-glow': "A soft haze around the disk.",
+    'hole-beaming': "The side spinning toward you shines brighter, and the other side dims. Blame relativity!",
+    'hole-tint': "How much Beaming changes the color along with the brightness.",
+    'hole-arms': "How many arms the spiral winds up.",
+    'hole-bend': "Gravity bends the far side of the disk up over the top and under the bottom. Turn it off for a plain, flat disk.",
+
+    // Surface Tab: Jets
+    'hole-jets-on': "Some of the gas misses the hole and shoots out of both poles instead.",
+    'hole-jets': "How far they shoot, measured in black holes.",
+    'hole-jetWidth': "From laser-thin to fire hose.",
+    'hole-knots': "Bright clumps that ride along inside the jets.",
+    'hole-jetFlow': "How fast the gas in the jets flies, next to the disk.",
 
     // Surface Tab: Glow & Activity
     'dead-glow-look': "How the glow is drawn. The first choice follows the seed or the preset.",

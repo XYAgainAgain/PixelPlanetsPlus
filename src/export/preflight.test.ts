@@ -262,14 +262,13 @@ describe('export preflight', () => {
         const side = baking.renderTarget.width
         expect(side).toBeLessThanOrEqual(largestSide)
         expect(baking.gpuTextureBytes).toBe(side * side * 4 * 3 + 2 * side * side * texelBytes)
-        // Default beams reach 0.98 body widths: 2156 px
         const large = pulsar(1100)
         expect(large.renderTarget.width).toBeGreaterThan(largestSide)
         expect(large.gpuTextureBytes).toBe(large.renderTarget.width ** 2 * 4 * 3)
     })
 
     it('refuses a preview whose canonical frame the device cannot render', async () => {
-        await loadModel('deadStar')
+        await Promise.all([loadModel('deadStar'), loadModel('blackHole')])
         expect(previewRefusal('legacyRingedGasGiant', 2048, { maxTextureDimension2D: 4096 }, undefined, 1)).toMatch(/too big to preview/)
         expect(previewRefusal('legacyRingedGasGiant', 1024, { maxTextureDimension2D: 4096 }, undefined, 1)).toBe('')
         expect(previewRefusal('terranWet', 4096, { maxTextureDimension2D: 16384, maxWorkingBytes: 64 * 1024 ** 2 }, undefined, 1)).toMatch(/more memory/)

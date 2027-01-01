@@ -25,7 +25,7 @@ export const SEEDED_COVERS = {
     legacyStar: seededCover(35, 0.35, 0.65),
     galaxy: seededCover(36, 0.35, 0.65),
     // Godot's disk is nearly full
-    blackHole: seededCover(37, 0.75, 0.85),
+    legacyBlackHole: seededCover(37, 0.75, 0.85),
 } as const
 
 /* −1 at Cover 0, 0 at the seed's cover, 1 at Cover 1; linear on each side */

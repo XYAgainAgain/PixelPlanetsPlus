@@ -2,6 +2,7 @@ import { Color } from '../palette'
 import { createPaletteController } from '../paletteSystem'
 import { createRng, deriveSeed } from '../rng'
 import { atmosphereColorsFor, canHaveAtmosphere } from '../tsl/atmosphereSpec'
+import { holeCode } from '../tsl/blackHole/code'
 import { SEEDED_COVERS } from '../tsl/covers'
 import { evaporitePalette } from '../tsl/planets/evaporitePalette'
 import { fungalPalette } from '../tsl/planets/fungalPalette'
@@ -19,7 +20,7 @@ import { PLANETS, isSelfLit, type PlanetTypeId, type PlanetValues } from '../tsl
 // Links store a type by its place here: add new ones at the end and never reorder.
 export const SHARE_TYPES = [
     'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'legacyRingedGasGiant', 'iceWorld', 'lavaWorld',
-    'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar', 'fungal',
+    'asteroid', 'legacyAsteroid', 'legacyBlackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar', 'fungal', 'blackHole',
 ] as const satisfies readonly PlanetTypeId[]
 
 type EveryTypeListed = Exclude<PlanetTypeId, typeof SHARE_TYPES[number]> extends never ? true : never
@@ -63,6 +64,7 @@ const COLORS: Partial<Record<PlanetTypeId, (seed: number, choice?: AnyChoice) =>
     legacyStar: (seed) => seed % 2 === 0 ? [0xffffe4, 0xf5ffe8, 0xffd832, 0xff823b, 0x7c191a, 0xffd832, 0xf5ffe8] : layerColors('legacyStar'),
     evaporite: (seed) => withAtmosphere('evaporite', evaporitePalette(seed).map(packed)),
     fungal: (seed) => withAtmosphere('fungal', fungalPalette(seed).map((hex) => Number.parseInt(hex.slice(1), 16))),
+    blackHole: (seed) => holeCode().seededHole(seed).colors.map((hex) => Number.parseInt(hex.slice(1), 16)),
     pulsar: (seed) => seededColors(seed).map((hex) => Number.parseInt(hex.slice(1), 16)),
     gasGiant1: (seed) => withAtmosphere('gasGiant1', seededGasColors(seed).map((hex) => Number.parseInt(hex.slice(1), 16))),
 }

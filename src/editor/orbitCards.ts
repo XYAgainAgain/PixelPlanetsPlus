@@ -19,7 +19,7 @@ import { createSectionLock } from './sectionLock'
 
 const STREAM_LOOKS: Readonly<Record<StreamId, string>> = { silk: 'Silk', clots: 'Clots', braid: 'Braid' }
 const NOVA_LOOKS: Readonly<Record<NovaId, string>> = { blast: 'Blast', bloom: 'Bloom', plain: 'Plain', petals: 'Petals', knots: 'Knots' }
-// Widths; the third star circles farther out
+// Widths
 const FARTHEST = 4
 
 type Range = readonly [number, number, number]
@@ -35,11 +35,10 @@ interface OrbitCardsOptions {
     /* In the sliders' degrees */
     readonly pose: () => OrbitPose
     readonly setPose: (change: Partial<OrbitPose>, settled: boolean) => void
-    /* Whether the World tab's lock holds this star */
+    /* Whether the Body tab's lock holds this star */
     readonly held: (id: string) => boolean
     /* The star that a nova can start on */
     readonly burster: () => string | null
-    /* Numbers and looks; `settled` is false mid-drag */
     readonly edit: (next: (system: System) => System, settled: boolean) => void
     readonly orbit: (outer: boolean, change: { readonly distance?: number, readonly eccentricity?: number }, settled: boolean) => void
     readonly resize: (id: string, size: number | null, settled: boolean) => void
@@ -61,7 +60,6 @@ const buttonMarkup = (id: string, name: string, tip: string, danger = false): st
     `<button id="${id}" type="button" class="ui-btn ui-btn--sm ui-btn--icon${danger ? ' ui-btn--danger' : ''}" data-tip="${tip}">${icon(name)}</button>`
 const LOCKED = 'Locked: rerolls and edits paused'
 
-/* Kept apart from the ring cards, since these load with a group */
 export const setupOrbitCards = (list: HTMLElement, options: OrbitCardsOptions) => {
     const { group } = options
     const addCard = (id: string, label: string, buttons: string): HTMLElement => {
@@ -116,7 +114,7 @@ export const setupOrbitCards = (list: HTMLElement, options: OrbitCardsOptions) =
     const arrangement = addCard('orbit-arrangement', 'Arrangement', lockMarkup('Arrangement'))
     lockHint(arrangement)
     const shape = addSelect(arrangement, 'shape', 'Arrangement', choices({ triple: SHAPES.triple, eight: SHAPES.eight }), 'orbitArrangement', (value) => { options.shape(value as 'triple' | 'eight') })
-    // Between two steps of the slider, the stars touch
+    // 0 means touching, and `least` can fall between two steps of the slider
     const touching = (value: number, least: number): number => value < least + 0.006 ? 0 : value
     const orbitSlider = (name: string, label: string, outer: boolean, most: number, tip: string) => addSlider(arrangement, name, label, [1, most, 0.01], `data-ring="${name}"`, tip, (value) => {
         const system = group()
@@ -169,7 +167,7 @@ export const setupOrbitCards = (list: HTMLElement, options: OrbitCardsOptions) =
         const card = addCard(`orbit-star-${LETTERS[index]!.toLowerCase()}`, `Star ${LETTERS[index]!}`, buttonMarkup(`orbit-star-${index}-reroll`, 'dice', 'companionReroll') + buttonMarkup(`orbit-star-${index}-remove`, 'close', 'companionRemove', true))
         lockHint(card)
         const hint = $(`${card.id}-locked`)
-        hint.textContent = 'This star is locked on the World tab'
+        hint.textContent = 'This star is locked on the Body tab'
         const idNow = (): string => group()!.bodies[index]!.id
         const kind = addSelect(card, 'kind', 'Kind', KIND_ITEMS, 'companionKind', (value) => {
             const [type, id] = value.includes(':') ? value.split(':') as [StarTypeId, Kind] : [group()!.bodies[index]!.type, 'seeded' as const]

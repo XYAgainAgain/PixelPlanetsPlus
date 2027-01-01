@@ -8,6 +8,8 @@ import { GODOT_DIRECTION, convertSeed } from '../rng'
 import type { LayerValues } from './values'
 
 export type NF = Node<'float'>
+export type NI = Node<'int'>
+export type NB = Node<'bool'>
 export type NV2 = Node<'vec2'>
 export type NV3 = Node<'vec3'>
 export type NV4 = Node<'vec4'>
@@ -22,7 +24,7 @@ export const planetUv = Fn(() => {
     return vec2(positionGeometry.x.add(0.5), float(0.5).sub(positionGeometry.y))
 })
 
-// No +0.5, as in Godot: the grid stays symmetric about the center
+// No +0.5, as in Godot, so the grid is symmetric about the center
 export const pixelize = Fn(([uv, pixels]: [NV2, NF]) => {
     return floor(uv.mul(pixels)).div(pixels)
 })
@@ -37,7 +39,7 @@ export interface NoiseSpec {
     // A one-cell lattice flattens the noise; knobs.ts sets 2
     minimumPeriod?: number
     octaveBias?: UF
-    // Hash direction from the seed; Godot seeds keep a literal, since a uniform rounds a few pixels differently
+    // Hash direction from the seed. Godot seeds keep a literal, because a uniform rounds a few pixels differently.
     seeded?: boolean
 }
 
@@ -122,12 +124,11 @@ export const rotateUv = Fn(([coord, angle]: [NV2, NF]) => {
 
 export const spherify = Fn(([uv]: [NV2]) => {
     const centered = uv.mul(2.0).sub(1.0)
-    // Negative outside the disc, where sqrt is undefined
     const z = sqrt(float(1.0).sub(dot(centered.xy, centered.xy)).max(0.0))
     return centered.div(z.add(1.0)).mul(0.5).add(0.5)
 })
 
-/* Leans the north pole `tip` radians toward the viewer; compiled only at nonzero Tip, so Tip 0 keeps the plain spherify shader */
+/* `tip` in radians, the north pole toward the viewer. Compiled only at nonzero Tip, so Tip 0 keeps the plain spherify shader. */
 export const tipMap = Fn(([uv, tip]: [NV2, NF]) => {
     const c = uv.mul(2.0).sub(1.0).toVar()
     const z = sqrt(float(1.0).sub(dot(c, c)).max(0.0)).toVar()
@@ -144,16 +145,16 @@ export const tipSphere = (uv: NV2, rotation: NF, tip: NF, offset = 0): NV2 => {
     return offset === 0 ? projected : rotateUv(projected, float(offset))
 }
 
-/* Floor-based, so it holds in both directions; 2·round(size) is a whole number of periods for every tiling */
+/* 2·round(size) is a whole number of periods for every tiling */
 export const wrapScroll = (scroll: NF, size: NF): NF => {
     const period = roundedSize(size).mul(2.0)
     return scroll.sub(floor(scroll.div(period)).mul(period))
 }
 
-/* Whole noise periods that keep the far limb's coordinates positive. Circle noise takes only x, since it shifts its rows by the row number. */
+/* Whole noise periods that keep the far limb's coordinates positive; circle noise takes only x, since it shifts rows by their number */
 export const tipGuard = (size: NF): NV2 => vec2(roundedSize(size).mul(16.0), roundedSize(size).mul(8.0))
 
-/* 0.49999, not 0.5: exactly 0.5 makes edge pixels buggy */
+/* Exactly 0.5 makes edge pixels buggy */
 export const circleCutout = Fn(([uv]: [NV2]) => {
     return step(length(uv.sub(vec2(0.5))), 0.49999)
 })
@@ -169,7 +170,7 @@ export const posterize = Fn(([value, steps]: [NF, NF]) => {
     return floor(value.mul(steps)).div(steps)
 })
 
-// Godot clamps these (DryTerran.tscn:118, Ring.gdshader:109); keep the min
+// Godot clamps these (DryTerran.tscn:118, Ring.gdshader:109)
 export const posterizeClamp = Fn(([value, steps, maxVal]: [NF, NF, NF]) => {
     return min(floor(value.mul(steps)).div(steps), maxVal)
 })
@@ -186,7 +187,6 @@ export const getMultiplier = (size: number, timeSpeed: number): number =>
 export const layerRate = ({ size, timeSpeed, timeK }: { size: number, timeSpeed: number, timeK: number }): number =>
     getMultiplier(size, timeSpeed) * timeK
 
-/* Wrapped to 0–1, so phase 1 draws exactly what phase 0 does */
 export const turned = (phase: number, pivot: number): number => phase + pivot - Math.floor(phase + pivot)
 
 const TURN_DEAD_ZONE = 0.03

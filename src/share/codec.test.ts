@@ -1,4 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import type { HoleKnobs } from '../tsl/blackHole/choice'
+import { holeCode, loadHole } from '../tsl/blackHole/code'
 import { SceneRecipeError, validateSceneRecipe, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS } from '../export/recipe'
 import { ditherModeOf, withLights } from '../export/sceneLook'
 import { openingZoom } from '../export/openingZoom'
@@ -36,7 +38,7 @@ import { LOOKS } from '../tsl/deadStar/looks/spec'
 import { PRESETS as DEAD_PRESETS } from '../tsl/deadStar/presets'
 import { KINDS as DEAD_KINDS, KIND_IDS as DEAD_KIND_IDS, KNOBS as DEAD_KNOBS } from '../tsl/deadStar/spec'
 
-beforeAll(async () => { await loadSystems() })
+beforeAll(async () => { await Promise.all([loadSystems(), loadHole()]) })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 const aberration = (enabled: boolean): SceneRecipeV3['effects'] => [{ id: 'chromaticAberration', version: 1, enabled, parameters: {} }]
@@ -58,7 +60,7 @@ const draft = (type: PlanetTypeId, seed: number, edits: Partial<SceneRecipeV3> =
         layers: layerNames(type).map((id) => ({ id, visible: true })),
         dither: true,
         backdrop: { base: { kind: 'transparent' }, stars: starsFor(seed) },
-        export: { scale: 1, ...(isStarType(type) ? { frameCount: 240, columns: 16 } : { frameCount: 60, columns: 8 }), margin: 0, startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12 },
+        export: { scale: 1, ...(isStarType(type) || type === 'blackHole' ? { frameCount: 240, columns: 16 } : { frameCount: 60, columns: 8 }), margin: 0, startPhase: 0, endPhase: 1, direction: 'forward', framesPerSecond: 12 },
         effects: aberration(fringes),
         ...edits,
     }
@@ -73,7 +75,7 @@ const world = (...args: Parameters<typeof draft>): SharedWorld => {
     const automatic = openingZoom(recipe.celestialType, recipe.pixels, recipe.canvas, recipe.knobs, recipe.seed)
     const settings = args[2]?.export ? recipe.export : { ...recipe.export, scale: automatic }
     const picked = settings.zoomPicked || settings.scale !== automatic
-    return { ...made, recipe: { ...recipe, export: { ...settings, ...(picked && { zoomPicked: true }), ...(made.speed > 0 && { counterclockwise: true }) } } }
+    return { ...made, recipe: { ...recipe, export: { ...settings, ...(picked && { zoomPicked: true }), ...((made.speed > 0 || (made.speed === 0 && recipe.celestialType === 'blackHole' && holeCode().holeOf(recipe.seed, recipe.knobs).back)) && { counterclockwise: true }) } } }
 }
 
 // Mirrors DIGITS in stream.ts
@@ -247,7 +249,6 @@ describe('share payloads', () => {
             const { system } = systemCode().openingOf('star', 0, id, 'pair')
             expect(kept(grouped('star', system.bodies[0]!.seed, system)).length).toBeLessThan(20)
         }
-        // Rolls a group for both types
         const plain = bits(encodeShare(defaultWorld('star', 7)))
         expect(bits(kept(defaultWorld('star', 8)))).toBe(plain)
         const alone = { ...defaultWorld('star', 8), recipe: { ...defaultWorld('star', 8).recipe, knobs: undefined } } as SharedWorld
@@ -276,12 +277,10 @@ describe('share payloads', () => {
         const long = encodeShare(busy)
         expect(long.length).toBeLessThanOrEqual(MAX_PAYLOAD)
         expect(encodeShare(decodeShare(long))).toBe(long)
-        // A short code rounds colors only where the payload is too long to store
         const stored = storedShare(long)!
         expect(long.length).toBeGreaterThan(MAX_STORED)
         expect(stored.length).toBeLessThanOrEqual(MAX_STORED)
         expect(decodeShare(stored).recipe.knobs!.rings).toMatchObject(rings.map(({ disk, circles }) => ({ disk, circles })))
-        // Finer than a link's step, so it is no change
         const worn = defaultWorld('deadStar', 618)
         const [rubble] = worn.recipe.knobs!.rings!
         const finer = encodeShare({ ...worn, recipe: { ...worn.recipe, knobs: { ...worn.recipe.knobs!, rings: [{ ...rubble!, shape: rubble!.shape + 1e-5 }] } } })
@@ -500,6 +499,24 @@ describe('share payloads', () => {
             } else {
                 expect(decodeShare(encodeShare(world(type, 42, { knobs: { ...DEFAULT_KNOBS, atmosphere: true } }))).recipe.knobs).toBeUndefined()
             }
+            if (type === 'blackHole') {
+                const { HOLE_PRESETS, HOLE_RANGES, holeOf, trueGas } = holeCode()
+                expect(encodeShare(defaultWorld(type, 42)).length).toBeLessThan(10)
+                const hole = (edits: Partial<HoleKnobs>) => check({ knobs: { ...DEFAULT_KNOBS, hole: { ...holeOf(43, undefined), ...edits } } })
+                for (const preset of HOLE_PRESETS) hole(preset.hole)
+                for (const [key, [low, high]] of Object.entries(HOLE_RANGES)) for (const value of [low, high]) hole({ [key]: value })
+                for (const look of [null, 'swirl'] as const) hole({ look })
+                const { jetsOn, bend } = holeOf(43, undefined)
+                for (const edits of [{ jetsOn: !jetsOn }, { bend: !bend }]) hole(edits)
+                const glowing = { ...DEFAULT_KNOBS, hole: { ...holeOf(43, undefined), kelvin: 9500 } }
+                const colors = [...trueGas(9500), ...defaultColors(type, 42).slice(6).map(hex)]
+                check({ knobs: glowing, palette: [colors] })
+                for (const style of RING_STYLES) {
+                    const ringed = { knobs: { ...DEFAULT_KNOBS, rings: [{ ...standingRing(), style }] } }
+                    if (style !== 'disk') check(ringed)
+                    else expect(() => decodeShare(encodeShare(world(type, 42, ringed)))).toThrow()
+                }
+            }
             if (type === 'pulsar') {
                 const pulsar = (edits: Partial<PulsarKnobs>) => check({ knobs: { ...DEFAULT_KNOBS, pulsar: { ...DEFAULT_PULSAR, ...edits } } })
                 for (const style of STYLE_IDS) if (style !== DEFAULT_PULSAR.style) pulsar({ style })
@@ -674,7 +691,7 @@ describe('share payloads', () => {
             world('islands', 1, { effects: [{ id: 'bloom', version: 1, enabled: true, parameters: {} }] }),
             world('islands', 1, { canvas: { width: 32_768, height: 32_768 } }, {}, { framed: true }),
             world('islands', 1, { export: { ...world('islands', 1).recipe.export, scale: 5 as never, zoomPicked: true } }, {}, { framed: true }),
-            // Each of these would round back into range
+            // Each of these rounds back into range
             world('islands', 1, {}, { rotation: -0.4 }), world('islands', 1, {}, { rotation: 360.4 }), world('islands', 1, {}, {}, { speed: 2.01 }),
             world('islands', 1, { knobs: { ...DEFAULT_KNOBS, cover: -0.01 } }), world('islands', 1, { knobs: { ...DEFAULT_KNOBS, cover: -0.001 } }),
             world('islands', 1, { knobs: { ...DEFAULT_KNOBS, scale: 3.004 } }), world('asteroid', 1, { knobs: { ...DEFAULT_KNOBS, pivot: 360.4 } }), world('islands', 1, { knobs: { ...DEFAULT_KNOBS, tip: 61 } }),

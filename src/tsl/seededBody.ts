@@ -2,6 +2,7 @@
 import { createRng, deriveSeed } from '../rng'
 import { seededAtmosphere } from './atmosphereSpec'
 import { seededAsh, type AshSettings } from './ashSpec'
+import { holeCode } from './blackHole/code'
 import { ringClearTip, seededGiant } from './planets/gasGiantSpec'
 import { seededPulsarLook } from './pulsar/spec'
 import { wrapDegrees } from './star/choice'
@@ -48,6 +49,10 @@ export const seededBody = (type: PlanetTypeId, seed: number, ringed = false, cho
         const { tip: viewed, roll } = seededPulsarLook(seed)
         tip = viewed
         tilt = roll
+    } else if (type === 'blackHole') {
+        const { pose, hole } = holeCode().seededHole(seed)
+        ;({ tilt, tip, pivot } = pose)
+        speed = hole.back ? Math.abs(speed) : -Math.abs(speed)
     } else if (isStarType(type)) {
         ;({ tilt, tip, pivot, scale, detail } = standingOf(type, seed, choice))
         speed = STANDING_SPEED

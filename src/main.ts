@@ -57,6 +57,8 @@ import { floraKnob, floraOf, type CapKind, type Flora, type GroundLook, type Gro
 import type { Opening } from './tsl/group/stories'
 import type { Body, RealId, System } from './tsl/group/system'
 import { groupRings, openingFor, rollsGroup, systemCode } from './tsl/group/systems'
+import { holeCode } from './tsl/blackHole/code'
+import type { HoleCard } from './tsl/blackHole/choice'
 import { DEFAULT_PULSAR, seededPulsar } from './tsl/pulsar/spec'
 import {
     GAS_PALETTES, keepLocked, presetLights, seededGiant, type GasPreset,
@@ -89,7 +91,7 @@ const stillMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const PALETTE_LOCKS: readonly PlanetTypeId[] = ['evaporite', 'fungal', 'legacyStar']
 
 // deadStar mirrors Lucy's seed in tsl/deadStar/presets.ts
-const OPENING_SEEDS: Partial<Record<PlanetTypeId, number>> = { gasGiant1: 69420, pulsar: 69420, star: 6942069, deadStar: 21, fungal: 6942069 }
+const OPENING_SEEDS: Partial<Record<PlanetTypeId, number>> = { gasGiant1: 69420, pulsar: 69420, star: 6942069, deadStar: 21, fungal: 6942069, blackHole: 69420 }
 const OPENING_PRESETS: Partial<Record<PlanetTypeId, string>> = { deadStar: 'lucy' }
 const openingSeed = (type: PlanetTypeId): number => OPENING_SEEDS[type] ?? 1
 const START_WORLD: SharedWorld = {
@@ -97,10 +99,11 @@ const START_WORLD: SharedWorld = {
     ...(stillMotion.matches && { speed: 0 }),
 }
 
-const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ash, flora, star, dead, buddy, group, ...knobs }: PlanetKnobs): PlanetKnobs => group ? systemCode().groupKnobs(group, knobs.rings ?? [], knobs) : {
+const knobsFor = (type: PlanetTypeId, { pulsar, hole, gas, atmosphere, ash, flora, star, dead, buddy, group, ...knobs }: PlanetKnobs): PlanetKnobs => group ? systemCode().groupKnobs(group, knobs.rings ?? [], knobs) : {
     ...knobs,
     ...(canHaveAtmosphere(type) && atmosphere !== undefined && atmosphere !== defaultAtmosphere(type) && { atmosphere }),
     ...(type === 'pulsar' && pulsar && { pulsar }),
+    ...(type === 'blackHole' && hole && { hole }),
     ...(type === 'gasGiant1' && gas && { gas }),
     ...(ashName(type) && ash && { ash }),
     ...(type === 'fungal' && flora && { flora }),
@@ -109,13 +112,13 @@ const knobsFor = (type: PlanetTypeId, { pulsar, gas, atmosphere, ash, flora, sta
     ...(isStarType(type) && buddy && { buddy }),
 }
 
-const cardCode: { star?: typeof import('./editor/starControls'), deadStar?: typeof import('./editor/deadControls') } = {}
+const cardCode: { star?: typeof import('./editor/starControls'), deadStar?: typeof import('./editor/deadControls'), blackHole?: typeof import('./editor/holeControls') } = {}
 let groupCards: typeof import('./editor/companions') | null = null
 const loadGroupCards = (): Promise<unknown> => import('./editor/companions').then((loaded) => { groupCards = loaded })
 const loadType = (type: PlanetTypeId, rings?: readonly RingSpec[], group?: System): Promise<unknown> | null => {
     const coming = [
         loadPlanet(type, rings, group),
-        !isStarType(type) || cardCode[type] ? null
+        type === 'blackHole' && !cardCode[type] ? import('./editor/holeControls').then((loaded) => { cardCode.blackHole = loaded }) : !isStarType(type) || cardCode[type] ? null
             : type === 'star' ? import('./editor/starControls').then((loaded) => { cardCode.star = loaded }) : import('./editor/deadControls').then((loaded) => { cardCode.deadStar = loaded }),
         !group || groupCards ? null : loadGroupCards(),
     ].filter((each) => each !== null)
@@ -161,7 +164,6 @@ const startPhase = (world: SharedWorld): number => world.framed && world.speed =
 
 interface LinkSource {
     payload: () => string
-    /* Resolves once no code lookup is pending */
     settled: () => Promise<void>
 }
 
@@ -201,7 +203,7 @@ const liveBackdropRecipe = (mode: BackgroundMode, seed: number, phase: number): 
     }
 }
 
-// The live view has no solid base, so a solid one shows only its stars.
+// The live view has no solid base, so a solid one shows only its stars
 const backgroundModeForRecipe = (backdrop: BackdropV2): BackgroundMode => {
     const gradient = backdrop.base.kind === 'gradient'
     if (backdrop.stars) return gradient ? 'Stars on Gradient' : 'Stars'
@@ -216,7 +218,7 @@ const NEW_LIGHT_POSITIONS: readonly (readonly [number, number])[] = [[-0.2, -0.2
 const NEW_LIGHT_CLEARANCE = 0.1
 // ms
 const CODE_PATIENCE = 1500
-// ms between canvas reconfigures; see FIREFOX_WEBGPU_FLOOR in gpu.ts
+// ms; see FIREFOX_WEBGPU_FLOOR in gpu.ts
 const CANVAS_RESIZE_INTERVAL = 150
 // s
 const FIRST_PICTURE_LIMIT = 10
@@ -231,10 +233,10 @@ async function init(): Promise<LinkSource> {
 
     let initialized = await initializeRenderer()
     let renderer = initialized.renderer
-    // three.js can fall back to WebGL unprompted.
+    // three.js can fall back to WebGL unprompted
     let rendererWasForced = initialized.forced || backendOf(renderer) === 'webgl'
     const configureRenderer = (candidate: WebGPURenderer): void => {
-        // Palette colors are display values already, so no sRGB encode
+        // Palette colors are display values, so no sRGB encode
         candidate.outputColorSpace = LinearSRGBColorSpace
         candidate.setPixelRatio(1)
         candidate.setClearColor(0x000000, 0)
@@ -275,17 +277,16 @@ async function init(): Promise<LinkSource> {
     // Null on self-lit types, which keep `lights` for the next lit type.
     let standingLights: readonly LightSource[] | null = null
     let lights: readonly EditorLight[] = []
-    // In a group, the ID of the star that the cards edit. The planet's type, seed, and palette stay the first star's, and its pose is the orbit's.
+    // The star that the cards edit; the planet's type, seed, and palette stay the first star's
     let selected = 'a'
     const starUp = (worn = knobs): Body | null => worn.group ? worn.group.bodies.find(({ id }) => id === selected) ?? worn.group.bodies[0]! : null
     const typeUp = (): PlanetTypeId => starUp()?.type ?? planetId(planet)
     const seedUp = (): number => starUp()?.seed ?? seed
     const paletteUp = (): PaletteController => (knobs.group && planet.star?.stars?.palette(selected)) ?? planet.palette
-    // A group's knobs hold no choice, so its star's stands in, for the type that it has
+    // A group's knobs hold no choice, so its star's stands in
     const keptBy = (type: StarTypeId, worn = knobs, body = starUp(worn)): AnyChoice => body?.type === type ? body.choice : keptChoice(type, worn)
     const choiceFor = (type: PlanetTypeId, worn = knobs, body = starUp(worn)): AnyChoice | undefined => !isStarType(type) ? undefined
         : modelOf(type).choiceOf(body ? { ...DEFAULT_KNOBS, [CHOICE_KEYS[type]]: keptBy(type, worn, body), rings: worn.rings?.filter(({ circles }) => circles === body.id) } : worn)
-    /* A null Cover follows the seed */
     const surfaceOf = (): Pick<PlanetKnobs, 'scale' | 'detail' | 'cover'> => {
         const body = starUp()
         const { scale, detail, cover } = body ? systemCode().shownOf(body) : knobs
@@ -404,11 +405,11 @@ async function init(): Promise<LinkSource> {
             else if (active === zoomResetButton && atDefault) focusFallback([zoomFitButton, zoomInButton, zoomOutButton])
         },
     })
-    // The stage holds its scale while a hand moves a slider, or a drag of Distance would pump the picture
+    // Holds the stage's scale, or a drag of Distance would pump the picture
     let sliding = false
     document.addEventListener('pointerdown', ({ target }) => { sliding = target instanceof HTMLInputElement && target.type === 'range' }, true)
     for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { sliding = false }, true)
-    // null on a planet and after a link, so the next picture doesn't grow out of the last one
+    // null on a planet and after a link, so the next picture doesn't glide from the last one
     let shownSpan: number | null = null
     const followSpan = (shown: PlanetRuntime): void => {
         const span = shown.star ? starSpan(shown.knobs()) : null
@@ -521,7 +522,6 @@ async function init(): Promise<LinkSource> {
     $('link-note-close').addEventListener('click', () => { showLinkNote(null) })
     showLinkNote(onTime ? onTime.problem : 'Looking up that planet…')
 
-    // The stack outlives a canvas that recovery replaces.
     canvasStack.style.touchAction = 'none'
     // A multiple of the pulsar's LIVE_LOOP and CALM_LOOP (tsl/pulsar/motion.ts) and of every stillSpan
     const PHASE_WRAP = 1_000
@@ -541,7 +541,7 @@ async function init(): Promise<LinkSource> {
         return clampBodyLocalToStage(position, rect, scaleOverride ?? presentedScale(rect), axis)
     }
     const onStage = (position: readonly [number, number], axis?: 0 | 1): [number, number] => snapLight(toStage(position, axis))
-    // Never clamps tighter than the default zoom, so a key press while zoomed in doesn't pull a light inward.
+    // Never tighter than the default zoom, or a key press while zoomed in pulls a light inward
     const onStageForKeys = (position: readonly [number, number], axis?: 0 | 1): [number, number] => {
         const rect = canvas.getBoundingClientRect()
         const shown = liveView.presented()
@@ -560,7 +560,7 @@ async function init(): Promise<LinkSource> {
         const free = lights.filter((light) => !light.locked)
         const shining = new Set(effectiveLights(free).map(({ light }) => light))
         const lit = free.filter((light) => shining.has(light))
-        // A light beyond the stage counts from its edge, so a narrowed window can still reach it.
+        // A light beyond the stage counts from its edge, so a narrowed window can reach it
         const away = ({ position }: EditorLight): number => {
             const [x, y] = toStage(position)
             return Math.hypot(x + 0.5 - uv.x, y + 0.5 - uv.y)
@@ -568,11 +568,11 @@ async function init(): Promise<LinkSource> {
         return (lit.length > 0 ? lit : free).sort((a, b) => away(a) - away(b))[0]?.id ?? null
     }
 
-    // Slider units: 0.1 is 1×, one surface wrap per 25 s
+    // 0.1 is 1×, one surface wrap per 25 s
     let speed = 0
     // A star runs on a separate clock, so the slider holds the other types' speed.
     const phaseSpeed = (): number => planet.phasePerSecond ? STANDING_SPEED : speed
-    // Godot's seconds, wrapped at PHASE_WRAP to stay precise in float math
+    // Godot's seconds, wrapped at PHASE_WRAP for float precision
     let phase = 0
     let trailing: PlanetRuntime | null = null
     // 0 under a hand, 1 at Rotation's full pace
@@ -581,14 +581,13 @@ async function init(): Promise<LinkSource> {
     let sharedPhase = 0
     let last = -1
 
-    // Whole degrees, as links carry them
+    // Whole degrees
     let tilt = 0
     interface Posed { readonly tilt: number, readonly tip: number, readonly pivot: number }
     // The pose on screen while a hand or a coast turns the body; null at rest
     let turning: Posed | null = null
     // The star that they turn, in a group; null for the whole orbit
     let turned: string | null = null
-    /* In whole degrees. null is the planet, or the whole orbit. */
     const poseOf = (id: string | null): Posed => {
         const body = id === null ? null : knobs.group?.bodies.find((each) => each.id === id)
         return body ? systemCode().shownOf(body) : { tilt, tip: knobs.tip, pivot: knobs.pivot }
@@ -610,6 +609,8 @@ async function init(): Promise<LinkSource> {
         companions?.sync()
         ringCard.sync()
     }
+    /* Whether the phase falls; at Rotation 0, a black hole keeps its last way */
+    const turnsBack = (): boolean => speed > 0 || (speed === 0 && planet.metadata === PLANETS.blackHole && holeCode().holeOf(seed, knobs).back)
     const drawTurn = (): void => {
         if (turned !== null) return planet.star!.stars!.turn(turning)
         syncTilt()
@@ -621,7 +622,7 @@ async function init(): Promise<LinkSource> {
         followTurn({ tilt: roll, tip: pitch, pivot: yaw })
         syncTilt()
     }
-    // Passed as unsettled, so a turn that ends at Tip 0 keeps its shaders and nothing hitches
+    // Unsettled, so a turn that ends at Tip 0 keeps its shaders
     const restBody = (): void => {
         setKnobs({}, false)
         starShell.refresh()
@@ -644,7 +645,6 @@ async function init(): Promise<LinkSource> {
     }
 
     const erupt = (at: QuadPoint | null): void => { planet.star?.erupt(at, starUp()?.id) }
-    // CSS px that a click may miss a star by
     const starAt = (at: QuadPoint, touch: boolean): string | null => planet.star?.stars?.at(at, (touch ? 22 : 8) / Math.max(1, presentedScale(canvas.getBoundingClientRect()).x)) ?? null
     // CSS px, so a click on a small star doesn't turn it
     const STAR_SLOP = 4
@@ -678,21 +678,21 @@ async function init(): Promise<LinkSource> {
         turnsAsDisc: () => planet.turnsAsDisc,
         tipLimits: () => tipLimits(planetId(planet)),
         turnPhase: (delta) => {
-            if (planet.star) {
+            if (planet.star || planet.byPivot) {
                 const shown = poseShown()
                 followTurn({ ...shown, pivot: shown.pivot + delta })
                 drawTurn()
             } else {
                 phase = (phase + delta + PHASE_WRAP) % PHASE_WRAP
                 // A hand turns the planet, not its pulse
-                if (!stillMotion.matches) planet.pulse?.(speed > 0, speed > 0 ? delta : -delta)
+                if (!stillMotion.matches) planet.pulse?.(turnsBack(), speed > 0 ? delta : -delta)
             }
         },
         turnSolid,
         setPose: (next) => {
             followTurn({ ...poseShown(), ...next })
-            // On a star, turnPhase always follows and draws both
-            if (!planet.star) drawTurn()
+            // Where a drag turns Pivot, turnPhase always follows and draws both
+            if (!planet.star && !planet.byPivot) drawTurn()
         },
         coasts: () => !(knobs.group && stillMotion.matches),
         loose: () => {
@@ -852,7 +852,6 @@ async function init(): Promise<LinkSource> {
         const dt = last < 0 ? 0 : Math.min(t - last, 0.1)
         last = t
         const held = gestures.held()
-        // Eases over a coast, so a throw blends into Rotation
         freed = held === 'spin' ? 0 : freed > 0.999 ? 1 : 1 - (1 - freed) * Math.exp(-dt / COAST)
         // Negated from Godot's, so a right drag moves the surface right.
         const rate = planet.phasePerSecond?.() ?? -speed / 0.1 * planet.phaseRate * freed
@@ -861,7 +860,7 @@ async function init(): Promise<LinkSource> {
         phase = rate === 0 && held === null && !gestures.coasting() ? linkSteps(phase) : (phase + dt * rate + PHASE_WRAP) % PHASE_WRAP
         gestures.advance(dt)
         // The rest of Rotation 0.1's pace, so a pulse neither speeds up nor slows with the turn
-        planet.pulse?.(speed > 0, stillMotion.matches ? 0 : dt * (planet.phaseRate - Math.abs(rate)))
+        planet.pulse?.(turnsBack(), stillMotion.matches ? 0 : dt * (planet.phaseRate - Math.abs(rate)))
         // A cached planet can come back with the trail of an old drag
         if (trailing !== planet) planet.trail?.reset()
         trailing = planet
@@ -901,7 +900,6 @@ async function init(): Promise<LinkSource> {
 
     // Wrapped in whole steps, because a float wrap leaves residue
     const linkSteps = (value: number): number => Math.round(value * 1e4) % (PHASE_WRAP * 1e4) / 1e4
-    // Stills render on the live clock, so this is a still's phase too.
     const linkPhase = (): number => linkSteps(phase + (planet.star?.place().phase ?? 0))
 
     const syncAnimationLoop = (): void => {
@@ -1018,7 +1016,6 @@ async function init(): Promise<LinkSource> {
     const ashInputs = ASH_SLIDERS.map((key) => [key, $<HTMLInputElement>(`ash-${key}`)] as const)
     const effectiveAsh = (): AshSettings => ({ ...seededAsh(planetId(planet), seed), ...knobs.ash })
     let heldAsh: Partial<AshSettings> = {}
-    // By type, since vents and spore clouds share the controls
     let lockedAsh: Partial<Record<PlanetTypeId, AshSettings>> = {}
     const capsInput = $<HTMLInputElement>('caps')
     const capSizeInput = $<HTMLInputElement>('cap-size')
@@ -1033,9 +1030,9 @@ async function init(): Promise<LinkSource> {
     const ringRollInput = $<HTMLInputElement>('ring-roll')
     const ringPitchInput = $<HTMLInputElement>('ring-pitch')
     const poseInputs = { roll: $<HTMLInputElement>('roll'), pitch: $<HTMLInputElement>('pitch'), yaw: $<HTMLInputElement>('yaw') }
-    // Set once the user flips Atmosphere; rerolls then keep it until a type change or a link
+    // Set by a flip of Atmosphere; rerolls keep it until a type change or a link
     let atmosphereHeld = false
-    // Preserves a locked Atmosphere choice across ineligible types.
+    // Kept across types that can't have one
     let lockedAtmosphere: boolean | null = null
     const poseLock = createSectionLock($('sec-pose'), () => { syncPose() })
     const terrainLock = createSectionLock($('sec-terrain'), (locked) => {
@@ -1070,6 +1067,7 @@ async function init(): Promise<LinkSource> {
         followRing()
         pulsarControls.refresh()
         gasControls.refresh()
+        holeCards?.refresh()
         starShell.refresh()
         syncCompanions()
         if (finished) commitAddress()
@@ -1085,6 +1083,7 @@ async function init(): Promise<LinkSource> {
         eyes: () => !knobs.group,
         starSlots: () => {
             const type = typeUp()
+            if (type === 'blackHole') return { names: holeCode().SLOTS, unused: holeCode().unusedSlots(holeCode().holeOf(seed, knobs)) }
             if (!isStarType(type)) return null
             const { slots, unused, rest } = modelOf(type)
             const id = starUp()?.id
@@ -1113,10 +1112,9 @@ async function init(): Promise<LinkSource> {
         return !id && star?.addsDisk(star.rest(seed, star.choiceOf(knobs))) && !knobs.rings?.some(isDisk) ? standingDisk(type, seed, paletteHex(), choiceFor(type))
             : { ...seededRing(seedUp(), index, hexesOf(paletteUp()), type), ...(id && { circles: id }) }
     }
-    /* The star of a group that wears a ring, or would wear a new one; the first one for a ring around everyone */
+    /* The selected star without a ring, and the first one for a ring around everyone */
     const starUnder = (ring: RingSpec | undefined): Body | null =>
         !ring || !knobs.group ? starUp() : knobs.group.bodies.find(({ id }) => id === ring.circles) ?? knobs.group.bodies[0]!
-    /* Whose seed and colors a ring follows */
     const wearer = (ring: RingSpec | undefined) => {
         const body = starUnder(ring)
         const type = planetId(planet)
@@ -1148,6 +1146,8 @@ async function init(): Promise<LinkSource> {
             }
             if (flat) syncPose()
             if (settled) layerList.showColors()
+            // Bend Light needs something to bend
+            if (settled && planetId(planet) === 'blackHole') holeCards?.sync(true)
             bringDisk()
         },
         size: () => {
@@ -1160,7 +1160,8 @@ async function init(): Promise<LinkSource> {
             return { ...standingDisk(type, from, palette, choice, look), ...(circles && { circles }) }
         },
         frame: (ring) => bodyFrameCells(planet.metadata, planet.pixels.value, { ...knobs, rings: ring && [ring] }, seed),
-        host: (ring) => ring && knobs.group && ring.circles === EVERYONE ? 'orbit' : planet.star ? 'star' : planet.ring ? 'planet' : null,
+        host: (ring) => ring && knobs.group && ring.circles === EVERYONE ? 'orbit' : planet.star ? 'star' : planetId(planet) === 'blackHole' ? 'hole' : planet.ring ? 'planet' : null,
+        horizons: () => holeCode().HOLE_WIDTH / holeCode().holeOf(seed, knobs).size,
         places: (index) => knobs.group && companions ? companions.places(index) : null,
         missing: (index) => knobs.group && companions ? companions.missing(index) : null,
         // On the plane of what it circles, which can lean away from the orbit
@@ -1168,7 +1169,7 @@ async function init(): Promise<LinkSource> {
             const host = ring && ring.circles !== EVERYONE ? starUnder(ring) : null
             return host ? Math.round(planet.star!.stars!.pose(host.id).tip) : knobs.tip
         },
-        planetSpeed: phaseSpeed,
+        planetBack: () => phaseSpeed() > 0 || (speed === 0 && turnsBack()),
         isSeeded: (ring) => !knobs.group && seededRingMatches.has(ring) || ring.colors.join() === seededRingColors(ringBasis.seed, ringBasis.palette).join(),
         newRing,
         seededColors: (ring) => {
@@ -1246,7 +1247,6 @@ async function init(): Promise<LinkSource> {
     const rimHex = (): string[] => planet.palette.colors().slice(surfaceCount(planetId(planet))).map((color) => color.toHex())
     const atmosphereKnob = (type: PlanetTypeId, on: boolean): boolean | undefined =>
         canHaveAtmosphere(type) && on !== defaultAtmosphere(type) ? on : undefined
-    // What the rim colors last matched
     let atmoBasis: { type: PlanetTypeId, surface: readonly string[], rim: readonly string[] } = { type: 'islands', surface: [], rim: [] }
     const syncAtmoBasis = (): void => {
         const type = planetId(planet)
@@ -1284,7 +1284,6 @@ async function init(): Promise<LinkSource> {
         atmoBasis = { type, surface, rim: derived }
         return changed
     }
-    // What the Seeded rings last matched
     let ringBasis = { seed, palette: [] as string[] }
     let seededRingMatches = new WeakSet<RingSpec>()
     const followRing = (): boolean => {
@@ -1449,6 +1448,44 @@ async function init(): Promise<LinkSource> {
             moveSlider(input, ash[key])
         }
     }
+    let holeCards: ReturnType<typeof import('./editor/holeControls').createHoleCards> | null = null
+    const holeLocked = (card: HoleCard | 'motion'): boolean => card === 'motion' ? motionLock.locked() : holeCards?.locked(card) ?? false
+    // A hole's bright side shows which way it turns
+    const faceSpin = (): void => {
+        if (speed === 0 || planet.metadata !== PLANETS.blackHole) return
+        const hole = holeCode().holeOf(seed, knobs)
+        if (hole.back !== speed > 0) setKnobs({ hole: holeCode().holeKnob(seed, { ...hole, back: speed > 0 }) })
+    }
+    const syncHole = (): void => {
+        const shown = planet.metadata === PLANETS.blackHole
+        $('sec-terrain').hidden = shown
+        if (!shown) return holeCards?.sync(false)
+        faceSpin()
+        holeCards ??= cardCode.blackHole!.createHoleCards({
+            seed: () => seed, knobs: () => knobs, palette: () => planet.palette,
+            set: (hole, settled, colors) => {
+                refitting(() => { setKnobs({ hole: holeCode().holeKnob(seed, hole) }, settled) })
+                if (colors) planet.palette.setColors(colors.map((hex) => Color.fromHex(hex)))
+                if (colors || settled) layerList.showColors()
+                // Rings count in horizon radii, from the disk's edge
+                if (settled) ringCard.sync()
+                onEdit(settled)
+            },
+            apply: ({ seed: lookSeed, hole: picked, colors, pose: { tip, tilt: lean, pivot } }) => {
+                const hole = holeCode().keepHole(picked, holeCode().holeOf(seed, knobs), holeLocked)
+                applyLook(lookSeed, { hole }, colors, lean, { tip, pivot })
+                if (!motionLock.locked() && !stillMotion.matches) moveSpeed(hole.back ? 0.1 : -0.1)
+                refitScene()
+                layerList.rebuild()
+                syncKnobs()
+                syncBody()
+                onEdit(true)
+            },
+            reset: () => { rollSeed(seed, undefined, undefined, () => { onEdit(true) }) },
+            onLock: () => { syncPaletteLock() },
+        })
+        holeCards.sync(true)
+    }
     // A drag skips this so its thumb never snaps under the pointer.
     const syncKnobs = (): void => {
         const { layers } = planet.metadata
@@ -1476,6 +1513,7 @@ async function init(): Promise<LinkSource> {
         setAvailable(detailInput, $('detail-hint'), solid || layers.some(({ octaves }) => octaves !== undefined))
         setAvailable(coverInput, $('cover-hint'), coverShown() !== null)
         pulsarControls.sync(planet.metadata === PLANETS.pulsar)
+        syncHole()
         gasControls.sync(planet.metadata === PLANETS.gasGiant1)
         const edited = typeUp()
         coverTip.dataset['tip'] = `cover-${edited}`
@@ -1516,7 +1554,6 @@ async function init(): Promise<LinkSource> {
         const id = starUp()?.id
         setKnobs(id ? { group: systemCode().withHand(knobs.group!, id, change) } : change, settled)
     }
-    /* A star past the first keeps its paint in the group, because the planet's palette is the first one's */
     const keepPaint = (): void => {
         const body = starUp()
         if (!body || body === knobs.group!.bodies[0]) return
@@ -1542,11 +1579,10 @@ async function init(): Promise<LinkSource> {
         syncPose()
         stageZoom.syncMetrics()
     }
-    // Kept while another type is up
     const heldColors: Partial<Record<PlanetTypeId, Color[]>> = {}
     const paletteLocked = new Set<PlanetTypeId>()
     const colorsLocked = (type: PlanetTypeId): boolean =>
-        (type === 'gasGiant1' && gasControls.locked('gas')) || (type === 'pulsar' && pulsarControls.locked())
+        (type === 'gasGiant1' && gasControls.locked('gas')) || (type === 'pulsar' && pulsarControls.locked()) || (type === 'blackHole' && holeLocked('hole'))
         || (isStarType(type) && (knobs.group ? locksFor(knobs.group.bodies[0]!.id) : locksOf(type))('star')) || paletteLocked.has(type)
     const paintLocked = (): boolean => { const id = starUp()?.id; return id ? locksFor(id)('star') : colorsLocked(planetId(planet)) }
     const tipFor = (type: PlanetTypeId, tip: number): number => {
@@ -1556,7 +1592,6 @@ async function init(): Promise<LinkSource> {
         return Math.min(high, Math.max(low, signed))
     }
 
-    /* True with no rings at all */
     const wearsSeededRings = (from = seed, palette = paletteHex()): boolean => {
         const worn = knobs.rings ?? []
         const type = planetId(planet)
@@ -1568,7 +1603,7 @@ async function init(): Promise<LinkSource> {
     const starSeeds = { star: seed, deadStar: seed }
     const locksOf = (type: StarTypeId): StarLocks => (card) => card === 'surface' ? terrainLock.locked() : card === 'motion' ? motionLock.locked()
         : card === 'pose' ? poseLock.locked() : starCards[type]?.locked(card) ?? false
-    // By ID, for the stars of a group that aren't selected
+    // By ID, for stars that aren't selected
     const asideLocks = new Map<string, ReadonlySet<StarCard>>()
     const asideOf = (id: string): StarLocks => (card) => asideLocks.get(id)?.has(card) ?? false
     const locksFor = (id: string): StarLocks => {
@@ -1625,7 +1660,6 @@ async function init(): Promise<LinkSource> {
         return keepLocks({ seed: up ? previousSeed : starSeeds[type], choice }, toSeed, { ...seeded, preset: wanted ?? null, kind: picked, trueColor } as AnyChoice, locksOf(type))
     }
 
-    /* The group that stays through a reroll, for a lock or for a companion that a hand added; null where the next seed decides */
     const keptGroup = (type: PlanetTypeId, toSeed: number, wanted?: string | null): Opening | null =>
         wanted === undefined && knobs.group && type === planetId(planet) ? companions?.reroll(toSeed) ?? null : null
     /* A lock holds what one star shows, so it keeps the next one alone */
@@ -1640,12 +1674,26 @@ async function init(): Promise<LinkSource> {
     /* For a star that is alone, which wears one Disk */
     const unplaced = (rings: readonly RingSpec[]): readonly RingSpec[] => !rings.some(({ circles }) => circles) ? rings
         : rings.map(({ circles: _circles, shift: _shift, ...ring }): RingSpec => ring).filter((ring, index, all) => !isDisk(ring) || all.findIndex(isDisk) === index)
+    /* Last first, so that each lock stays with its ring */
+    const dropped = (from: readonly RingSpec[], to: readonly RingSpec[]): readonly number[] => {
+        let next = 0
+        return from.flatMap((ring, index) => {
+            const now = to[next]
+            if (!now || now.seed !== ring.seed || isDisk(now) !== isDisk(ring)) return [index]
+            next += 1
+            return []
+        }).reverse()
+    }
     const isStarsRing = (ring: RingSpec, from: number, palette: readonly string[]): boolean => planet.star !== undefined && !handPlaced.has(ring)
         && (knobs.group ? systemCode().seedsRings(knobs.group).some((standing) => sameRing(ring, standing)) : isSeedsRing(ring, planetId(planet), from, palette, choiceFor(planetId(planet)), knobs.tip))
     const rollKnobs = (type: PlanetTypeId, palette: readonly string[], rings: 'keep' | 'seeded' = 'keep', previousSeed = seed, previousPalette = paletteHex(), toSeed = seed, star = rollStar(type, toSeed, previousSeed), preset = false, opening: Opening | null = null): { change: Partial<PlanetKnobs>, left: readonly number[], tilt: number | null, speed: number | null } => {
         const change: { -readonly [K in keyof PlanetKnobs]?: PlanetKnobs[K] } = {}
         if (type === 'gasGiant1') change.gas = keepLocked(seededGiant(toSeed).gas, knobs.gas, gasControls.locked)
         if (type === 'pulsar' && (!pulsarControls.locked() || !knobs.pulsar)) change.pulsar = seededPulsar(toSeed)
+        if (type === 'blackHole') {
+            const { holeKnob, holeOf, keepHole, seededHole } = holeCode()
+            change.hole = holeKnob(toSeed, keepHole(seededHole(toSeed).hole, holeOf(previousSeed, knobs), holeLocked))
+        }
         if (isStarType(type)) Object.assign(change, { [CHOICE_KEYS[type]]: undefined }, opening ? null : choiceKnob(type, star))
         change.group = opening?.system
         const worn = knobs.rings ?? []
@@ -1656,7 +1704,7 @@ async function init(): Promise<LinkSource> {
             if (ringCard.locked(index)) return ring
             if ((preset && isDisk(ring)) || isStarsRing(ring, previousSeed, previousPalette)) return null
             const { on, shadow, equatorial, roll, pitch, circles } = ring
-            // It stays on the star with its letter; settleRings sends a ring whose star is gone to the first one
+            // settleRings sends a ring whose star is gone to the first one
             const body = opening?.system.bodies.find(({ id }) => id === circles)
             const from = body ? { type: body.type, seed: body.seed, palette: restingColors(body), star: body.choice } : { type, seed: toSeed, palette, star }
             const rolled = { ...(isDisk(ring) ? { ...standingDisk(from.type, from.seed, from.palette, from.star), on, shadow, ...(!equatorial && { equatorial, roll, pitch }) } : {
@@ -1678,8 +1726,9 @@ async function init(): Promise<LinkSource> {
         }
         const next = !worn.some((_, index) => ringCard.locked(index)) && (rings === 'seeded' || wearsSeededRings(previousSeed, previousPalette)) ? standing
             : rings === 'seeded' ? worn : rerolled()
-        const settled = keepHands(next, opening ? systemCode().settleRings(opening.system, next) : unplaced(next))
+        const settled = keepHands(next, opening ? systemCode().settleRings(opening.system, next) : type === 'blackHole' ? unplaced(next).filter((ring) => !isDisk(ring)) : unplaced(next))
         change.rings = settled.length ? settled : undefined
+        left = [...left, ...dropped(next, settled)]
         const rolled = { ...seededBody(type, toSeed, ridesEquator(type, next), star), ...(opening && { tilt: wrapDegrees(opening.pose.tilt), tip: opening.pose.tip, pivot: wrapDegrees(-opening.pose.pivot) }) }
         let rolledTilt: number | null = null
         // In a group, the Pose card is one star's, and the orbit has another
@@ -1717,13 +1766,14 @@ async function init(): Promise<LinkSource> {
         return { ...rollKnobs(type, palette, 'keep', seed, paletteHex(), toSeed, star, false, opening), held }
     }
 
-    // Groups that a switch to another type put away, for the way back on the same seed
     let putAway: Partial<Record<StarTypeId, Staged & { readonly ringLocks: readonly boolean[] }>> = {}
     typeSelect.addEventListener('change', () => {
         const outgoing = planet
         const leaving = planetId(outgoing)
         const type = (Object.keys(PLANETS) as PlanetTypeId[]).find((id) => PLANETS[id].name === typeSelect.value)!
         dropRoll()
+        // Picked again while another type's code loads
+        if (type === leaving) return
         if (knobs.group) {
             const { bodies } = knobs.group
             putAway[leaving as StarTypeId] = {
@@ -1731,7 +1781,7 @@ async function init(): Promise<LinkSource> {
                 selected, locks: new Map(bodies.map(({ id }) => [id, heldBy(locksFor(id))])), ringLocks: ringCard.locks(),
             }
         }
-        const back = isStarType(type) && leaving !== type ? putAway[type] : undefined
+        const back = isStarType(type) ? putAway[type] : undefined
         if (back?.first.seed === seedFor(type)) return afterStars(typesIn(back.system!), back.system, () => {
             if (colorsLocked(leaving)) heldColors[leaving] = outgoing.palette.colors()
             restage(back)
@@ -1756,7 +1806,7 @@ async function init(): Promise<LinkSource> {
         heldAsh = {}
         const toSeed = seedFor(type)
         if (terrainLock.locked() && ashName(type)) lockedAsh[type] ??= seededAsh(type, toSeed)
-        knobs = { ...knobs, ...surfaceOf(), cover: terrainLock.locked() ? coverShown() : null, ...(terrainLock.locked() && leaving === 'fungal' && { flora: floraOf(seed, knobs) }) }
+        knobs = { ...knobs, ...surfaceOf(), cover: terrainLock.locked() ? coverShown() : null, ...(terrainLock.locked() && leaving === 'fungal' && { flora: floraOf(seed, knobs) }), ...(leaving === 'blackHole' && { hole: holeCode().holeOf(seed, knobs) }) }
         paletteLock.set(paletteLocked.has(type))
         const { change, left, tilt: rolledTilt, speed: rolledSpeed, held } = rollDestination(type, toSeed)
         const lockedAtmo = lockedAtmosphereFor(type, toSeed)
@@ -1801,7 +1851,13 @@ async function init(): Promise<LinkSource> {
         loadedScene = { ...loadedScene, celestialType: type, canvas: autoCanvas(type, planet.pixels.value, knobs, seed), body: { ...loadedScene.body, center: [0.5, 0.5] }, export: settings }
     }
 
-    /* Leaves the planet alone */
+    const refitting = (edit: () => void): void => {
+        const cells = (): number => bodyFrameCells(planet.metadata, planet.pixels.value, knobs, seed)
+        const before = cells()
+        edit()
+        if (cells() !== before) refitScene()
+    }
+
     const moveSeed = (next: number): void => {
         seed = next
         backgroundSeed = seed
@@ -1826,6 +1882,7 @@ async function init(): Promise<LinkSource> {
     const framing = (): string => JSON.stringify([
         knobs.rings ?? null,
         planet.metadata === PLANETS.pulsar ? knobs.pulsar : null,
+        planet.metadata === PLANETS.blackHole ? holeCode().holeReach(holeCode().holeOf(seed, knobs)) : null,
         planet.star ? bodyFrameCells(planet.metadata, planet.pixels.value, knobs, seed) : null,
         overhangOf(planet.metadata, knobs, seed),
         atmosphereActive(planetId(planet), knobs),
@@ -1837,7 +1894,7 @@ async function init(): Promise<LinkSource> {
         rollTicket += 1
         rolling = false
     }
-    /* Gas presets and pulsar looks call reseed instead, since they bring their values. `done` runs after the roll, which can wait for a group's code. */
+    /* `done` can run late, because a group's code may load first */
     const rollSeed = (next: number, wanted?: string | null, real?: RealId, done = (): void => {}): void => {
         const type = planetId(planet)
         dropRoll()
@@ -1848,6 +1905,8 @@ async function init(): Promise<LinkSource> {
             if (!rolling) onEdit(true)
         })
         const opening = groupFor(type, next, wanted, real)
+        // Before the seed moves, so a lock holds what shows
+        if (type === 'blackHole') knobs = { ...knobs, hole: holeCode().holeOf(seed, knobs) }
         // A group and a lone star can't share a runtime
         const swaps = (opening !== null) !== (knobs.group !== undefined)
         const framed = framing()
@@ -1873,7 +1932,7 @@ async function init(): Promise<LinkSource> {
         } else reseed(next)
         companions?.land(opening)
         if (held) planet.palette.setColors(held)
-        else if (type === 'gasGiant1' || type === 'pulsar') {
+        else if (type === 'gasGiant1' || type === 'pulsar' || type === 'blackHole') {
             const defaults = planet.palette.defaults()
             planet.palette.setColors(keepAtmo ? [...defaults.slice(0, surfaceCount(type)), ...keepAtmo] : defaults)
         }
@@ -1939,6 +1998,7 @@ async function init(): Promise<LinkSource> {
     }
     const syncSpeed = (): void => {
         speed = Number(speedInput.value)
+        faceSpin()
         showRotation()
         ringCard.sync()
     }
@@ -2038,7 +2098,6 @@ async function init(): Promise<LinkSource> {
         input.addEventListener('change', () => {
             const old = floraOf(seed, knobs).kinds
             const picked = input.value as CapKind | ''
-            // A kind from another menu trades places
             const kinds = picked === '' ? old.filter((_, i) => i !== slot) : old.map((kind) => kind === picked ? old[slot] ?? kind : kind)
             if (picked !== '') kinds[slot] = picked
             editFlora({ kinds: [...new Set(kinds)].filter(Boolean) })
@@ -2113,21 +2172,22 @@ async function init(): Promise<LinkSource> {
         layerList.showColors()
         onEdit(true)
     }
+    const applyLook = (lookSeed: number, change: Partial<PlanetKnobs>, colors: readonly string[], lean: number, pose: { readonly tip: number, readonly pivot?: number }): void => {
+        reseed(lookSeed)
+        setKnobs({ ...change, ...(!poseLock.locked() && pose) })
+        if (!poseLock.locked()) moveTilt(lean)
+        syncPose()
+        recolor(() => { planet.palette.setColors(colors.map((hex) => Color.fromHex(hex))) })()
+    }
     const pulsarControls = setupPulsarControls({
         knobs: () => knobs.pulsar ?? DEFAULT_PULSAR,
         setKnobs: (pulsar, settled) => {
-            setKnobs({ pulsar }, settled)
+            refitting(() => { setKnobs({ pulsar }, settled) })
             onEdit(settled)
         },
         palette: () => planet.palette,
         seed: () => seed,
-        applyLook: ({ seed: lookSeed, knobs: pulsar, colors, tip, roll }) => {
-            reseed(lookSeed)
-            setKnobs({ pulsar, ...(!poseLock.locked() && { tip }) })
-            if (!poseLock.locked()) moveTilt(roll)
-            syncPose()
-            recolor(() => { planet.palette.setColors(colors.map((hex) => Color.fromHex(hex))) })()
-        },
+        applyLook: ({ seed: lookSeed, knobs: pulsar, colors, tip, roll }) => { applyLook(lookSeed, { pulsar }, colors, roll, { tip }) },
         recolor: (colors) => { recolor(() => { planet.palette.setColors(colors) })() },
         onLock: () => { syncPaletteLock() },
     })
@@ -2174,7 +2234,6 @@ async function init(): Promise<LinkSource> {
             if (!colorsLocked(planetId(planet)) && followAtmosphere()) commitAddress()
         },
     })
-    // The frame before the edit in progress
     let starFrame: string | null = null
     const setStar = (part: Partial<AnyChoice>, settled: boolean, repaint: Repaint = 'follow'): void => {
         const type = typeUp()
@@ -2224,7 +2283,6 @@ async function init(): Promise<LinkSource> {
             onEdit(true)
         })
     }
-    /* From the menu of a companion that isn't of the planet's type */
     const openSystem = (toSeed: number, id: RealId): void => {
         const opening = systemCode().openingOf('star', toSeed, id, 'pair')
         const { system } = opening
@@ -2277,7 +2335,6 @@ async function init(): Promise<LinkSource> {
         onLock: () => { syncPaletteLock() },
     })
     const starCards: Partial<Record<StarTypeId, StarCards>> = {}
-    // Its code comes with the first group
     let companions: Companions | null = null
     // loadType brings a star's cardCode before it can show
     const cardsOf = (type: StarTypeId): StarCards => starCards[type] ??= type === 'star' ? cardCode.star!.setupStarControls(starOptions<StarChoice>(type)) : cardCode.deadStar!.setupDeadControls(starOptions<RingedChoice>(type))
@@ -2296,7 +2353,6 @@ async function init(): Promise<LinkSource> {
 
     const castNow = (): System => planet.star?.saved?.() ?? knobs.group!
     const typesIn = ({ bodies }: System): readonly StarTypeId[] => [...new Set(bodies.map((body) => body.type))]
-    /* A later roll, type, or link drops it */
     const afterLoad = (parts: readonly (Promise<unknown> | null)[], act: () => void): void => {
         const ticket = ++rollTicket
         const coming = parts.filter((each) => each !== null)
@@ -2319,7 +2375,7 @@ async function init(): Promise<LinkSource> {
     const afterStars = (types: readonly StarTypeId[], group: System | null, act: () => void): void => {
         afterLoad(types.map((type) => loadType(type, knobs.rings, group ?? undefined)), act)
     }
-    /* The knobs, seed, and tilt are the next one's by then */
+    /* Set the knobs, seed, and tilt first */
     const takePlanet = (name: string): void => {
         planet = cache.take(name, seed, knobs)
         standingLights = planet.lights?.get() ?? null
@@ -2330,7 +2386,6 @@ async function init(): Promise<LinkSource> {
         liveView.show(planet)
         sharedPhase = linkPhase()
     }
-    /* Other stars on the stage, or the same ones with other letters */
     const restage = ({ system, first, colors, rings, pose, letters = new Map(system?.bodies.map(({ id }) => [id, id])), locks, selected: wanted }: Staged): void => {
         const { type, seed: toSeed } = first
         picker.close()
@@ -2346,10 +2401,9 @@ async function init(): Promise<LinkSource> {
             if (!swaps) planet.reseed(toSeed)
             moveSeed(toSeed)
         }
-        // Each lock stays with its ring
-        const gone = (knobs.rings ?? []).flatMap(({ circles }, i) => circles && circles !== EVERYONE && !letters.has(circles) ? [i] : [])
-        const extra = (knobs.rings?.length ?? 0) - rings.length
-        if (gone.length === extra) for (const i of gone.reverse()) ringCard.removeAt(i)
+        const gone = dropped(knobs.rings ?? [], rings)
+        // More are missing when a seed brought others, and those wear no lock
+        if (gone.length === (knobs.rings?.length ?? 0) - rings.length) gone.forEach(ringCard.removeAt)
         const { scale, detail, cover } = systemCode().shownOf(first)
         const change: Partial<PlanetKnobs> = {
             star: undefined, dead: undefined, buddy: undefined, group: system ?? undefined, tip: pose.tip, pivot: pose.pivot, rings: rings.length ? rings : undefined,
@@ -2532,6 +2586,9 @@ async function init(): Promise<LinkSource> {
         const frame = source ?? loadedScene
         const canvasSize = frame?.canvas ?? autoCanvas(planetId(planet), planet.pixels.value, knobs, seed)
         const spin = -360 * (planet.star?.place().spin ?? 0)
+        // A composition keeps its saved way, but a hole's gas must wind the way that it turns
+        const { counterclockwise, ...settings } = loadedScene?.export ?? openingExport(planetId(planet))
+        const back = loadedScene && !planet.byPivot ? counterclockwise : turnsBack()
         const ringClock = source ? source.body.ringClock : knobs.rings?.length ? planet.star?.ringClock() : undefined
         const recipe: SceneRecipeV3 = {
             schema: 'pixelplanetsplus-scene@3',
@@ -2552,14 +2609,11 @@ async function init(): Promise<LinkSource> {
             knobs: knobsFor(planetId(planet), knobs.group ? { ...knobs, group: planet.star?.saved?.() ?? knobs.group, rings: planet.star?.savedRings?.() ?? knobs.rings } : spin === 0 ? knobs : { ...knobs, pivot: (Math.round(knobs.pivot + spin) + 360) % 360 }),
             ...(planet.lights && !isDefaultLook(look) && { look }),
             backdrop: frame?.backdrop ?? liveBackdropRecipe(background.mode, backgroundSeed, 0),
-            // Without a loaded scene, Forward follows the live Rotation, ↻ at 0
             export: source?.export ?? {
-                ...loadedScene?.export ?? openingExport(planetId(planet)), scale: frameZoom(canvasSize),
-                ...(!loadedScene && phaseSpeed() > 0 && { counterclockwise: true as const }),
+                ...settings, scale: frameZoom(canvasSize), ...(back && { counterclockwise: true as const }),
             },
             effects: frame?.effects ?? [],
         }
-        // The composer's Dither may differ from the live one.
         return withDither(recipe, frame ? ditherModeOf(frame) : ditherInput.value as DitherMode)
     }
     const currentPayload = (): string => {
@@ -2584,7 +2638,6 @@ async function init(): Promise<LinkSource> {
     let addressTimer = 0
     let addressHeld = false
     let openTicket = 0
-    // One step through history can fire both popstate and hashchange.
     let seenAddress = openingAddress
     let lookingUp = false
     let lookupSettled: Promise<void> = Promise.resolve()
@@ -2649,7 +2702,7 @@ async function init(): Promise<LinkSource> {
             || base.kind === 'solid' || (base.kind === 'gradient' && base.phase !== 0)
             || (stars !== null && (stars.density !== 1 || stars.brightness !== 1 || stars.starScale !== 1 || stars.specialStarMix !== 0.5))
             || settings.zoomPicked === true || settings.scale !== openingZoom(recipe.celestialType, recipe.pixels, size, recipe.knobs, recipe.seed)
-            || (Object.keys(settings) as (keyof typeof settings)[]).some((key) => key !== 'scale' && key !== 'zoomPicked' && settings[key] !== openingExport(recipe.celestialType)[key])
+            || (Object.keys(settings) as (keyof typeof settings)[]).some((key) => key !== 'scale' && key !== 'zoomPicked' && key !== 'counterclockwise' && settings[key] !== openingExport(recipe.celestialType)[key])
             || (aberration !== null && aberration !== caToggle.checked) || ditherModeOf(recipe) !== ditherInput.value
     }
     // A spinning stage has no phase to compare, so the caller names one.
@@ -2728,7 +2781,7 @@ async function init(): Promise<LinkSource> {
             clearSafariGesture()
             stageZoom.pause()
             // The recipe's Pivot holds the turn of this very phase.
-            if (planet.star && !loadedScene) sharedPhase = linkPhase()
+            if ((planet.star || planet.byPivot) && !loadedScene) sharedPhase = linkPhase()
             loaded.open(exportFormat)
             syncZoomOverlay()
             exportOpening.hidden = true
@@ -2796,6 +2849,7 @@ async function init(): Promise<LinkSource> {
         lockedAsh = {}
         gasControls.unlock()
         pulsarControls.unlock()
+        holeCards?.unlock()
         for (const cards of Object.values(starCards)) cards.setLocks(() => false)
         asideLocks.clear()
         companions?.forget()
@@ -2897,7 +2951,6 @@ const started = init()
 wireCopyLink(started)
 started.catch((err: unknown) => {
     loading.dispose()
-    // Gone once the canvas mounts
     const placeholder = document.getElementById('stage-placeholder')
     if (placeholder) {
         placeholder.hidden = false

@@ -9,6 +9,7 @@ import type { StarChoice } from './star/choice'
 import type { DeadChoice } from './deadStar/choice'
 import type { BuddyKnobs } from './star/buddy'
 import type { System } from './group/system'
+import type { HoleKnobs } from './blackHole/choice'
 
 export const MAX_RINGS = 3
 
@@ -39,9 +40,10 @@ export interface PlanetKnobs {
     // Absent means the seed's star
     readonly star?: StarChoice
     readonly dead?: DeadChoice
-    // Absent means NO_BUDDY
+    // Absent means the seed's hole
+    readonly hole?: HoleKnobs
     readonly buddy?: BuddyKnobs
-    // Two or three stars, the first of the planet's type. It says everything about them, so `star`, `dead`, and `buddy` don't count.
+    // The first star has the planet's type; `star`, `dead`, and `buddy` don't count beside it
     readonly group?: System
 }
 
@@ -57,10 +59,10 @@ export const KNOB_LIMITS = {
     tip: [-90, 360], pivot: [0, 360],
 } as const
 
-/* Degrees. Past 60° a flat type's far limb crowds into noise. The Galaxy lies flat at −18°, and it leaves its frame past 35°, as the Black Hole's disk does at any Tip. */
+/* Degrees. Past 60° a flat type's limb crowds into noise. The Galaxy lies flat at −18° and leaves its frame past 35°, and the Legacy Black Hole's disk leaves it at any Tip. */
 export const tipLimits = (type: PlanetTypeId): readonly [number, number] =>
-    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'fungal' || type === 'pulsar' || isStarType(type) ? [-90, 90]
-        : type === 'galaxy' ? [-18, 35] : type === 'blackHole' || type === 'legacyAsteroid' ? [0, 0] : [-60, 60]
+    type === 'asteroid' ? [0, 360] : type === 'gasGiant1' || type === 'fungal' || type === 'pulsar' || type === 'blackHole' || isStarType(type) ? [-90, 90]
+        : type === 'galaxy' ? [-18, 35] : type === 'legacyBlackHole' || type === 'legacyAsteroid' ? [0, 0] : [-60, 60]
 
 // Lengths in planet widths; speed −1 runs backward at full speed
 export const RING_LIMITS = {
@@ -72,7 +74,7 @@ export const RING_LIMITS = {
 export const isDefaultKnobs = (knobs: PlanetKnobs): boolean =>
     (Object.keys(DEFAULT_KNOBS) as (keyof PlanetKnobs)[]).every((key) => knobs[key] === DEFAULT_KNOBS[key])
     && knobs.atmosphere === undefined && samePulsar(knobs.pulsar ?? DEFAULT_PULSAR, DEFAULT_PULSAR)
-    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.flora === undefined && knobs.star === undefined && knobs.dead === undefined && knobs.buddy === undefined && knobs.group === undefined
+    && !knobs.rings?.length && knobs.gas === undefined && knobs.ash === undefined && knobs.flora === undefined && knobs.star === undefined && knobs.dead === undefined && knobs.hole === undefined && knobs.buddy === undefined && knobs.group === undefined
 
 // Rounded where a knob enters, so links, exports, and the live view agree; + 0 drops negative zero
 export const hundredths = (value: number): number => Math.round(value * 100) / 100 + 0

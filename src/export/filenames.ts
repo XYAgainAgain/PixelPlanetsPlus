@@ -14,6 +14,7 @@ const TYPE_SLUGS = {
     asteroid: 'asteroid',
     legacyAsteroid: 'legacy-asteroid',
     blackHole: 'black-hole',
+    legacyBlackHole: 'legacy-black-hole',
     galaxy: 'galaxy',
     star: 'star',
     deadStar: 'dead-star',
@@ -38,7 +39,7 @@ const FORMAT_SUFFIX: Record<ExportFormat, string> = {
     'png-sequence': '-frames',
 }
 
-/* Separate stems, so downloads of one body never overwrite each other. */
+/* Separate stems, so downloads of one body never overwrite each other */
 export const exportStem = (recipe: NamedRecipe, format: ExportFormat): string =>
     `${exportBaseName(recipe)}${FORMAT_SUFFIX[format]}`
 

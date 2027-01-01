@@ -12,7 +12,7 @@ import { PRESETS } from '../tsl/star/presets'
 import { resolveStar } from '../tsl/star/spec'
 import { FACTS, SHARE_TYPES, abilitiesOf, defaultColors, layerNames, randomPalettes, seededCover, standingLight } from './planets'
 
-beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar'), loadPlanet('fungal'), loadPlanet('pulsar')]) })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('deadStar'), loadPlanet('fungal'), loadPlanet('pulsar'), loadPlanet('blackHole'), loadPlanet('legacyBlackHole')]) })
 
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
@@ -39,7 +39,7 @@ const FROZEN: [PlanetTypeId, [number, number] | null, string, string][] = [
         '#57cf52#5b4e55#532046'],
     ['legacyAsteroid', [-5000, -5000], '#a3a7c2#4c6885#3a3f5e',
         '#57cf52#5b4e55#532046'],
-    ['blackHole', null, '#272736#ffffeb#ed7b39#ffffeb#fff540#ffb84a#ed7b39#bd4035',
+    ['legacyBlackHole', null, '#272736#ffffeb#ed7b39#ffffeb#fff540#ffb84a#ed7b39#bd4035',
         '#272736#dbffd9#a93383#dbffd9#9de1a4#908b8a#a93383#ad047c'],
     ['galaxy', null, '#ffffeb#ffe98d#b5e066#65a566#395d64#32394d#322947',
         '#859694#85ac7a#afc7bb#c1c4c6#949665#404d0f#322947'],
@@ -64,7 +64,7 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     lavaWorld: ['Land Craters LavaRivers', 26],
     asteroid: ['Asteroid', 50],
     legacyAsteroid: ['Asteroid', 58],
-    blackHole: ['BlackHole Disk', 76],
+    legacyBlackHole: ['BlackHole Disk', 76],
     galaxy: ['Galaxy', 45],
     star: ['Surface Corona Prominences CoronaBack', 0],
     legacyStar: ['Blobs Star StarFlares', 61],
@@ -72,6 +72,7 @@ const FROZEN_REST: Record<PlanetTypeId, readonly [string, number | null]> = {
     evaporite: ['SaltFlats Cracks Terraces Brine', 26],
     fungal: ['Ground Pools Mycelia Caps', 51],
     pulsar: ['Pulsar', null],
+    blackHole: ['Shadow Disk PhotonRing Jets', null],
 }
 
 const withFrozenAtmosphere = (type: PlanetTypeId, joined: string): string => {
@@ -83,7 +84,7 @@ describe('share tables', () => {
     it('keeps the type order that links number', () => {
         expect(SHARE_TYPES).toEqual([
             'islands', 'terranWet', 'terranDry', 'noAtmosphere', 'gasGiant1', 'legacyRingedGasGiant', 'iceWorld', 'lavaWorld',
-            'asteroid', 'legacyAsteroid', 'blackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar', 'fungal',
+            'asteroid', 'legacyAsteroid', 'legacyBlackHole', 'galaxy', 'star', 'evaporite', 'pulsar', 'legacyGasGiant', 'legacyStar', 'deadStar', 'fungal', 'blackHole',
         ])
         expect(new Set(SHARE_TYPES).size).toBe(SHARE_TYPES.length)
     })

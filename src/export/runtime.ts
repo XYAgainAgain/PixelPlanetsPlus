@@ -69,7 +69,6 @@ export interface CreateExportSessionOptions {
     signal?: AbortSignal
     tileSide?: number
     previewSide?: number
-    // Without it, every frame is a still
     timing?: FrameTiming
 }
 
@@ -238,7 +237,7 @@ export const createExportSession = async (
             return [
                 ...metadata.layers.flatMap((layer, index) => {
                     const child = group.children[index]
-                    return child && layerShown(layer) ? [{ id: layer.node, order: child.renderOrder }] : []
+                    return child && !child.userData['empty'] && layerShown(layer) ? [{ id: layer.node, order: child.renderOrder }] : []
                 }),
                 // The far half goes under the other passes, bar a Dead Star's Glow
                 ...extras.map(({ name, renderOrder }) => ({ id: name, order: name === DISK_FAR ? -1 : renderOrder })),

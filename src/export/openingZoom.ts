@@ -25,6 +25,6 @@ export const openingCanvas = (type: PlanetTypeId, pixels: number, view: Size, kn
 
 // s; a shorter loop makes a star's eruptions race
 export const CALM_STAR_LOOP = 20
-/* At the default 12 fps. A star's long sheet needs more columns to fit the texture limit. */
+/* At the default 12 fps; a long sheet needs more columns to fit the texture limit */
 export const openingFrames = (type: PlanetTypeId): Pick<SceneRecipeV3['export'], 'frameCount' | 'columns'> =>
-    isStarType(type) ? { frameCount: CALM_STAR_LOOP * 12, columns: 16 } : { frameCount: 60, columns: 8 }
+    isStarType(type) || type === 'blackHole' ? { frameCount: CALM_STAR_LOOP * 12, columns: 16 } : { frameCount: 60, columns: 8 }

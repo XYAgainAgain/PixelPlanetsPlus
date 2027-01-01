@@ -9,7 +9,7 @@ import { FALLOFF, type DitherModeUniform, type LightRig } from './lightRig'
 const SEAM_TEXELS = 2
 // Quad units at the softest focus
 const SOFTEST_WIDTH = 0.24
-// Quad units; every layer is at its darkest well before this
+// Quad units, well past every layer's darkest
 const DARKEST = 4
 const RING_SHADOW_DEPTH = 0.5
 const TINT_STEPS = 16
@@ -31,52 +31,56 @@ export const bayer2 = (p: NV2): NF => {
     return fract(c.x.mul(0.5).add(c.y.mul(c.y).mul(0.75)))
 }
 
+/* A cell's rank, 0–1, or 0.5 with dither off. `cell` holds whole numbers, 0–7. */
+export const rankOf = (cell: NV2, mode: DitherModeUniform): NF => {
+    const checker = select(mod(cell.x.add(cell.y), 2.0).lessThan(0.5), float(1.0), float(0.0))
+    const b4 = bayer2(cell).add(bayer2(cell.mul(0.5)).mul(0.25)).toVar()
+    const b8 = b4.add(bayer2(cell.mul(0.25)).mul(1 / 16))
+    return select(mode.lessThan(0.5), float(0.5),
+        select(mode.lessThan(1.5), checker, select(mode.lessThan(2.5), b4.add(1 / 32), b8.add(1 / 128)))).toVar()
+}
+
 /* x: texel rank 0–1 (0.5 with dither off); y: the rank squeezed for rounding colors. raw is the uv before pixelize. */
 const ditherThreshold = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffset?: NF | NV2) => Fn(() => {
-    // One texel per fragment must read the art grid: a fragment grid shifts with the frame margin
+    // At one texel per fragment, read the art grid: a fragment grid shifts with the frame margin
     const texelsPerFragment = pixels.div(quadFragments())
-    // The star's disc sits half a texel off its frame at odd Pixels; the nudge keeps fragments off a cell edge
+    // The star's disc sits half a texel off its frame at odd Pixels, on the cells' edges
     const texel = floor(raw.mul(pixels).add(0.01))
     const fragment = floor(screenCoordinate.xy)
     const screenCell = cropOffset ? fragment.add(cropOffset) : fragment
     const cell = mod(select(texelsPerFragment.greaterThan(1.25), screenCell, texel), 8.0).toVar()
-    const checker = select(mod(cell.x.add(cell.y), 2.0).lessThan(0.5), float(1.0), float(0.0))
-    const b4 = bayer2(cell).add(bayer2(cell.mul(0.5)).mul(0.25)).toVar()
-    const b8 = b4.add(bayer2(cell.mul(0.25)).mul(1 / 16))
-    const rank = select(mode.lessThan(0.5), float(0.5),
-        select(mode.lessThan(1.5), checker, select(mode.lessThan(2.5), b4.add(1 / 32), b8.add(1 / 128)))).toVar()
+    const rank = rankOf(cell, mode)
     return vec2(rank, rank.sub(0.5).mul(STEP_DITHER).add(0.5))
 })()
 
 export const ditherRank = (raw: NV2, pixels: NF, mode: DitherModeUniform, cropOffset?: NF | NV2): NF =>
     ditherThreshold(raw, pixels, mode, cropOffset).x
 
-/* 'seam' dithers two pixels on one side of a border, 'plain' one centered on it, 'soft' only past the default focus, and 'none' never */
+/* 'seam' dithers two pixels on one side of a border, 'plain' one centered on it, and 'soft' only past the default focus */
 export type EdgeKind = 'seam' | 'plain' | 'soft' | 'none'
 
 export interface Lighting {
     // Stands in for distance(uv, light): smaller is brighter
     distance: NF
-    // Light distance weighted toward the dominant light; built only with `withMean`
+    // Built only with `withMean`
     mean: NF
     rank: NF
     shade: (paletteColor: NV3) => NV3
 }
 
-/* For a body with a real surface: away replaces distance, the dither widths share its units, and `slot` is the rig's 0–2 */
+/* For a body with a real surface. The dither widths are in `away`'s units, and `slot` is the rig's 0–2. */
 export interface SurfaceLight {
     away: (place: NV2, slot: number) => NF
     seam: number | NF
     softest: number
 }
 
-/* Call inside the layer's Fn where it samples its light, with every uv frozen. `raw` must span the planet's quad 0–1 for a ring shadow. */
+/* Call it inside the layer's Fn, with every uv frozen. `raw` must span the planet's quad 0–1 for a ring shadow. */
 export const createLighting = (
     uv: NV2, raw: NV2, pixels: NF, rig: LightRig, edge: EdgeKind, withMean = false, surface: SurfaceLight | null = null, ringShadowed = true,
 ): Lighting => {
     const threshold = ditherThreshold(raw, pixels, rig.ditherMode).toVar()
     const seam = (surface ? typeof surface.seam === 'number' ? float(surface.seam) : surface.seam : float(SEAM_TEXELS).div(pixels)).toVar()
-    // At 8 pixels or fewer the default seam is the wider one; a softer focus must not narrow it
     const softest = max(surface?.softest ?? SOFTEST_WIDTH, seam).toVar()
     const [a, b, c] = rig.slots as [LightRig['slots'][number], LightRig['slots'][number], LightRig['slots'][number]]
     const combined = float(DARKEST).toVar()
@@ -98,7 +102,7 @@ export const createLighting = (
         const { place, color } = slot
         const reach = surface ? surface.away(place.xy, rig.slots.indexOf(slot)) : distance(uv, place.xy)
         const shaded = shadedBy.get(slot)
-        // The select keeps an unshaded distance bit for bit, whatever the compiler fuses.
+        // The select keeps an unshaded distance bit for bit, whatever the compiler fuses
         const toLight = shaded ? select(shading, reach.add(shaded.mul(RING_SHADOW_DEPTH)), reach) : reach
         if (edge === 'none') return toLight.toVar()
         const width = place.w.mul(seam).add(color.w.mul(softest))
@@ -113,7 +117,6 @@ export const createLighting = (
         If(b.place.z.lessThanEqual(0.0), () => {
             const d = lightDistance(a)
             combined.assign(clamp(d.add(rig.single.w), 0.0, DARKEST))
-            // No color steps here: they would only pattern the planet
             tint.assign(rig.single.xyz)
             if (withMean) mean.assign(d)
             sum.assign(exp2(d.mul(-FALLOFF)).mul(a.place.z))
@@ -152,16 +155,16 @@ export const createLighting = (
             const energy = mix(float(1.0), scaled, rig.overlap)
             combined.assign(clamp(log2(energy).add(strongest).mul(-1 / FALLOFF), 0.0, DARKEST))
             sum.assign(mix(float(1.0), scaled, min(rig.overlap.mul(2.0), 1.0)).mul(exp2(strongest)))
-            // Not the sum, which mixes like paint: the largest channel keeps red plus blue a full magenta
+            // Over the largest channel, not the sum, so red plus blue stays a full magenta
             const hue = rgb.div(max(rgb.x, max(rgb.y, rgb.z)))
-            // The palette holds display values, so the linear tint is encoded first
+            // The palette holds display values
             const encoded = pow(mix(vec3(1.0), hue, rig.tintStrength), vec3(1 / 2.2))
             tint.assign(min(floor(encoded.mul(TINT_STEPS).add(threshold.y)).div(TINT_STEPS), vec3(1.0)))
             if (withMean) mean.divAssign(cubes)
         })
     })
 
-    // Dithered half stops; the 1e-30 floor keeps log2 off 0 with no light
+    // The floor keeps log2 off 0 with no light
     const over = clamp(log2(max(sum, 1e-30)).add(rig.exposure.x), 0.0, MOST_STOPS)
     const level = floor(over.mul(2.0).add(threshold.y)).mul(0.5).toVar()
 

@@ -10,13 +10,15 @@ import {
 } from '../tsl/settings'
 import type { RingClock } from '../tsl/ring/common'
 import { seededRing } from '../tsl/ring/seeded'
-import { CURVED_KEYS, CURVES, EVERYONE, RING_UNITS, STYLE_IDS as RING_STYLES, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
+import { CURVED_KEYS, CURVES, EVERYONE, RING_UNITS, STYLE_IDS as RING_STYLES, isDisk, type CurvedKey, type RingSpec, type Swatches } from '../tsl/ring/spec'
 import type { PlanetTypeId } from '../tsl/values'
 import { BEAM_IDS, DEFAULT_PULSAR, NUMBER_KNOBS, RANGES, STYLE_IDS, UNITS, type PulsarKnobs } from '../tsl/pulsar/spec'
 import { DEFAULT_GAS, GAS_KEYS, GAS_RANGES, GAS_UNITS, isPoleSides, type GasKnobs } from '../tsl/planets/gasGiantSpec'
 import { CAP_KINDS, GROUND_LOOKS, GROWTHS, MOST_KINDS, SIZE_LIMITS, THICKNESS_LIMITS, floraKnob, floraOf, seededFlora, type Flora } from '../tsl/planets/fungalSpec'
 import { DISK_KNOBS, DISK_LOOK_IDS, type DiskDetails } from '../tsl/disk/spec'
 import { BUDDY_IDS, NO_BUDDY, type BuddyKnobs } from '../tsl/star/buddy'
+import type { HoleKnobs } from '../tsl/blackHole/choice'
+import { holeCode } from '../tsl/blackHole/code'
 import { rollGroup } from '../tsl/group/roll'
 import type { System } from '../tsl/group/system'
 import { openingFor, systemCode } from '../tsl/group/systems'
@@ -48,7 +50,7 @@ export class ShareLinkError extends Error {
 }
 
 const VERSION = 2
-// Holds each color in 15 bits
+// 15-bit colors
 const COARSE = 3
 const BASES = ['transparent', 'solid', 'gradient'] as const
 const DIRECTIONS = ['forward', 'reverse', 'ping-pong'] as const
@@ -99,8 +101,8 @@ interface Flat {
     pivot: number
     atmosphere: boolean
     ash: AshSettings
-    // Undefined off Fungal World
     flora: Flora | undefined
+    hole: HoleKnobs | undefined
     // The pulsar's style and beam indexes, then each of NUMBER_KNOBS in link steps
     pulsar: readonly number[]
     gas: readonly number[]
@@ -123,6 +125,8 @@ interface Flat {
     buddy: BuddyKnobs
 }
 
+// A black hole's gas colors
+const TRUE_SLOTS = 6
 const ANGLES = ['ringRoll', 'ringPitch', 'tip', 'pivot'] as const
 
 const tenThousandths = (value: number, range: readonly [number, number] = SCENE_RANGES.decimal): number => steps(value, 1e4, range)
@@ -216,6 +220,7 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number, { star, 
         atmosphere: starting.atmosphere,
         ash: seededAsh(type, seed),
         flora: type === 'fungal' ? seededFlora(seed) : undefined,
+        hole: type === 'blackHole' ? holeCode().seededHole(seed).hole : undefined,
         pulsar: starting.pulsar ? flatPulsar(starting.pulsar) : DEFAULT_PULSAR_FLAT, gas: starting.gas ? flatGas(starting.gas) : DEFAULT_GAS_FLAT, hidden: 0,
         colors: defaultColors(type, seed, star),
         lights: standing && [{ x: standing[0], y: standing[1], color: WHITE, intensity: 100, focus: DEFAULT_FOCUS, on: true }],
@@ -229,7 +234,7 @@ const defaultsFor = (version: number, type: PlanetTypeId, seed: number, { star, 
     }
 }
 
-const { rings: _rings, ash: _ash, flora: _flora, star: _star, dead: _dead, buddy: _buddy, group: _group, ...PLAIN_KNOBS } = DEFAULT_KNOBS
+const { rings: _rings, ash: _ash, flora: _flora, star: _star, dead: _dead, hole: _hole, buddy: _buddy, group: _group, ...PLAIN_KNOBS } = DEFAULT_KNOBS
 const FIXED_KNOBS = {
     ...PLAIN_KNOBS, scale: steps(DEFAULT_KNOBS.scale, 100, KNOB_LIMITS.scale), cover: -1, pulsar: DEFAULT_PULSAR_FLAT, gas: DEFAULT_GAS_FLAT,
 } satisfies Partial<Flat>
@@ -400,6 +405,7 @@ const passRings = (io: Stream, flat: Flat, standing: Flat): void => {
     flat.rings = Array.from({ length: count }, (_, index) =>
         passRing(io, flat.rings[index], standing.rings[index] ?? fallback))
     if (flat.rings.filter(({ disk }) => disk).length > 1) throw new RangeError('more than one Disk')
+    if (flat.type === 'blackHole' && flat.rings.map(ringOf).some(isDisk)) throw new RangeError('a Disk around a black hole')
 }
 
 const passDisk = (io: Stream, value: DiskDetails | undefined, base: DiskDetails | undefined): DiskDetails => {
@@ -556,6 +562,10 @@ const GROUPS: readonly Group[] = [
             haze: io.range(steps(haze, 100, [0, 1]), 0, 100) / 100,
         }
     } },
+    { keys: ['hole'], pass: (io, flat, base) => {
+        if (!flat.hole) throw new RangeError('a hole on another type')
+        flat.hole = holeCode().holeFields(linkFields(io), base.hole!, flat.hole)
+    } },
 ]
 
 // Fixed sizes: a slot with no group yet still takes its bit.
@@ -620,6 +630,7 @@ const flatten = (world: SharedWorld, version: number): Flat => {
     const atmosphereHost = FACTS.atmosphereHost(type)
     const coverless = seededCover(type, seed) === null
     const colors = recipe.palette.flat()
+    const hole = base.hole && holeCode().holeFields(linkFields(createWriter()), base.hole, holeCode().holeOf(seed, knobs))
     const { stars } = backdrop
     const twentieths = steps(speed, 20, [-2, 2])
     const zoom = EXPORT_SCALES.indexOf(recipe.export.scale)
@@ -646,12 +657,13 @@ const flatten = (world: SharedWorld, version: number): Flat => {
             height: steps(knobs.ash?.height ?? base.ash.height, 100, ASH_LIMITS.height) / 100,
         } }),
         ...(type === 'fungal' && { flora: floraOf(seed, knobs) }),
+        ...(hole && { hole }),
         ...(type === 'pulsar' && { pulsar: flatPulsar(knobs.pulsar ?? DEFAULT_PULSAR) }),
         ...(type === 'gasGiant1' && { gas: flatGas(knobs.gas ?? DEFAULT_GAS) }),
         hidden: group ? 0 : layerNames(type).reduce((mask, name, index) =>
             recipe.layers.some(({ id, visible }) => id === name && !visible) ? mask | 1 << index : mask, 0),
-        // Black, as setColors in paletteSystem.ts reads a missing slot
-        colors: base.colors.map((_, index) => packColor(colors[index] ?? '#000000')),
+        // Black, as setColors in paletteSystem.ts reads a missing slot. True Color's gas follows from its temperature.
+        colors: base.colors.map((color, index) => hole?.kelvin && index < TRUE_SLOTS ? color : packColor(colors[index] ?? '#000000')),
         ...(base.lights && (flattenLights(recipe) ?? { lights: base.lights, lightMore: [] })),
         dither: DITHER_MODES.indexOf(world.framed ? world.liveDither : ditherModeOf(recipe)),
         aberration: world.aberration,
@@ -691,18 +703,20 @@ const unflatten = (flat: Flat): SharedWorld => {
         return { position: [(x + farX) / 1e4, (y + farY) / 1e4] as const, color: hexColor(color), intensity: intensity / 100, focus, falloff: falloff / 100, on }
     }) ?? null
     const kind = BASES[backdrop.base]!
-    // Knobs are left out against the fixed defaults an absent one means, not the seeded base.
     const unlike = (...keys: (keyof typeof FIXED_KNOBS)[]): boolean => keys.some((key) => JSON.stringify(flat[key]) !== JSON.stringify(FIXED_KNOBS[key]))
     const atmoMoved = flat.atmosphere !== defaultAtmosphere(flat.type)
     const ash = ashOverrides(flat.ash, base.ash)
     const flora = flat.flora && floraKnob(flat.seed, flat.flora)
+    const hole = flat.hole && holeCode().holeKnob(flat.seed, flat.hole)
+    const glowing = flat.hole?.kelvin ? holeCode().trueGas(flat.hole.kelvin) : []
     const star = choiceKnob(flat.type, flat.star)
-    const knobs: PlanetKnobs | undefined = flat.group ? systemCode().groupKnobs(flat.group, flat.rings.map(ringOf), flat) : star || differs('buddy') || flora || flat.rings.length > 0 || atmoMoved || ash || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
+    const knobs: PlanetKnobs | undefined = flat.group ? systemCode().groupKnobs(flat.group, flat.rings.map(ringOf), flat) : star || hole || differs('buddy') || flora || flat.rings.length > 0 || atmoMoved || ash || unlike('scale', 'detail', 'cover', 'ringRoll', 'ringPitch', 'tip', 'pivot', 'pulsar', 'gas') ? {
         scale: flat.scale / 100, detail: flat.detail, cover: flat.cover < 0 ? null : flat.cover / 100,
         ringRoll: flat.ringRoll, ringPitch: flat.ringPitch, tip: flat.tip, pivot: flat.pivot,
         ...(atmoMoved && { atmosphere: flat.atmosphere }),
         ...(ash && { ash }),
         ...(flora && { flora }),
+        ...(hole && { hole }),
         ...(unlike('pulsar') && { pulsar: pulsarOf(flat.pulsar) }),
         ...(flat.rings.length && { rings: flat.rings.map(ringOf) }),
         ...(unlike('gas') && { gas: gasOf(flat.gas) }),
@@ -720,7 +734,7 @@ const unflatten = (flat: Flat): SharedWorld => {
             body: withLights({ center: [frame.x / 1e4, frame.y / 1e4], phase: flat.phase / 1e4, rotation: flat.tilt, light: null, ...(differs('ringClock') && { ringClock: [flat.ringClock[0] / 1e4, flat.ringClock[1] / 1e4] as const }) }, lights),
             seed: flat.seed,
             pixels: flat.pixels,
-            palette: [flat.colors.map(hexColor)],
+            palette: [[...glowing, ...flat.colors.slice(glowing.length).map(hexColor)]],
             layers: FACTS.layerNames(flat.type).map((id, index) => ({ id, visible: (flat.hidden & 1 << index) === 0 })),
             dither: ditherMode !== 'off',
             ...(ditherMode !== 'off' && ditherMode !== DEFAULT_DITHER && { ditherMode }),
@@ -741,8 +755,8 @@ const unflatten = (flat: Flat): SharedWorld => {
                 ...(frame.zoom !== 0 && { zoomPicked: true as const }),
                 ...(frame.animationZoom !== 0 && { animationScale: EXPORT_SCALES[frame.animationZoom]! }), frameCount: frame.count, columns: frame.columns, margin: frame.margin,
                 startPhase: frame.start / 1e4, endPhase: frame.end / 1e4, direction: DIRECTIONS[frame.direction]!, framesPerSecond: frame.fps,
-                // A link's frame plays the way its Rotation turns
-                ...(flat.speed > 0 && { counterclockwise: true as const }),
+                // A link's frame plays the way its Rotation turns, or at rest the way a black hole turned last
+                ...((flat.speed || (flat.hole?.back ? 1 : 0)) > 0 && { counterclockwise: true as const }),
             },
             effects: [{ id: CHROMATIC_ABERRATION_ID, version: CHROMATIC_ABERRATION_VERSION, enabled: flat.frame?.aberration ?? flat.aberration, parameters: {} }],
         },
@@ -785,7 +799,6 @@ export const storedShare = (payload: string): string | null => {
     return rough.length <= MAX_STORED ? rough : null
 }
 
-/* What the seed alone gives */
 export const defaultWorld = (type: PlanetTypeId, seed: number): SharedWorld => {
     const group = isStarType(type) ? openingFor(type, seed, modelOf(type).seeded)?.system ?? null : null
     return unflatten(defaultsFor(VERSION, type, seed, { star: group?.bodies[0]!.choice, group }))

@@ -20,7 +20,7 @@ import { createLavaWorldUniforms } from './planets/lavaWorld'
 import { createIceWorldUniforms } from './planets/iceWorld'
 import { createLegacyStarUniforms, setLegacyStarCustomTime, updateLegacyStarTime } from './planets/legacyStar'
 import { createIslandsUniforms, setIslandsCustomTime, updateIslandsTime } from './planets/islands'
-import { createBlackHoleUniforms, setBlackHoleCustomTime, updateBlackHoleTime } from './planets/blackHole'
+import { createLegacyBlackHoleUniforms, setLegacyBlackHoleCustomTime, updateLegacyBlackHoleTime } from './planets/legacyBlackHole'
 import { createGalaxyUniforms, setGalaxyCustomTime, updateGalaxyTime } from './planets/galaxy'
 import { createLegacyRingedGasGiantUniforms, setLegacyRingedGasGiantCustomTime, updateLegacyRingedGasGiantTime } from './planets/legacyRingedGasGiant'
 import { createFungal } from './planets/fungal'
@@ -29,7 +29,7 @@ import { loadModel, modelOf } from './star/family'
 import { createStar } from './planets/star'
 import { createDeadStar } from './planets/deadStar'
 
-beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('fungal'), loadModel('deadStar')]) })
+beforeAll(async () => { await Promise.all([loadPlanet('star'), loadPlanet('fungal'), loadModel('deadStar'), loadPlanet('blackHole'), loadPlanet('legacyBlackHole')]) })
 
 describe('planet runtime', () => {
     it('keeps the ash mesh between lava and atmosphere, updates it in place, and removes it when off', () => {
@@ -65,7 +65,7 @@ describe('planet runtime', () => {
     it('draws a layer at its order, and gives a following layer the eye it names', () => {
         for (const { name, layers } of Object.values(PLANETS) as PlanetValues[]) {
             for (const { colors, darkColors, follows } of layers.filter((layer) => layer.follows !== undefined)) {
-                expect(layers.some(({ node, follows: next }) => node === follows && next === undefined), `${name}: ${follows}`).toBe(true)
+                expect(layers.some(({ node, follows: next }) => node === follows && (next === undefined || next === follows)), `${name}: ${follows}`).toBe(true)
                 expect(colors.length + (darkColors?.length ?? 0), name).toBe(0)
             }
         }
@@ -112,7 +112,6 @@ describe('planet runtime', () => {
         const body = make(1, (_, drop) => { drop() })
         const { star, ringStar } = body
         const { place, ringClock } = star
-        /* Rings repeat over 20 loops */
         const pictureOf = ({ ringStar: { clocks } }: Pick<typeof body, 'ringStar'>, { phase, spin }: Place, { turns, churns }: Loop, at: number): number[] =>
             [turns * (at + phase) + spin, churns * (at + phase), ...clocks(at).map((clock) => clock / 20)]
         const expectSame = (now: readonly number[], was: readonly number[]): void => { now.forEach((value, i) => { expect(Math.cos((value - was[i]!) * 2 * Math.PI)).toBeCloseTo(1, 9) }) }
@@ -361,7 +360,7 @@ describe('planet runtime', () => {
     it('spans one export loop of the main motion with each still turn, a whole number of times in 1,000', () => {
         const islands = createIslandsUniforms(1)
         const star = createLegacyStarUniforms(1)
-        const blackHole = createBlackHoleUniforms(1)
+        const blackHole = createLegacyBlackHoleUniforms(1)
         const galaxy = createGalaxyUniforms(1)
         const ringed = createLegacyRingedGasGiantUniforms(1)
         const gas = createGasGiantUniforms()
@@ -369,7 +368,7 @@ describe('planet runtime', () => {
         const cases = [
             ['islands', (t: number) => updateIslandsTime(islands, t), (p: number) => setIslandsCustomTime(islands, p), () => islands.land.time.value],
             ['legacyStar', (t: number) => updateLegacyStarTime(star, t), (p: number) => setLegacyStarCustomTime(star, p), () => star.surface.time.value],
-            ['blackHole', (t: number) => updateBlackHoleTime(blackHole, t), (p: number) => setBlackHoleCustomTime(blackHole, p), () => blackHole.disk.time.value],
+            ['legacyBlackHole', (t: number) => updateLegacyBlackHoleTime(blackHole, t), (p: number) => setLegacyBlackHoleCustomTime(blackHole, p), () => blackHole.disk.time.value],
             ['galaxy', (t: number) => updateGalaxyTime(galaxy, t), (p: number) => setGalaxyCustomTime(galaxy, p), () => galaxy.galaxy.time.value],
             ['legacyRingedGasGiant', (t: number) => updateLegacyRingedGasGiantTime(ringed, t), (p: number) => setLegacyRingedGasGiantCustomTime(ringed, p), () => ringed.gasLayers.time.value],
             ['gasGiant1', (t: number) => updateGasGiantTime(gas, t), (p: number) => setGasGiantCustomTime(gas, p), () => gas.turn.value],

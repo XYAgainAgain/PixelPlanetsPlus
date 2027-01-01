@@ -1,5 +1,6 @@
 /* Free of three.js, imports included, so the link codec can share it */
 import type { ChoiceFields } from '../../share/fields'
+import { loadHole } from '../blackHole/code'
 import type { DeadChoice } from '../deadStar/choice'
 import type { DiskLookId } from '../disk/spec'
 import { EVERYONE, isDisk, type DiskRing, type HostBody, type RingSpec } from '../ring/spec'
@@ -48,7 +49,6 @@ export interface StarModel<S extends AnyStar = AnyStar, C extends AnyChoice = An
 }
 
 const models: Partial<Record<StarTypeId, StarModel>> = { star: STAR_MODEL }
-/* Throws for a dead star until loadModel resolves */
 export const modelOf = (type: StarTypeId): StarModel => {
     const model = models[type]
     if (!model) throw new Error(`loadModel comes before a ${type}.`)
@@ -56,7 +56,7 @@ export const modelOf = (type: StarTypeId): StarModel => {
 }
 /* On demand, to keep the first download small; null when there is nothing to load */
 export const loadModel = (type: PlanetTypeId): Promise<void> | null =>
-    type !== 'deadStar' || models[type] ? null : import('../deadStar/model').then(({ DEAD_MODEL }) => { models[type] = DEAD_MODEL })
+    type === 'blackHole' ? loadHole() : type !== 'deadStar' || models[type] ? null : import('../deadStar/model').then(({ DEAD_MODEL }) => { models[type] = DEAD_MODEL })
 
 export const CHOICE_KEYS = { star: 'star', deadStar: 'dead' } as const satisfies Record<StarTypeId, keyof PlanetKnobs>
 export const keptChoice = (type: StarTypeId, knobs: PlanetKnobs): AnyChoice => knobs[CHOICE_KEYS[type]] ?? modelOf(type).seeded

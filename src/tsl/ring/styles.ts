@@ -29,7 +29,7 @@ export interface StyleUniforms extends FieldUniforms {
 export interface Place {
     radius: NF
     turn: NF
-    // 0 at the inner rim, 1 at the outer, and past them through a style's pad
+    // 0 at the inner rim, 1 at the outer, and past them within a style's pad
     across: NF
     // −1 to 1 through the ring's height
     height: NF
@@ -44,6 +44,8 @@ export interface Place {
 
 export interface GlintInput {
     at: NV3
+    // null where the view is straight
+    offsetTo: ((away: NV3, pixels: NF) => NV2) | null
     across: NV3
     cell: NV2
     frag: NV2
@@ -54,28 +56,24 @@ export interface GlintInput {
     scene: SceneUniforms
 }
 
-/* `solid` and `dark` are 0–1. `packed` makes up for a style that only fills part of the ring's height. */
+/* `solid` and `dark` are 0–1. `packed` makes up for a style that fills only part of the ring's height. */
 export interface Matter { solid: NF, dark: () => NF, packed?: NF }
 export interface Style extends RingLook {
     steps: number
-    // Draws a thick ring as `steps` thin sheets, for separate pieces that a step could miss
+    // Draws a thick ring as `steps` sheets, for pieces that a step can miss
     sheeted?: boolean
     matter: (place: Place) => Matter
-    // Palette index from the darkness and the light's distance
     pick?: (dark: NF, light: NF) => NF
-    // 1 when this art pixel flashes to the brightest swatch
     glint?: (input: GlintInput) => NF
     pad?: number
 }
 
-// Fades a pattern whose cells shrink below the art pixels, where it only shimmers
 const visible = (cell: NF, blur: NF): NF => clamp(cell.div(blur).sub(0.6).mul(1.2), 0.0, 1.0)
-// Fades a ringlet or streak under 1.5 art pixels wide, whose edges crawl as the ring turns
+// The edges of a streak under 1.5 art pixels wide crawl as the ring turns
 const wideEnough = (width: NF, blur: NF): NF => clamp(width.div(blur).sub(1.0).mul(2.0), 0.0, 1.0)
 const centered = (value: NF): NF => value.sub(0.5)
 
 // COARSEST_CELL in spec.ts mirrors the largest turning cells of Classic, Bands, and Dust
-// Through a thick ring the finest layer only averages out, so it drops away
 const layered = (u: StyleUniforms, field: Field, place: Place, cell: NF, aspect: number, salt: number, octaves: number, rough: NF, coarseOnly = false): NV2 => {
     const sum = vec2(0.0).toVar()
     const total = float(0.0).toVar()
@@ -103,7 +101,6 @@ const classic = (u: StyleUniforms): Style => ({
     matter: (place) => {
         const field = createField(u, place.turn)
         const rough = layered(u, field, place, u.scale.mul(2.8), 1.0, 100, 4, mix(0.25, 0.85, u.detail)).toVar()
-        // Restores the original's contrast, which averaging the octaves evens out
         const noise = centered(rough.x).mul(1.5).add(0.5)
         const frayed = place.across.add(centered(field.around(FRAYS, 190)).mul(0.3).mul(place.across)).toVar()
         const radial = length(vec2(frayed.mul(2.0).sub(1.0), place.height))
@@ -128,7 +125,7 @@ const bands = (u: StyleUniforms): Style => ({
     steps: 4,
     matter: (place) => {
         const field = createField(u, place.turn)
-        // Each edge sits in the first 70% of its cell, so a ringlet can be as thin as 0.3 cells
+        // An edge stays in the first 70% of its cell, so a ringlet is at least 0.3 cells wide
         const ringletAt = (cell: NF, salt: number): NV2 => {
             const at = place.radius.sub(u.inner).div(cell).toVar()
             const index = floor(at).toVar()
@@ -165,7 +162,7 @@ const bands = (u: StyleUniforms): Style => ({
 })
 
 const DUST_WAVES = [11, 14] as const
-// Widths of swing, half each way; RIM_PADS.dust must cover the half
+// Widths of swing; RIM_PADS.dust must cover half of it
 const DUST_WANDER = 0.3
 
 const dust = (u: StyleUniforms): Style => ({
@@ -207,7 +204,7 @@ const KINK = 0.035
 const SWELL = 0.3
 const MIN_STRAND_PIXELS = 0.6
 
-/* Shrinks the winding until even its widest waist stays within the ring */
+/* Shrinks the winding until its widest waist stays within the ring */
 export const braidFit = (scale: number, width: number, half: number, round: number, texel: number): number => {
     const thick = Math.min(scale * 0.5 / width, 0.2)
     const climb = half / width
@@ -350,7 +347,7 @@ const ice = (u: StyleUniforms): Style => ({
             const azimBlur = max(length(vec2(tang.x.add(tang.z.mul(lean.x)), tang.y.add(tang.z.mul(lean.y)))), 0.6).mul(u.texel).toVar()
             const grainOpen = max(poleZ, 0.25).toVar()
             const grainBase = u.artTexel.mul(2.6).toVar()
-            // The height shift stays under one grain cell, so thick sheets vary without forming a dither lattice
+            // Under one grain cell, so thick sheets vary without forming a dither lattice
             const layerShift = place.height.mul(0.5).add(0.5).mul(u.round).toVar()
             const grainRadius = place.radius.add(layerShift.mul(grainBase).mul(0.75)).toVar()
             const grainRA = grainBase.div(grainOpen).toVar()
@@ -379,7 +376,6 @@ const ice = (u: StyleUniforms): Style => ({
 
         const edge = smoothstep(0.0, 0.06, place.across).mul(float(1.0).sub(smoothstep(0.90, 1.0, place.across))).toVar()
         const zoneFill = mix(0.52, 1.12, zone.x).mul(gapFactor).mul(edge).toVar()
-        // Near edge-on a thick ring packs along the sightline, so grains tint the frost more than they punch holes
         const edgeBand = float(1.0).sub(smoothstep(0.05, 0.22, poleZ)).mul(u.round).toVar()
         const wakeFill = mix(0.58, 1.25, wake)
         const grainPunch = grainVal.mul(mix(0.26, 0.08, edgeBand))
@@ -393,9 +389,9 @@ const ice = (u: StyleUniforms): Style => ({
         )
         return { solid, dark, packed: mix(1.0, 1.35, u.round).mul(mix(1.0, 1.35, edgeBand)) }
     },
-    // Swatch 0 is for glints alone, so bright frost never forms white blobs or crosses
+    // Swatch 0 is for glints alone, so bright frost never forms white blobs
     pick: (dark, light) => max(paletteIndex(light.add(dark.sub(0.5).mul(0.75))), 1.0),
-    glint: ({ at, across, cell, frag, tiled, dark, lean, rank, scene }) => {
+    glint: ({ at, offsetTo, across, cell, frag, tiled, dark, lean, rank, scene }) => {
         const flash = float(0.0).toVar()
         If(u.detail.greaterThan(0.001), () => {
             const plane = vec2(dot(at, u.along), dot(at, across)).toVar()
@@ -427,7 +423,9 @@ const ice = (u: StyleUniforms): Style => ({
             const origin = select(tile, fraction, scene.origin).toVar()
             const glintCell = floor(vec2(glintPos.x.add(0.5), float(0.5).sub(glintPos.y)).mul(scene.pixels).add(origin).add(0.5)).toVar()
             const miss = abs(glintCell.sub(select(tile, cell.add(fraction), frag))).toVar()
-            const onPixel = miss.x.lessThan(0.5).and(miss.y.lessThan(0.5))
+            const near = offsetTo?.(glintPos.sub(at), scene.pixels).toVar()
+            // Half open, so a glint between two pixels lights one
+            const onPixel = near ? near.x.greaterThanEqual(-0.5).and(near.x.lessThan(0.5)).and(near.y.greaterThanEqual(-0.5)).and(near.y.lessThan(0.5)) : miss.x.lessThan(0.5).and(miss.y.lessThan(0.5))
             If(onPixel, () => {
                 const look = field.cellOf(ring, room, 472).toVar()
                 const phi = look.x.mul(TAU)

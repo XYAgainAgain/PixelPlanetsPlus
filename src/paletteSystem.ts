@@ -1,5 +1,6 @@
 import { Color, generateColorscheme } from './palette'
 import { createRng } from './rng'
+import { holeCode } from './tsl/blackHole/code'
 import { atmosphereColorsFor } from './tsl/atmosphereSpec'
 import { randomEvaporitePalette } from './tsl/planets/evaporitePalette'
 import { fungalPalette } from './tsl/planets/fungalPalette'
@@ -116,7 +117,9 @@ const generateForType = (type: string, rng: () => number, base: readonly Color[]
         case 'Asteroid':
         case 'Legacy Asteroid':
             return groundColors(generateColorscheme(count(rng, 3, 2), range(rng, 0.3, 0.6), 0.7, rng))
-        case 'Black Hole': {
+        case 'Black Hole':
+            return holeCode().randomHoleColors(rng).map((hex) => Color.fromHex(hex))
+        case 'Legacy Black Hole': {
             const generated = generateColorscheme(count(rng, 5, 2), range(rng, 0.3, 0.5), 2, rng)
             const colors = generated.slice(0, 5).map((color, i) =>
                 color.darkened((i / 5) * 0.7).lightened((1 - i / 5) * 0.9))

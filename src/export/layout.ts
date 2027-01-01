@@ -1,6 +1,7 @@
 import { seededAsh } from '../tsl/ashSpec'
 import { airOverhang, atmosphereActive } from '../tsl/atmosphereSpec'
 import { floraOf, sproutReach } from '../tsl/planets/fungalSpec'
+import { holeCode } from '../tsl/blackHole/code'
 import { DEFAULT_PULSAR, pulsarReach } from '../tsl/pulsar/spec'
 import { FRAME_MARGIN, HOST_RADIUS, PLANET_BODY, farthest, isDisk, isRocky, outerEdge, ringFrameCells, type HostBody, type RingSpec } from '../tsl/ring/spec'
 import { NO_BUDDY, buddyRoom, placeBuddy, type BuddyPlace } from '../tsl/star/buddy'
@@ -67,7 +68,7 @@ export const starOn = ({ starType }: PlanetValues, knobs: PlanetKnobs | undefine
 
 export const hostBody = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): HostBody => {
     const on = starOn(metadata, knobs, seed)
-    return on ? on.model.body(on.star, pixels) : PLANET_BODY
+    return on ? on.model.body(on.star, pixels) : metadata.reachFrame === 'hole' ? holeCode().holeBody(holeCode().holeOf(seed, knobs)) : PLANET_BODY
 }
 
 // Planet widths, before whole-cell rounding
@@ -79,7 +80,7 @@ const ringSpan = (ring: RingSpec, pixels: number): number =>
 const typeOf = (metadata: PlanetValues): PlanetTypeId | undefined =>
     (Object.keys(PLANETS) as PlanetTypeId[]).find((type) => PLANETS[type] === metadata)
 
-/* Planet widths of air past the disc, 0 without an atmosphere */
+/* Planet widths past the disc */
 export const atmosphereOf = (metadata: PlanetValues, knobs: PlanetKnobs | undefined): number => {
     const type = typeOf(metadata)
     return type !== undefined && atmosphereActive(type, knobs) ? airOverhang(type) : 0
@@ -96,7 +97,7 @@ const scaleFor = (metadata: PlanetValues, stageAspect: number, span: number): nu
     return Math.min(requestedScale, STAGE_HEIGHT / span) * Math.min(1, stageAspect)
 }
 
-// The smallest link grid
+// The fewest Pixels
 const SMALLEST = 12
 // Fine enough that no star of a group is wider than it asks
 const FINE = 1024
@@ -113,7 +114,7 @@ export const stageShare = (metadata: PlanetValues, stageAspect: number, knobs: P
 
 /* Widths of the widest star that the stage frames */
 export const starSpan = (knobs: PlanetKnobs | undefined): number => knobs?.group ? groupFrame(knobs.group, FINE).span : 1
-/* World units, without rings or corona, which spread outward instead of shrinking the body. A group shows its whole orbit. */
+/* World units, without rings or corona, which spread outward instead of shrinking the body */
 export const liveFramingScale = (metadata: PlanetValues, stageAspect: number, knobs: PlanetKnobs | undefined, seed: number): number =>
     metadata.starType ? scaleFor(metadata, stageAspect, starSpan(knobs))
         : framingScale(metadata, stageAspect, knobs ? { ...knobs, rings: undefined } : undefined, undefined, seed)
@@ -144,6 +145,11 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs: Pl
     }
     // Even count, so the pulsar sits between the two middle cells
     if (metadata.reachFrame === 'beams') return 2 * Math.ceil(pixels * reach(knobs))
+    // A cell to spare on each side, for lines that are at least a cell wide
+    if (metadata.reachFrame === 'hole') {
+        const [host, hole] = [hostBody(metadata, pixels, knobs, seed), holeCode().holeOf(seed, knobs)]
+        return 2 * Math.ceil(Math.max(pixels * holeCode().holeReach(hole) + 1, ...ringsOf(metadata, knobs).map((ring) => Math.max(ringFrameCells(ring, pixels, host) / 2, pixels * holeCode().bentEdge(hole, ring, { ...host, pixels }) + 1))))
+    }
     const largest = Math.max(...metadata.layers.map((layer) => layer.quadScale))
     const overhang = overhangOf(metadata, knobs, seed)
     const margin = overhang ? Math.ceil(overhang * pixels) + 1 : 0
@@ -156,7 +162,6 @@ export const bodyFrameCells = (metadata: PlanetValues, pixels: number, knobs: Pl
 export const bodyFrameExtent = (metadata: PlanetValues, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number =>
     bodyFrameCells(metadata, pixels, knobs, seed) / Math.max(1, pixels)
 
-/* Before zoom: one texel per art pixel */
 export const canonicalFrameSize = (celestialType: PlanetTypeId, pixels: number, knobs: PlanetKnobs | undefined, seed: number): number =>
     bodyFrameCells(PLANETS[celestialType], pixels, knobs, seed)
 
@@ -177,7 +182,6 @@ export function createSpritesheetGrid(
     assertNonNegativeInteger('margin', margin)
 
     const rows = Math.ceil(frameCount / columns)
-    // Margin is both the outer gutter and the gap between cells
     const width = columns * cellWidth + (columns + 1) * margin
     const height = rows * cellHeight + (rows + 1) * margin
     const frames = Array.from({ length: frameCount }, (_, index): SpritesheetRect => {

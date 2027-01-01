@@ -4,7 +4,7 @@ import { bodyFrameCells, stageShare } from './layout'
 import { openingCanvas, openingZoom } from './openingZoom'
 import { loadModel } from '../tsl/star/family'
 
-beforeAll(async () => { await loadModel('deadStar') })
+beforeAll(async () => { await Promise.all([loadModel('deadStar'), loadModel('blackHole')]) })
 
 const CANVASES = [[1920, 1080], [1920, 1187], [1920, 1920], [886, 1920], [1920, 400]] as const
 

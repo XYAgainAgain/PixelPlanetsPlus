@@ -34,7 +34,7 @@ type Odds = Readonly<Record<StyleId, number>>
 const GIANT_ODDS: Odds = { classic: 5, bands: 5, ice: 4, braid: 3, dust: 2, rubble: 1, broken: 1 }
 const ICY_ODDS: Odds = { ice: 8, bands: 2, dust: 2, classic: 1, braid: 1, rubble: 1, broken: 1 }
 const ROCKY_ODDS: Odds = { rubble: 5, broken: 4, dust: 4, bands: 1, classic: 1, braid: 1, ice: 1 }
-// A White Dwarf's Disk is rolled apart, at SEED_ODDS in ../deadStar/spec.ts
+// A White Dwarf's Disk rolls apart, at SEED_ODDS in ../deadStar/spec.ts
 const DEBRIS_ODDS: Odds = { rubble: 2, broken: 1, dust: 1, bands: 0, classic: 0, braid: 0, ice: 0 }
 const MIXED_ODDS: Odds = { bands: 3, dust: 3, classic: 2, ice: 2, rubble: 2, broken: 2, braid: 2 }
 const STYLE_ODDS: Partial<Record<PlanetTypeId, Odds>> = {
@@ -45,7 +45,6 @@ const STYLE_ODDS: Partial<Record<PlanetTypeId, Odds>> = {
 const TWO_RINGS = 1 / 4
 const THREE_RINGS = 1 / 12
 const CROSSED = 1 / 6
-// Share of ringed seeds on any host but the Gas Giant
 const RINGED = 1 / 8
 const RINGED_FUNGAL = 3 / 16
 
@@ -71,7 +70,7 @@ const fitted = (ring: RingSpec): RingSpec => {
     return { ...ring, width: CURVES.width.read(width) }
 }
 
-/* `index` is the ring's place in the planet's set. A `kept` equatorial ring keeps its stored pitch. */
+/* `index` is the ring's place in the set. A `kept` equatorial ring keeps its pitch. */
 export const seededRing = (
     seed: number, index: number, palette: readonly string[], type: PlanetTypeId, kept?: Pick<RingSpec, 'equatorial' | 'pitch' | 'on' | 'shadow'>,
 ): RingSpec => {
@@ -102,18 +101,18 @@ export const seededRing = (
 
 const ringCount = (type: PlanetTypeId, seed: number): number => {
     const { ringHost = false, legacy = false }: PlanetValues = PLANETS[type]
-    if (!ringHost || legacy) return 0
+    // A hole's gas is its ring until someone adds one
+    if (!ringHost || legacy || type === 'blackHole') return 0
     const roll = createRng(deriveSeed(seed, 85)).next()
     if (type !== 'gasGiant1') return roll < (type === 'fungal' ? RINGED_FUNGAL : RINGED) ? 1 : 0
     if (!seededGiant(seed).ringed) return 0
     return Math.min(MAX_RINGS, roll < THREE_RINGS ? 3 : roll < THREE_RINGS + TWO_RINGS ? 2 : 1)
 }
 
-/* A tip near 0 shrinks such a ring to a hairline; a star model sets the Tip for its Disk */
+/* Such a ring shrinks to a hairline at a tip near 0; a star model sets the Tip for its Disk */
 export const ridesEquator = (type: PlanetTypeId, rings: readonly RingSpec[]): boolean =>
     rings.some((ring) => ring.equatorial && !isBodysDisk(type, ring))
 
-/* The seed's Disk, whether or not the seed puts one on */
 export const standingDisk = (type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice, look?: DiskLookId): DiskRing =>
     isStarType(type) ? modelOf(type).disk(seed, choice, look) : seededDisk(seed, { colors: seededRingColors(seed, palette), ...(look && { look }) })
 
@@ -129,7 +128,7 @@ export const followStarRings = (type: StarTypeId, seed: number, from: Worn, to: 
     const [before, after] = [from, to].map(({ palette, choice }) => model.rings(seed, palette, choice)[0])
     const own = rings.find((ring) => !touched(ring) && !locked(ring) && isSeedsRing(ring, type, seed, from.palette, from.choice, tip))
     const others = rings.filter((ring) => ring !== own)
-    // Rings from one seed can overlap, but a Disk fits around any; `rerolled` in ../../main.ts mirrors this
+    // Rings from one seed can overlap, but a Disk fits around any. Mirrors `rerolled` in ../../main.ts.
     const coming = after && (isDisk(after) ? !others.some(isDisk) : !others.length || rings[0] === own) ? after : undefined
     const stays = own && coming && isDisk(own) === isDisk(coming)
     const instead = stays ? isDisk(own) ? own : { ...own, colors: coming.colors } : coming
@@ -143,7 +142,7 @@ export const followStarRings = (type: StarTypeId, seed: number, from: Worn, to: 
     return sameRing(followed, disk) ? next : next.map((ring) => ring === disk ? followed : ring)
 }
 
-/* Inside out. Legacy types get none, so they open as their originals. */
+/* Inside out. Legacy types open as their originals, with none. */
 export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice): readonly RingSpec[] => {
     if (isStarType(type)) return modelOf(type).rings(seed, palette, choice)
     const count = ringCount(type, seed)
@@ -174,7 +173,6 @@ export const seededRings = (type: PlanetTypeId, seed: number, palette: readonly 
 
 // One icy, one not: all that seededRing reads from a palette besides colors
 const EITHER_SHAPE = [['#00aaff'], ['#ff8800']] as const
-/* What the seed's rings can look like after palette edits */
 export const seedsRingSets = (type: PlanetTypeId, seed: number, palette: readonly string[], choice?: AnyChoice): readonly (readonly RingSpec[])[] => {
     const colors = seededRingColors(seed, palette)
     return EITHER_SHAPE.map((rolledFrom) => seededRings(type, seed, rolledFrom, choice).map((ring) => isDisk(ring) ? ring : { ...ring, colors }))

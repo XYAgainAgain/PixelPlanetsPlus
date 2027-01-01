@@ -15,7 +15,6 @@ interface PendingTouch {
     readonly kind: 'spin' | 'light'
     readonly lightId: number | null
     moved: boolean
-    /* Moves a spin replays once the touch proves to be a drag */
     readonly path: { readonly x: number, readonly y: number, readonly timeStamp: number }[]
 }
 
@@ -25,11 +24,10 @@ export interface StageGestureHost {
     readonly uvAt: (point: ClientPoint) => Uv | null
     /* False while the canvas shows the previous planet */
     readonly canDrag?: () => boolean
-    /* Runs at each press that can turn the body, and says how many CSS px a mouse has to move first */
+    /* CSS px that a mouse has to move before it turns the body */
     readonly grab?: (uv: Uv, touch: boolean) => number
     /* Degrees, as on screen */
     readonly pose: () => { tilt: number, tip: number }
-    /* While true, a drag only spins the planet */
     readonly poseHeld: () => boolean
     readonly turnsAsDisc: () => boolean
     readonly tipLimits: () => readonly [number, number]
@@ -49,7 +47,7 @@ export interface StageGestureHost {
     readonly moveLight: (id: number, uv: Uv) => void
     readonly showDragged: (id: number | null) => void
     readonly commit: () => void
-    /* On a star, the taps may miss the disc. Each first tap runs `tap`. */
+    /* Each first tap runs it; on a star, taps may miss the disc */
     readonly tap?: (uv: Uv, touch: boolean) => void
     readonly doubleTap?: (uv: Uv) => void
     readonly pinchZoom?: (factor: number) => void
@@ -63,7 +61,7 @@ export interface StageGestures {
     readonly advance: (dt: number) => void
     /* Body radii/s, y down */
     readonly pace: () => Pace
-    /* Phase units/s of a hand on the body, held between its moves until it stops */
+    /* Phase units/s of a hand on the body */
     readonly turnPace: () => number
     /* Ends a coast, ease included, without writing the pose */
     readonly stopSpin: () => void
@@ -79,7 +77,7 @@ const SPIN_REST = 0.02
 const PHASE_REST = 0.003
 // Quad widths; a longer turn in one step could pass the pole and flip the pose
 const MAX_COAST_STEP = 0.04
-// Quad widths from the center; a point past the rim reads as the rim
+// Quad widths from the center
 const COAST_REACH = 0.3
 // Quad widths from the center; inside it a straight pass reads as up to half a turn
 const DISC_HUB = 0.05
@@ -90,11 +88,11 @@ const MIN_PINCH_SPAN = 10
 // From lift to lift, in ms and CSS px
 const TAP_MS = 350
 const TAP_PX = 28
-// Seconds from the end of a turn to whole degrees
+// s from the end of a turn to whole degrees
 const SETTLE = 0.5
-// Seconds without a move until a held body counts as still
+// s without a move until a held body counts as still
 const PARKED = 0.11
-// Seconds that a hand's pace holds past its last move: at least this, and longer where its moves come farther apart
+// s that a hand's pace holds past its last move, or longer where its moves come farther apart
 const BETWEEN_MOVES = 0.04
 // Body radii/s
 const FASTEST_PACE = 10.5
@@ -110,6 +108,8 @@ const blendPace = (before: Pace, [x, y]: Pace): Pace => {
     const fit = FASTEST_PACE / Math.max(FASTEST_PACE, Math.hypot(x, y))
     return before === STILL ? [x * fit, y * fit] : [(before[0] + x * fit) / 2, (before[1] + y * fit) / 2]
 }
+
+const turnsOver = ({ star, byPivot }: PlanetRuntime): boolean => star !== undefined || byPivot === true
 
 const grabs = (planet: PlanetRuntime, uv: Uv): boolean =>
     planet.star !== undefined || (planet.solid?.covers(uv.x, uv.y) ?? isOnPlanetDisc(uv))
@@ -139,7 +139,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     let lastScreen: ScreenPoint = { x: 0, y: 0 }
     // For a body that only spins; momentum is in phase units/s
     const phaseFlick = createFlick()
-    // In phase units, for turnPace
+    // Phase units
     const turnFlick = createFlick()
     let moveGap = 0
     let momentum = 0
@@ -148,19 +148,17 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
     // For a body that also tips; spin is in quad widths/s
     const poseFlick = createFlick()
     let spin: readonly [number, number] = [0, 0]
-    // 1 when the body starts to settle, 0 once it rests
+    // 1 → 0 as the body settles
     let settling = 0
     // The pose the last turn left, so a coast can tell when something else moved it
     let turnedPose = { tilt: 0, tip: 0 }
     let lastUv: Uv = { x: 0.5, y: 0.5 }
     let handPace = STILL
-    // Seconds, on the events' clock
+    // s, on the events' clock
     let movedAt = 0
-    // Seconds of frames since the hand last moved the body
+    // s of frames since the hand last moved the body
     let parked = 0
-    // Where the press began, until it moves past the slop
     let pressed: ScreenPoint | null = null
-    // CSS px that a mouse still has to move before it turns anything
     let sticky = 0
     let tapped: (ScreenPoint & { readonly time: number }) | null = null
     const touches = new Map<number, { x: number, y: number }>()
@@ -208,10 +206,10 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         const planet = host.planet()
         const perTurn = planet.phasePerTurn?.() ?? 1
         if (spinsOnly()) {
-            // Crossing the pole jumps the phase half a turn in one step, so a star takes its rate from the throw.
-            if (thrown() && momentum === 0 && !planet.solid) momentum = planet.star ? turnPosed(planet, { x: 0, y: 0 }, { x: spin[0], y: spin[1] }) ?? 0 : turnRate
+            // Crossing the pole jumps the phase half a turn in one step, so a body that turns over takes its rate from the throw.
+            if (thrown() && momentum === 0 && !planet.solid) momentum = turnsOver(planet) ? turnPosed(planet, { x: 0, y: 0 }, { x: spin[0], y: spin[1] }) ?? 0 : turnRate
             spin = [0, 0]
-        } else if (!planet.solid && !planet.star) spin = slideAtLimit(host.pose(), spin, host.tipLimits())
+        } else if (!planet.solid && !turnsOver(planet)) spin = slideAtLimit(host.pose(), spin, host.tipLimits())
         if (Math.abs(momentum) < PHASE_REST * perTurn) momentum = 0
         if (Math.hypot(...spin) < SPIN_REST) spin = [0, 0]
     }
@@ -271,7 +269,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         if (wasSpin) host.rest()
     }
 
-    /* Returns the phase that goes with the new pose; null on a body without a pose to turn */
+    /* The phase that goes with the new pose; null on a body without one */
     const turnPosed = (planet: PlanetRuntime, from: Uv, to: Uv): number | null => {
         const perTurn = planet.phasePerTurn?.()
         if (perTurn === undefined || !planet.spinPhase) return null
@@ -281,7 +279,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         const radius = surfaceRadius(planet, perTurn)
         const [dx, dy] = [to.x - from.x, to.y - from.y]
         const { spin: turn, ...next } = held ? { ...shown, spin: axisSpin(shown, dx, dy, radius) }
-            : planet.star ? turnOver(shown, dx, dy, bodyRadius(planet)) : trackball(shown, dx, dy, host.tipLimits(), radius)
+            : turnsOver(planet) ? turnOver(shown, dx, dy, bodyRadius(planet)) : trackball(shown, dx, dy, host.tipLimits(), radius)
         const dPhase = planet.spinPhase(from, to, shown, next, turn)
         if (!held) host.setPose(next)
         turnedPose = next
@@ -305,7 +303,7 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
         for (let step = 0; step < steps; step += 1) {
             trimSpeeds()
             const [dx, dy] = [spin[0] * dt / steps, spin[1] * dt / steps]
-            if (!thrown() || (!planet.star && entersPole(planet, dx, dy))) {
+            if (!thrown() || (!turnsOver(planet) && entersPole(planet, dx, dy))) {
                 spin = [0, 0]
                 break
             }
@@ -480,7 +478,6 @@ export const setupStageGestures = (host: StageGestureHost): StageGestures => {
             return
         }
         if (sticky && Math.hypot(e.clientX - lastScreen.x, e.clientY - lastScreen.y) < sticky) return
-        // Past the slop it is a turn, so its release is no tap
         if (sticky) pressed = tapped = null
         sticky = 0
         applySpinStep(lastScreen, { x: e.clientX, y: e.clientY }, e.timeStamp / 1000)
