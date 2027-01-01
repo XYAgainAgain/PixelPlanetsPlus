@@ -19,7 +19,7 @@ const nextTasks = () => new Promise((resolve) => { setTimeout(resolve, 20) })
 const createRenderer = (build: (name: string) => Promise<void>) => ({
     outputColorSpace: THREE.SRGBColorSpace, depth: true, stencil: false, autoClear: true, backend: { generateMipmaps: () => {} },
     hasInitialized: () => true, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: () => {},
-    getClearColor: () => {}, getClearAlpha: () => 1, setClearColor: () => {}, render: () => {},
+    getClearColor: () => {}, getClearAlpha: () => 1, setClearColor: () => {}, render: () => {}, copyTextureToTexture: vi.fn(),
     compileAsync: vi.fn((object: THREE.Object3D) => {
         const mesh = (object instanceof THREE.Scene ? object.children[0] : object) as THREE.Mesh<THREE.BufferGeometry, THREE.Material>
         return build(mesh.material.name)
@@ -138,12 +138,12 @@ it('builds a hinted star far away before anything else that waits, and drops the
     expect(built.filter((name) => name === 'ball marble null')).toHaveLength(1)
 })
 
-it('keeps the saved picture through a load, even when the only star from it goes live meanwhile', async () => {
+it('keeps the saved picture through a load, and only its coronas after it', async () => {
     const saved = picture()
     let release = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
     const unsaved: AnyStar = { ...entry, look: { first: 'taffy', second: null, mix: 0 } }
-    const { field } = createField(async (name) => { if (name === 'far ball taffy null') await held }, [entry, unsaved, entry], { saved })
+    const { field, renderer } = createField(async (name) => { if (name === 'far ball taffy null') await held }, [entry, unsaved, entry], { saved })
     const shown = vi.fn()
     const load = field.load(camera, scene, shown)
     await vi.waitFor(() => { expect(shown).toHaveBeenCalledWith(2) })
@@ -152,6 +152,49 @@ it('keeps the saved picture through a load, even when the only star from it goes
     expect(saved.image.close).not.toHaveBeenCalled()
     release()
     await load
+    await nextTasks()
     expect(shown).toHaveBeenCalledTimes(3)
+    expect(renderer.copyTextureToTexture).toHaveBeenCalledTimes(1)
+    expect(saved.image.close).toHaveBeenCalledTimes(1)
+})
+
+it('uses the geometry of a ball that was thrown away again', async () => {
+    const { wardrobe } = createField(async () => {}).field
+    const { ball } = wardrobe.partsOf(entry)
+    if (!ball) throw new Error('No ball')
+    // One more than it keeps
+    const wear = () => Promise.all(Array.from({ length: 4 }, () => wardrobe.take('ball', ball)))
+    const first = await wear()
+    first.forEach(wardrobe.give)
+    expect(wardrobe.spares()).toBe(3)
+    const second = await wear()
+    expect(new Set([...first, ...second].map(({ meshes }) => meshes[0]?.geometry)).size).toBe(4)
+})
+
+it('gives a star its one look when the ball for two looks that it borrows fails', async () => {
+    const pair: AnyStar = { ...entry, look: { first: 'marble', second: 'taffy', mix: 0.3 } }
+    const refuse = async (name: string) => { if (name === 'ball marble taffy') throw new Error('Refused') }
+    const { field } = createField(refuse, [pair, entry])
+    await field.load(camera, scene)
+    await expect(field.focus(1)).resolves.toBe(true)
+    await expect(field.focus(0)).resolves.toBe(false)
+    const other = createField(refuse, [pair, entry]).field
+    await other.load(camera, scene)
+    await expect(other.warm()).resolves.toEqual([0])
+})
+
+it('goes on with the whole saved picture when its coronas cannot be copied', async () => {
+    const saved = picture()
+    const { field, renderer } = createField(async () => {}, 2, { saved })
+    renderer.copyTextureToTexture.mockImplementation(() => { throw new Error('No copy') })
+    await expect(field.load(camera, scene)).resolves.toEqual([])
+    await field.far.enliven(0, () => false)
+    field.far.refresh()
+    await nextTasks()
+    expect(renderer.copyTextureToTexture).toHaveBeenCalledTimes(1)
     expect(saved.image.close).not.toHaveBeenCalled()
+    await field.far.enliven(1, () => false)
+    field.far.refresh()
+    await nextTasks()
+    expect(saved.image.close).toHaveBeenCalledTimes(1)
 })

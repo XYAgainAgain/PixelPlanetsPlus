@@ -27,6 +27,13 @@ export declare const edgeBound: (star: { readonly tide?: Tide | null, readonly o
 
 /* A corona is lower over the point. `steps` is the y of tideAt(). x: its height over the round side's. y: 0–1 nearness. Both rest when the point faces the viewer. */
 export declare const thinned: (tide: Pick<Tide, 'point'>, steps: Node<'float'>) => Node<'vec2'>
+export interface BandTide {
+    readonly point: Tide['point']
+    /* tideEdge() and thinned() toward a unit vector */
+    readonly edge: (way: Node<'vec2'>) => Node<'float'>
+    readonly thin: (way: Node<'vec2'>) => Node<'vec2'>
+}
+export declare const bandTide: (tide: Drawn) => BandTide
 /* A glow over the point, painted where it outshines `out`. A star that always shows one side to its partner needs it, because the corona's noise can leave the point bare for good. */
 export declare const pointBand: (
     /* `h` and `reach` as in CoronaPlace and CoronaKnobs, `near` from thinned(), and `at` the place's `drifted` */

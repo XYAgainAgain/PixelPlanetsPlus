@@ -20,6 +20,9 @@ export interface Parts {
     readonly pulsar?: { readonly key: string } | null
 }
 export declare const partsOf: (entry: AnyStar) => Parts
+/* partsOf() for stars that share a wardrobe. A star with one look gets a ball for two looks where another of `entries` needs that ball anyway.
+   It never gets one whose key is in `failed`, which may grow. */
+export declare const sharedPartsOf: (entries: readonly AnyStar[], failed?: ReadonlySet<string>) => (entry: AnyStar) => Parts
 /* Whether a corona skips its saved picture, so that its live shader builds during load() */
 export declare const startsLive: (corona: CoronaPart | null | undefined) => boolean
 /* Whether a live far corona would show nothing that the saved one doesn't */

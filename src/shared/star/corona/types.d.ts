@@ -1,5 +1,5 @@
 import type { Node, UniformNode, Vector2, Vector3, Vector4 } from 'three/webgpu'
-import type { Tide } from '../tide.js'
+import type { BandTide } from '../tide.js'
 import type { CoronaTone } from './tones.js'
 
 type Scalar = Node<'float'>
@@ -28,8 +28,8 @@ export interface CoronaStar {
     tilt?: Live
     /* 1 ÷ the eye's distance in star radii, under 1. Without it, the eye is infinitely far. */
     near?: Live
-    /* The teardrop of a star with a close partner. A star without one pays nothing for it. */
-    tide?: Pick<Tide, 'point' | 'lobe'> | null
+    /* The teardrop of a star with a close partner, from bandTide(). A star without one pays nothing for it. */
+    tide?: BandTide | null
 }
 
 export interface CoronaKnobs {

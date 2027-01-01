@@ -169,11 +169,7 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
         known?.then((kept) => { after(() => { baker.after(() => { kept?.image.close() }) }) })
         known = null
     }
-    const letGo = () => {
-        if (!known || loading || stars.some(({ made }) => made?.rim?.saved || made?.was)) return
-        baker.tidy(true)
-        release()
-    }
+    const letGo = () => { if (!loading && baker.tidy(stars.some(({ made }) => made?.rim?.saved || made?.was))) release() }
     const picture = async ({ entry, layer }) => {
         const parts = partsOf(entry)
         const kept = await known
@@ -202,7 +198,7 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
                 if (made) {
                     baker.drawGround(made, star.entry, star.layer)
                     // Keeps only whether there is a ground, because tidy() disposes of what draws it
-                    Object.assign(star, { made: { ...made, ground: Boolean(made.ground) }, baked: null, shown: 1 })
+                    Object.assign(star, { made: { ...made, ground: Boolean(made.ground), rim: made.rim ?? star.made?.rim }, baked: null, shown: 1 })
                     if (!made.whole) lost.push(star.layer)
                 }
                 drawn.push(star.layer)
@@ -215,7 +211,6 @@ export const createFarStars = (THREE, renderer, entries, saved = null) => {
                     if (stopped()) return lost
                 }
             }
-            baker.tidy(false)
             loading = false
             letGo()
             return lost

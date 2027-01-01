@@ -8,13 +8,14 @@ export const make = (THREE, part, looks, shape) => {
     const d = createDeadUniforms(looks)
     const [cover, bright, solid] = [uniform(1), uniform(1), uniform(1)]
     const meshes = []
-    let fit = null
+    let [fit, drop] = [null, null]
     if (part.ball) {
         const balls = shape('balls', () => createBalls(THREE))
         const geometry = balls.geometry()
         const { position, direction } = createSight(null, d.eye, vec3(1.0))
         meshes.push(solidBall(THREE, geometry, position, Fn(() => deadSurface(direction(), d).color)(), solid))
         fit = (across, away) => { balls.fit(geometry, across, away) }
+        drop = () => { balls.giveBack(geometry) }
     }
     if (looks.glow) {
         const { position, color } = deadGlow(d)
@@ -30,5 +31,6 @@ export const make = (THREE, part, looks, shape) => {
             bright.value = light
             solid.value = solidOf(share, light)
         },
+        drop,
     }
 }

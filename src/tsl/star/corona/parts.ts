@@ -3,7 +3,7 @@ import { Fn, If, float, floor, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { createBand as createShared, createBandGeometry } from '../../../shared/star/corona/band.js'
 import type { CoronaKnobs, CoronaPlace, CoronaStar, CoronaStyle, Painter } from '../../../shared/star/corona/types.js'
 import { HOT, type CoronaTone } from '../../../shared/star/corona/tones.js'
-import { pointBand } from '../../../shared/star/tide.js'
+import { bandTide, pointBand } from '../../../shared/star/tide.js'
 import type { NF, NV4 } from '../../common'
 import { paletteAt } from '../../ring/common'
 import { artPixel, artRank } from '../shape'
@@ -18,7 +18,7 @@ export type Style<Out> = (...args: Parameters<CoronaStyle>) => Painter<Out, Plac
 
 const starOf = (u: StarShared): CoronaStar => ({
     seed: u.salt, time: { get value() { return u.phase.value * u.churns.value } }, samples: u.pixels, outline: u.outline, squash: u.squash,
-    tilt: u.tilt, tip: u.tip, turn: u.turn, grip: u.grip, tide: u.tide,
+    tilt: u.tilt, tip: u.tip, turn: u.turn, grip: u.grip, tide: u.tide && bandTide(u.tide),
 })
 
 /* `from` and `to` are star radii above the edge; a null `from` is just under the disc's edge, and a null `to` is the full reach. `points` glows over a teardrop's point. */

@@ -35,6 +35,9 @@ export const thinned = ({ point }, steps) => {
     return vec2(float(1.0).sub(near.mul(0.45)), near)
 }
 
+/* band.js gets these through its star, so that importing it doesn't load this file */
+export const bandTide = (tide) => ({ point: tide.point, edge: (way) => tideEdge(tide, way), thin: (way) => thinned(tide, tideAt(tide, way).y) })
+
 const luma = (color) => dot(color.xyz, vec3(0.3, 0.6, 0.1)).mul(color.w)
 export const pointBand = ({ h, reach, near, at, seed }, out, paint) => {
     If(near.greaterThan(0.0).and(h.greaterThan(0.0)), () => {

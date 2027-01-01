@@ -1,5 +1,6 @@
-import type { BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, UniformNode } from 'three/webgpu'
+import type { InstancedBufferGeometry, UniformNode } from 'three/webgpu'
 import type { Point, ProminenceKnobs } from './growth.js'
+import type { PieceClasses } from './pieces.js'
 
 export declare const MOST_LAUNCHED: number
 
@@ -22,14 +23,6 @@ export interface FireKnobs {
 }
 export declare const createFireKnobs: () => FireKnobs
 
-/* From the host's three.js */
-export interface FireClasses {
-    BufferAttribute: typeof BufferAttribute
-    InstancedBufferAttribute: typeof InstancedBufferAttribute
-    InstancedBufferGeometry: typeof InstancedBufferGeometry
-    InstancedInterleavedBuffer: typeof InstancedInterleavedBuffer
-    InterleavedBufferAttribute: typeof InterleavedBufferAttribute
-}
 interface Rgb { readonly x: number, readonly y: number, readonly z: number }
 
 /* One star's flames, arches, ribbons, and eruptions */
@@ -60,4 +53,4 @@ export interface Fire {
     launchHold: (clocks: readonly number[], fades?: readonly number[]) => number
     pieces: () => number
 }
-export declare const createFire: (three: FireClasses, knobs: FireKnobs) => Fire
+export declare const createFire: (three: PieceClasses, knobs: FireKnobs) => Fire

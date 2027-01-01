@@ -4,8 +4,9 @@ import type { ThreeModule } from './star.js'
 /* From a mesh's y-up to the star's y-down, and back */
 export declare const FLIP: Node<'vec3'>
 export interface Balls {
-    /* A new geometry over the shared buffers. fit() has to run before it draws. Don't dispose of it, because the buffers would go with it. */
+    /* A geometry over the shared buffers. fit() has to run before it draws. End its use with giveBack(), not dispose(), because the buffers would go with it. */
     geometry: () => BufferGeometry
+    giveBack: (geometry: BufferGeometry) => void
     /* Picks the facets for a ball `across` pixels wide, with the eye `away` of its radii from its center. A round star's edge is then at most 0.25 pixels off, or twice that near the view's corners,
        until `across` × `away`² ÷ (`away`² − 1) passes 6,600 and there are no more facets. A star with an `outline`, 0 by default, gets more of them. */
     fit: (geometry: BufferGeometry, across: number, away: number, outline?: number) => void

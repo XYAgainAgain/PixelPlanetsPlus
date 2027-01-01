@@ -1,23 +1,15 @@
-import { If, abs, attribute, float, max, min, mix, select, smoothstep, vec2 } from 'three/tsl'
+import { If, abs, float, max, min, mix, select, smoothstep, vec2 } from 'three/tsl'
 import { LAP, flowNoise } from './parts.js'
+import { SQUARE, STRIDE, createPieces, readPiece } from './pieces.js'
 import { KNOT } from './shapes.js'
 
 // 36 ribbons of 27 and 13 eruptions of 204 need 3,624
 const MOST_PIECES = 4096
-// Floats per piece: seven groups of four
-const STRIDE = 28
 // Keeps a rope's texture clear of the noise's wrap at 0
 const LEAD = 2
-const NAMES = ['ropeFrom', 'ropeTo', 'ropeEnds', 'ropeLook', 'ropeRoot', 'ropeBefore', 'ropeAfter']
 
-export const createRopeGeometry = ({ BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute }) => {
-    const geometry = new InstancedBufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]), 3))
-    geometry.setIndex([0, 2, 1, 1, 2, 3])
-    // Not marked dynamic: three.js uploads a dynamic buffer whole on every draw that adds no range
-    const data = new InstancedInterleavedBuffer(new Float32Array(MOST_PIECES * STRIDE), STRIDE)
-    NAMES.forEach((name, i) => { geometry.setAttribute(name, new InterleavedBufferAttribute(data, 4, i * 4)) })
-    geometry.instanceCount = 0
+export const createRopeGeometry = (three) => {
+    const { geometry, floats: out, send } = createPieces(three, MOST_PIECES, ...SQUARE)
     let count = 0
     return {
         geometry,
@@ -25,7 +17,6 @@ export const createRopeGeometry = ({ BufferAttribute, InstancedBufferGeometry, I
         add: ({ knots, count: many, root, salt, glow, tear, steady, low }) => {
             // All or nothing, so a full buffer never leaves half an arch
             if (count + many - 1 > MOST_PIECES) return
-            const out = data.array
             const last = (many - 1) * KNOT
             let along = 0
             for (let p = 0; p < last; p += KNOT) {
@@ -60,19 +51,13 @@ export const createRopeGeometry = ({ BufferAttribute, InstancedBufferGeometry, I
                 count += 1
             }
         },
-        send: (first = 0) => {
-            geometry.instanceCount = count
-            if (count <= first) return
-            // Ranges add up until the next draw, so two calls before one both arrive
-            data.addUpdateRange(first * STRIDE, (count - first) * STRIDE)
-            data.needsUpdate = true
-        },
+        send: (first = 0) => { send(count, first) },
         pieces: () => count,
     }
 }
 
 export const readRope = () => {
-    const [from, to, ends, look, root, before, after] = NAMES.map((name) => attribute(name, 'vec4'))
+    const [from, to, ends, look, root, before, after] = readPiece()
     return { from, to, ends, look, root, before, after }
 }
 

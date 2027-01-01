@@ -31,11 +31,13 @@ export interface Moment {
     /* Pixels per star radius at distance 1 */
     readonly focal: number
 }
-/* What each kind's file exports. `shape` makes what all pieces share, once per name, and `drop` frees what is a piece's alone. */
+/* What each kind's file exports. `shape` makes what all pieces share, once per name, and `drop` lets go of what is a piece's alone. */
 export type Make<Part, Looks> = (THREE: ThreeModule, part: Part, looks: Looks, shape: <Shape extends { dispose: () => void }>(name: string, make: () => Shape) => Shape) => Pick<Piece, 'meshes' | 'write'> & { readonly drop?: () => void }
 type Kind = 'ball' | 'corona' | 'fire' | 'dead'
 export interface Wardrobe {
-    /* `part` is the one of this kind from partsOf(). The piece is the caller's until give(). */
+    /* After a part fails, a star that only borrowed it gets another one here */
+    partsOf: (entry: AnyStar) => Parts
+    /* `part` is the one of this kind from this wardrobe's partsOf(). The piece is the caller's until give(). */
     take: <K extends Kind>(kind: K, part: NonNullable<Parts[K]>) => Promise<Piece>
     give: (piece: Piece) => void
     /* Has a spare one built by `build`, for the next take(), which waits for it. It rejects when `build` does.
@@ -48,5 +50,5 @@ export interface Wardrobe {
     /* Pieces that stars still wear go when they come back, and a shader that is still being built keeps what it needs until it is done */
     dispose: () => void
 }
-/* Keeps up to `spares` unworn pieces per key, 3 by default */
-export declare const createWardrobe: (THREE: ThreeModule, options?: { readonly spares?: number }) => Wardrobe
+/* Keeps up to `spares` unworn pieces per key, 3 by default. `entries` are the stars that will share it; see sharedPartsOf(). */
+export declare const createWardrobe: (THREE: ThreeModule, options?: { readonly spares?: number, readonly entries?: readonly AnyStar[] }) => Wardrobe

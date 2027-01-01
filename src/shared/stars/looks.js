@@ -57,6 +57,17 @@ export const partsOf = (entry) => {
         fire: !without('Prominences') && corona?.activity > 0 ? { key: 'fire' } : null,
     }
 }
+/* Of several balls that a star with one look can borrow, it gets the one that the most stars can */
+export const sharedPartsOf = (entries, failed = new Set()) => {
+    const balls = entries.map((entry) => partsOf(entry).ball).filter(Boolean)
+    const pairs = balls.filter(({ first, second }) => second && ![first, second].includes('cloudDeck'))
+    const borrowers = ({ first, second }) => balls.filter((ball) => !ball.second && [first, second].includes(ball.first)).length
+    const pairFor = (look) => pairs.filter(({ first, second, key }) => !failed.has(key) && [first, second].includes(look)).sort((a, b) => borrowers(b) - borrowers(a))[0]
+    return (entry) => {
+        const parts = partsOf(entry)
+        return parts.ball && !parts.ball.second ? { ...parts, ball: pairFor(parts.ball.first) ?? parts.ball } : parts
+    }
+}
 // A corona with a few big arms would visibly jump when a live one replaces its saved picture from another side
 const ONE_SIDED = ['wind']
 export const startsLive = (corona) => ONE_SIDED.includes(corona?.style)

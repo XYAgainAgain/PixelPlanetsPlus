@@ -1,12 +1,13 @@
-import type { BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Node } from 'three/webgpu'
+import type { InstancedBufferGeometry, Node } from 'three/webgpu'
 import type { FireKnobs } from './fire.js'
+import type { PieceClasses } from './pieces.js'
 import type { Emit } from './shapes.js'
 
 type Scalar = Node<'float'>
 type V4 = Node<'vec4'>
 
 /* Each instance is one straight piece, on a quad with corners from (0, 0) to (1, 1) */
-export declare const createRopeGeometry: (three: { BufferAttribute: typeof BufferAttribute, InstancedBufferGeometry: typeof InstancedBufferGeometry, InstancedInterleavedBuffer: typeof InstancedInterleavedBuffer, InterleavedBufferAttribute: typeof InterleavedBufferAttribute }) => {
+export declare const createRopeGeometry: (three: PieceClasses) => {
     geometry: InstancedBufferGeometry
     /* Keeps the first `kept` pieces */
     clear: (kept?: number) => void

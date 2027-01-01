@@ -21,3 +21,7 @@ it('starts the far stars without a file that only near stars or live bakes need'
         'stars/saved.js', 'stars/size.js', 'stars/star.js', 'stars/turn.js', 'stars/wardrobe.js',
     ])
 })
+
+it('bakes the corona of a round star without the files of a stretched one', () => {
+    expect([...withImports('stars/bakeCorona.js')].filter((file) => /tide|roche/.test(file))).toEqual([])
+})

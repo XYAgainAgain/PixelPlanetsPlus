@@ -40,7 +40,8 @@ const toward = (from, to, step) => (from < to ? Math.min(to, from + step) : Math
 export const createStarField = (THREE, renderer, stars, { target = null, order = 0, saved = null } = {}) => {
     const layered = () => Object.assign(new THREE.Group(), { renderOrder: order })
     const group = layered()
-    const wardrobe = createWardrobe(THREE)
+    // Not on WebGL2, where a borrowed ball costs up to 11% of a frame
+    const wardrobe = createWardrobe(THREE, { entries: renderer.backend?.gl ? [] : stars.map(({ entry }) => entry) })
     const far = createFarStars(THREE, renderer, stars.map(({ entry }) => entry), saved)
     group.add(far.group)
     far.group.renderOrder = order
@@ -202,25 +203,31 @@ export const createStarField = (THREE, renderer, stars, { target = null, order =
         await stocking
         for (let [i] = far.still(true); !gone && i !== undefined; [i] = far.still(true)) await enliven(i, { atOnce: true })
         const lost = new Set(still)
-        const wearers = new Map()
+        const [wearers, waiting] = [new Map(), []]
+        const wear = (i, kind, part) => {
+            if (!wearers.has(part.key)) {
+                wearers.set(part.key, { kind, part, who: [] })
+                waiting.push(wearers.get(part.key))
+            }
+            wearers.get(part.key).who.push(i)
+        }
         for (const i of bySize(host.camera)) {
             if (!isLit(all[i])) continue
-            for (const [kind, part] of Object.entries(partsOf(all[i].entry))) {
-                if (!part || kind === 'pulsar') continue
-                if (wearers.has(part.key)) wearers.get(part.key).who.push(i)
-                else wearers.set(part.key, { kind, part, who: [i] })
-            }
+            for (const [kind, part] of Object.entries(wardrobe.partsOf(all[i].entry))) if (part && kind !== 'pulsar') wear(i, kind, part)
         }
         const make = async ({ kind, part, who }) => {
             try {
                 await wardrobe.stock(kind, part, (piece) => (gone ? null : wardrobe.compile(piece, host)))
             } catch (error) {
                 if (gone) return
-                who.forEach((i) => lost.add(i))
+                for (const i of who) {
+                    const other = wardrobe.partsOf(all[i].entry)[kind]
+                    if (other.key === part.key) lost.add(i)
+                    else wear(i, kind, other)
+                }
                 console.error(error)
             }
         }
-        const waiting = [...wearers.values()]
         const work = async () => { while (waiting.length && !gone) await make(waiting.shift()) }
         await Promise.all(Array.from({ length: Math.min(atOnce, waiting.length) }, work))
         return gone ? [] : [...lost]

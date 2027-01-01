@@ -1,5 +1,5 @@
 import { compileFor } from './compile.js'
-import { loadBall, loadCorona, loadDead } from './looks.js'
+import { loadBall, loadCorona, loadDead, sharedPartsOf } from './looks.js'
 import { createPending } from './pending.js'
 
 // Ball, corona behind, prominences, and corona in front
@@ -14,13 +14,15 @@ const FILES = {
 }
 
 /* Everything that tells two stars apart is a uniform, so a piece fits any star with the same key */
-export const createWardrobe = (THREE, { spares = SPARES } = {}) => {
+export const createWardrobe = (THREE, { spares = SPARES, entries = [] } = {}) => {
     const shapes = {}
     const shape = (name, make) => shapes[name] ??= make()
     const spare = []
     const stocking = new Map()
+    // Keys that didn't load or build, which no star borrows from then on
+    const failed = new Set()
     const drop = ({ meshes, drop: dropped }) => {
-        for (const mesh of meshes) mesh.material.dispose()
+        for (const material of new Set(meshes.map(({ material }) => material))) material.dispose()
         dropped?.()
     }
     let closed = false
@@ -38,7 +40,11 @@ export const createWardrobe = (THREE, { spares = SPARES } = {}) => {
         // One that is on its way comes sooner than another one would. If it fails, this one tells the star.
         await stocking.get(part.key)?.catch(() => {})
         const at = spare.findLastIndex(({ key }) => key === part.key)
-        return at >= 0 ? spare.splice(at, 1)[0] : track(fresh(kind, part))
+        if (at >= 0) return spare.splice(at, 1)[0]
+        try { return await track(fresh(kind, part)) } catch (error) {
+            failed.add(part.key)
+            throw error
+        }
     }
     const give = (piece) => {
         for (const mesh of piece.meshes) mesh.removeFromParent()
@@ -47,6 +53,7 @@ export const createWardrobe = (THREE, { spares = SPARES } = {}) => {
         else drop(piece)
     }
     return {
+        partsOf: sharedPartsOf(entries, failed),
         take,
         give,
         stock: (kind, part, build) => {
@@ -65,6 +72,7 @@ export const createWardrobe = (THREE, { spares = SPARES } = {}) => {
                 for (const mesh of piece.meshes) if (!closed) await track(compileFor(host, mesh))
                 piece.compiled = !closed
             } catch (error) {
+                failed.add(piece.key)
                 drop(piece)
                 throw error
             }

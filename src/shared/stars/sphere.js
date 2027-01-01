@@ -31,13 +31,15 @@ export const createBalls = ({ BufferAttribute, BufferGeometry, SphereGeometry })
         face += index.count
         return range
     })
-    const made = []
+    const [made, free] = [[], []]
     return {
         geometry: () => {
+            if (free.length) return free.pop()
             const geometry = new BufferGeometry().setAttribute('position', position).setIndex(faces)
             made.push(geometry)
             return geometry
         },
+        giveBack: (geometry) => { free.push(geometry) },
         fit: (geometry, across, away, outline = 0) => {
             // Up close, a point that stands out of the ball moves the edge by more than its share of the ball's size
             const share = Math.max(1 - 1 / away ** 2, 1e-6)

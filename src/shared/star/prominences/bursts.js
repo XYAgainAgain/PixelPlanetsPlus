@@ -1,22 +1,14 @@
-import { attribute, float, length, max, smoothstep, vec2 } from 'three/tsl'
+import { float, length, max, smoothstep, vec2 } from 'three/tsl'
 import { ease } from './curve.js'
 import { LAP, flowNoise } from './parts.js'
+import { BURST, KIND, SQUARE, STRIDE, createPieces, readPiece } from './pieces.js'
 import { leapOf } from './shapes.js'
 
 // 7 seeded and 6 launched
 const MOST = 13
 
-export const createBurstGeometry = ({ BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry }) => {
-    const geometry = new InstancedBufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]), 3))
-    geometry.setIndex([0, 2, 1, 1, 2, 3])
-    const make = (name, size = 4) => {
-        const made = new InstancedBufferAttribute(new Float32Array(MOST * size), size)
-        geometry.setAttribute(name, made)
-        return made
-    }
-    const all = [make('burstAt'), make('burstWay'), make('burstSize'), make('burstLook'), make('burstLeft', 1)]
-    geometry.instanceCount = 0
+export const createBurstGeometry = (three) => {
+    const { geometry, floats, send } = createPieces(three, MOST, ...SQUARE)
     let count = 0
     return {
         geometry,
@@ -24,26 +16,26 @@ export const createBurstGeometry = ({ BufferAttribute, InstancedBufferAttribute,
         add: (e, clock, fade = 0) => {
             // Past this only specks are left
             if (count >= MOST || clock > 0.91) return
-            const [spots, ways, sizes, looks, lefts] = all
             const leap = leapOf(clock)
             const spent = ease(0.48, 0.97, clock)
             const swelled = ease(0, 0.4, clock)
-            spots.array.set([...e.at, e.top], count * 4)
-            ways.array.set([...e.along, e.salt], count * 4)
-            sizes.array.set([0.04 + 0.62 * leap, 0.05 + 0.13 * swelled + 0.13 * leap, 0.27 * ease(0.42, 0.85, clock), 0.1 * swelled + 0.4 * leap], count * 4)
-            looks.array.set([swelled * (1.15 - 0.7 * spent) * (1 - 0.6 * fade), 0.85 * Math.pow(spent, 1.3) + 2.4 * Math.max(fade * fade, ease(0.78, 0.92, clock)), 0.035 + 0.05 * swelled + 0.02 * leap, clock], count * 4)
-            lefts.array[count] = 1 - ease(0.8, 1, fade)
+            floats.set([
+                ...e.at, e.top, ...e.along, e.salt,
+                0.04 + 0.62 * leap, 0.05 + 0.13 * swelled + 0.13 * leap, 0.27 * ease(0.42, 0.85, clock), 0.1 * swelled + 0.4 * leap,
+                swelled * (1.15 - 0.7 * spent) * (1 - 0.6 * fade), 0.85 * Math.pow(spent, 1.3) + 2.4 * Math.max(fade * fade, ease(0.78, 0.92, clock)), 0.035 + 0.05 * swelled + 0.02 * leap, clock,
+                1 - ease(0.8, 1, fade),
+            ], count * STRIDE)
+            floats[count * STRIDE + KIND] = BURST
             count += 1
         },
-        send: () => {
-            geometry.instanceCount = count
-            if (count === 0) return
-            for (const each of all) each.needsUpdate = true
-        },
+        send: () => { send(count) },
     }
 }
 
-export const readBurst = () => ({ at: attribute('burstAt', 'vec4'), way: attribute('burstWay', 'vec4'), size: attribute('burstSize', 'vec4'), look: attribute('burstLook', 'vec4'), left: attribute('burstLeft', 'float') })
+export const readBurst = () => {
+    const [at, way, size, look, more] = readPiece()
+    return { at, way, size, look, left: more.x }
+}
 export const BURST_MIDDLE = 0.65
 export const burstRoom = ({ size, look }) => max(size.x.mul(1.6).add(look.z.mul(1.5)), size.y.mul(1.7)).add(size.w.mul(0.36))
 

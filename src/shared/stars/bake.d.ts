@@ -32,8 +32,9 @@ export interface Baker {
     liveRim: (parts: Parts, lost: unknown[]) => Promise<Baked['rim']>
     /* Loads the files that liveRim() needs */
     fetchRim: (parts: Parts) => Promise<void>
-    /* Frees what only the grounds needed, and with `last` the saved picture too. Anything asked for later is built again. */
-    tidy: (last: boolean) => void
+    /* Frees what only the grounds needed. Of the saved picture, `keepSaved` keeps the coronas, a fifth of its memory. Anything asked for later is built again.
+       It gives back false while it still draws from the whole picture, because the copy failed. */
+    tidy: (keepSaved: boolean) => boolean
     /* Builds nothing more from here on */
     stop: () => void
     /* Runs once no shader is being built that reads the saved picture or the palette */

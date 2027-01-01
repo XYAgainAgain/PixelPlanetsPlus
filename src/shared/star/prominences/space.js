@@ -1,5 +1,5 @@
 import {
-    Fn, If, abs, atan, clamp, cos, cross, dot, float, length, max, min, mix, normalize, positionGeometry, select, sin, smoothstep, sqrt, uniform, varying, vec2, vec3, vec4,
+    Fn, If, abs, atan, clamp, cos, cross, dot, float, length, max, min, mix, normalize, positionGeometry, select, sin, smoothstep, sqrt, struct, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { hostColor, hostCover } from '../../light.js'
 import { spreadSeed } from '../../rng.js'
@@ -10,6 +10,7 @@ import { BURST_MIDDLE, burstRoom, drawBurst, readBurst } from './bursts.js'
 import { CARD_STEPS, HOOP_SIDE, ROOT, cardBreath, cardRoom, drawCard, readCard } from './cards.js'
 import { createFire, createFireKnobs } from './fire.js'
 import { headOn } from './parts.js'
+import { BURST, CARD, readPiece } from './pieces.js'
 import { drawRope, readRope } from './ropes.js'
 import { smoothBurst, smoothCard, smoothRibbon, smoothRope } from './smooth.js'
 
@@ -77,67 +78,53 @@ const glowing = ({ color, alpha, hides }, shown = 1.0) => {
 
 const createCards = (f) => {
     const { knobs } = f
-    const card = readCard()
-    const foot = card.at.xyz
-    const pose = Fn(() => {
-        const toEye = normalize(f.eye.sub(foot)).toVar()
-        // A foot that points straight at the eye or away from it has no side
-        const aside = cross(foot, toEye).toVar()
-        const side = select(length(aside).lessThan(0.0001), card.way.xyz, aside.div(max(length(aside), 0.0001))).toVar()
-        const facing = mix(0.82, 1.0, abs(dot(card.way.xyz, side)))
-        return vec4(side, facing)
-    })()
-    const shape = Fn(() => {
-        const toward = dot(foot, normalize(f.eye.sub(foot)))
-        const up = smoothstep(knobs.rim, knobs.face, toward).oneMinus()
-        return vec2(card.size.x.mul(pose.w), card.size.y.mul(cardBreath(card, f.phase)).mul(up).mul(pose.w))
-    })()
-    const ground = varying(Fn(() => {
-        const flame = max(card.at.w, 0.0).toVar()
-        const pixels = pixelsAt(f, foot).toVar()
-        const pad = float(2.0).div(pixels)
-        const span = min(shape.x.mul(mix(HOOP_SIDE, 1.0, flame)).add(shape.y.mul(flame).mul(1.05)).add(0.03).add(pad), Math.PI).toVar()
-        const dome = mix(1.0, 0.45, smoothstep(0.5, 1.0, abs(positionGeometry.x)))
-        const high = shape.y.mul(mix(cardRoom(knobs.thickness), 1.0, flame)).mul(dome).add(0.02).add(pad).add(1.0).div(cos(span.div(CARD_STEPS)))
-        const turn = span.mul(positionGeometry.x).toVar()
-        const at = foot.mul(cos(turn)).add(pose.xyz.mul(sin(turn))).mul(select(positionGeometry.y.lessThan(0.5), float(1.0 - ROOT), high))
-        // Under 3 pixels tall it is only a stray dot
-        return select(shape.y.mul(pixels).lessThan(3.0), foot, at)
-    })())
-    const edge = varying(Fn(() => bulgeOf(f, normalize(ground)))())
-    const flat = (node) => varying(node).setInterpolation('flat')
-    const [a, b, c, size, odds] = [flat(card.at), flat(pose), flat(vec3(shape, card.way.w)), flat(card.size), flat(card.odds)]
     return {
-        geometry: f.fire.cards,
-        position: toMesh(f, ground.mul(edge)),
-        color: Fn(() => {
+        place: (out) => {
+            const card = readCard()
+            const foot = card.at.xyz
+            const toEye = normalize(f.eye.sub(foot)).toVar()
+            // A foot that points straight at the eye or away from it has no side
+            const aside = cross(foot, toEye).toVar()
+            const side = select(length(aside).lessThan(0.0001), card.way.xyz, aside.div(max(length(aside), 0.0001))).toVar()
+            const facing = mix(0.82, 1.0, abs(dot(card.way.xyz, side))).toVar()
+            const up = smoothstep(knobs.rim, knobs.face, dot(foot, toEye)).oneMinus()
+            const shape = vec2(card.size.x.mul(facing), card.size.y.mul(cardBreath(card, f.phase)).mul(up).mul(facing)).toVar()
+            const flame = max(card.at.w, 0.0).toVar()
+            const pixels = pixelsAt(f, foot).toVar()
+            const pad = float(2.0).div(pixels)
+            const span = min(shape.x.mul(mix(HOOP_SIDE, 1.0, flame)).add(shape.y.mul(flame).mul(1.05)).add(0.03).add(pad), Math.PI).toVar()
+            const dome = mix(1.0, 0.45, smoothstep(0.5, 1.0, abs(positionGeometry.x)))
+            const high = shape.y.mul(mix(cardRoom(knobs.thickness), 1.0, flame)).mul(dome).add(0.02).add(pad).add(1.0).div(cos(span.div(CARD_STEPS)))
+            const turn = span.mul(positionGeometry.x).toVar()
+            const at = foot.mul(cos(turn)).add(side.mul(sin(turn))).mul(select(positionGeometry.y.lessThan(0.5), float(1.0 - ROOT), high))
+            // Under 3 pixels tall it is only a stray dot
+            const ground = select(shape.y.mul(pixels).lessThan(3.0), foot, at).toVar()
+            const edge = bulgeOf(f, normalize(ground))
+            out({ at: ground.mul(edge), near: vec4(ground, edge), a: card.at, b: vec4(side, card.way.w), c: vec4(shape, 0.0, 0.0), d: card.size, e: card.odds })
+        },
+        paint: ({ near, a, b, c, d, e }) => {
             const out = vec4(0.0).toVar()
+            const [ground, edge] = [near.xyz, near.w]
             const { deep, past } = discOf(f, ground.mul(edge), edge)
             const shown = max(past, clamp(knobs.face.sub(deep).div(knobs.face.sub(knobs.rim)), 0.0, 1.0)).toVar()
             const up = length(ground).sub(1.0).toVar()
             If(shown.greaterThan(0.0).and(up.greaterThan(-ROOT)), () => {
                 const drawn = drawCard({
-                    x: atan(dot(ground, b.xyz), dot(ground, a.xyz)).toVar(), up, wide: c.x, tall: c.y, kind: a.w, heat: c.z, salt: size.z, breaths: size.w, odds,
+                    x: atan(dot(ground, b.xyz), dot(ground, a.xyz)).toVar(), up, wide: c.x, tall: c.y, kind: a.w, heat: b.w, salt: d.z, breaths: d.w, odds: e,
                     phase: f.phase, samples: pixelsAt(f, ground).mul(2.0).toVar(),
                 }, knobs, true)
                 // The ground cuts a foot in front of the disc, so the foot fades into it
                 out.assign(glowing(smoothCard(drawn, past, f.colors, knobs.soft), shown.mul(mix(smoothstep(0.0, SINK, up), 1.0, past))))
             })
             return out
-        })(),
+        },
     }
 }
 
 const createRopes = (f) => {
     const { knobs } = f
-    const rope = readRope()
-    const place = (end) => Fn(() => { const at = toRound(f, end.xyz).toVar(); return vec4(at.mul(bulgeOf(f, normalize(at))), end.w) })()
-    const [from, to, before, after] = [place(rope.from), place(rope.to), place(rope.before), place(rope.after)]
-    const end = positionGeometry.x
-    const flat = (node) => varying(node).setInterpolation('flat')
-    const lies = rope.root.w.greaterThan(0.5)
     /* xyz: from the rope's middle to its side. w: the true half-width in pixels. Pieces work out the knot they share alike, so their corners meet. */
-    const knot = (at, last, next, wide, foot) => {
+    const knot = (at, last, next, wide, foot, lies) => {
         const up = normalize(select(lies, at, f.eye.sub(at))).toVar()
         const across = (way) => way.sub(up.mul(dot(way, up)))
         const [back, on] = [across(at.sub(last)).toVar(), across(next.sub(at)).toVar()]
@@ -146,34 +133,39 @@ const createRopes = (f) => {
         // Slimmer than its bend, where the inner side would fold over itself
         const bend = min(near, far).div(max(length(back.div(near).sub(on.div(far))), 0.0001))
         const half = select(foot.greaterThan(0.5), wide, clamp(bend, wide.mul(SLIMMEST), wide)).mul(pixelsAt(f, at)).toVar()
-        return vec4(side.div(max(length(side), 0.000001)).mul(max(half, LEAST).div(pixelsAt(f, at))), half)
+        return vec4(side.div(max(length(side), 0.000001)).mul(max(half, LEAST).div(pixelsAt(f, at))), half).toVar()
     }
-    const one = Fn(() => knot(from.xyz, before.xyz, to.xyz, rope.ends.x, before.w))()
-    // A rope that turns end-on swaps its sides, which would pinch the piece
-    const two = Fn(() => {
-        const made = knot(to.xyz, from.xyz, after.xyz, rope.ends.y, after.w).toVar()
-        return vec4(made.xyz.mul(select(dot(one.xyz, made.xyz).lessThan(0.0), -1.0, 1.0)), made.w)
-    })()
-    const spot = varying(Fn(() => mix(from.xyz, to.xyz, end).add(mix(one.xyz, two.xyz, end).mul(positionGeometry.y.mul(2.0).sub(1.0))))())
-    // 0 at a rope's feet, 1 from the next knot on
-    const cap = Fn(() => select(end.lessThan(0.5), before.w, after.w).oneMinus())()
-    const round = varying(Fn(() => {
-        const at = spot.toVar()
-        const half = length(mix(one.xyz, two.xyz, end))
-        // Bent over the ground, which would cut the sides of a wide one
-        If(lies, () => { at.mulAssign(length(mix(from.xyz, to.xyz, end)).div(length(at))) })
-        // Toward the eye along its line of sight, so the ground cuts a rope only at its feet
-        return at.add(normalize(f.eye.sub(at)).mul(select(lies, LIFT, half.mul(cap))))
-    })())
-    const [a, b, sideA, sideB, ends, look] = [flat(from), flat(to), flat(one), flat(two), flat(rope.ends), flat(rope.look)]
-    const turned = varying(Fn(() => headOn(dot(rope.root.xyz, normalize(f.eye.sub(rope.root.xyz)))).mul(rope.look.w.oneMinus()))())
-    const edge = varying(Fn(() => vec2(bulgeOf(f, normalize(from.xyz)), cap))())
     return {
-        geometry: f.fire.ropes,
-        position: toMesh(f, round),
-        color: Fn(() => {
+        place: (out) => {
+            const rope = readRope()
+            const bulges = []
+            const [before, from, to, after] = [rope.before, rope.from, rope.to, rope.after].map(({ xyz }) => {
+                const at = toRound(f, xyz).toVar()
+                const bulge = bulgeOf(f, normalize(at))
+                bulges.push(bulge)
+                return at.mul(bulge).toVar()
+            })
+            const lies = rope.root.w.greaterThan(0.5)
+            const one = knot(from, before, to, rope.ends.x, rope.before.w, lies)
+            const two = knot(to, from, after, rope.ends.y, rope.after.w, lies)
+            // A rope that turns end-on swaps its sides, which would pinch the piece
+            two.xyz.mulAssign(select(dot(one.xyz, two.xyz).lessThan(0.0), -1.0, 1.0))
+            const end = positionGeometry.x
+            const spot = mix(from, to, end).add(mix(one.xyz, two.xyz, end).mul(positionGeometry.y.mul(2.0).sub(1.0))).toVar()
+            // 0 at a rope's feet, 1 from the next knot on
+            const cap = select(end.lessThan(0.5), rope.before.w, rope.after.w).oneMinus().toVar()
+            const at = spot.toVar()
+            // Bent over the ground, which would cut the sides of a wide one
+            If(lies, () => { at.mulAssign(length(mix(from, to, end)).div(length(at))) })
+            // Toward the eye along its line of sight, so the ground cuts a rope only at its feet
+            at.addAssign(normalize(f.eye.sub(at)).mul(select(lies, LIFT, length(mix(one.xyz, two.xyz, end)).mul(cap))))
+            const turned = headOn(dot(rope.root.xyz, normalize(f.eye.sub(rope.root.xyz)))).mul(rope.look.w.oneMinus())
+            out({ at, near: vec4(at, cap), far: vec4(spot, 0.0), a: vec4(from, rope.from.w), b: vec4(to, rope.to.w), c: one, d: two, e: rope.ends, f: rope.look, g: vec3(bulges[1], turned, 0.0) })
+        },
+        paint: ({ near, far, a, b, c: sideA, d: sideB, e: ends, f: look, g }) => {
             const out = vec4(0.0).toVar()
-            const { deep, past } = discOf(f, round, edge.x)
+            const { deep, past } = discOf(f, near.xyz, g.x)
+            const spot = far.xyz
             // Worked out per pixel, because a sheared piece's two triangles would stretch the texture apart
             const way = b.xyz.sub(a.xyz).toVar()
             const awayFrom = (side) => normalize(way.sub(side.mul(dot(way, side).div(max(dot(side, side), 1e-12)))))
@@ -186,23 +178,22 @@ const createRopes = (f) => {
             const thin = smoothstep(0.0, LEAST, half)
             drawRope({
                 along: mix(a.w, b.w, t), across, fuel: mix(ends.z, ends.w, t).toVar(), wide: max(half, LEAST).toVar(), bump: vec2(across, 0.0), deep, inside: past.lessThan(1.0),
-                salt: look.x, glow: look.y, tear: look.z, steady: look.w, turned,
+                salt: look.x, glow: look.y, tear: look.z, steady: look.w, turned: g.y,
             }, knobs, {
-                ribbon: (ink) => { out.assign(glowing(smoothRibbon(ink, across, past, f.colors), smoothstep(0.0, 1.0, edge.y))) },
-                plasma: (heat) => { out.assign(glowing(smoothRope(heat, across, past, f.colors, knobs.soft), thin.mul(smoothstep(0.0, 0.25, edge.y)))) },
+                ribbon: (ink) => { out.assign(glowing(smoothRibbon(ink, across, past, f.colors), smoothstep(0.0, 1.0, near.w))) },
+                plasma: (heat) => { out.assign(glowing(smoothRope(heat, across, past, f.colors, knobs.soft), thin.mul(smoothstep(0.0, 0.25, near.w)))) },
             })
             return out
-        })(),
+        },
     }
 }
 
-const createBursts = (f) => {
-    const { knobs } = f
-    const burst = readBurst()
-    const root = burst.at.xyz
-    const facing = Fn(() => headOn(dot(root, normalize(f.eye.sub(root)))))()
-    const edge = Fn(() => bulgeOf(f, root))()
-    const round = varying(Fn(() => {
+const createBursts = (f) => ({
+    place: (out) => {
+        const burst = readBurst()
+        const root = burst.at.xyz
+        const facing = headOn(dot(root, normalize(f.eye.sub(root)))).toVar()
+        const edge = bulgeOf(f, root)
         const toward = normalize(f.eye).toVar()
         const right = normalize(cross(toward, select(abs(toward.y).lessThan(0.9), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0)))).toVar()
         const spot = positionGeometry.xy.mul(2.0).sub(1.0).mul(burstRoom(burst)).mul(burst.at.w).mul(1.1)
@@ -211,29 +202,48 @@ const createBursts = (f) => {
         const far = dot(f.eye, toward).toVar()
         const front = min(f.outline.add(1.002), far.add(1.0).mul(0.5))
         const slid = f.eye.add(at.sub(f.eye).mul(far.sub(front).div(max(far.sub(dot(at, toward)), 0.0001))))
-        return select(facing.greaterThan(0.01), slid, root)
-    })())
-    const flat = (node) => varying(node).setInterpolation('flat')
-    const [spot, way, size, look] = [flat(burst.at), flat(burst.way), flat(burst.size), flat(burst.look)]
-    const rest = flat(vec3(facing, burst.left, edge))
+        const round = select(facing.greaterThan(0.01), slid, root).toVar()
+        out({ at: round, near: vec4(round, 0.0), a: burst.at, b: burst.way, c: burst.size, d: burst.look, g: vec3(edge, facing, burst.left) })
+    },
+    paint: ({ near, a: spot, b: way, c: size, d: look, g }) => {
+        const up = spot.xyz
+        const one = normalize(way.xyz.sub(up.mul(dot(up, way.xyz)))).toVar()
+        const two = cross(up, one).toVar()
+        const sight = normalize(near.xyz.sub(f.eye)).toVar()
+        const fall = min(dot(sight, up), -0.05).toVar()
+        const onPlane = (lift) => {
+            const high = g.x.add(lift.mul(spot.w)).toVar()
+            const at = f.eye.add(sight.mul(high.sub(dot(f.eye, up)).div(fall))).sub(up.mul(high)).toVar()
+            return vec2(dot(at, one), dot(at, two)).div(spot.w)
+        }
+        const heat = drawBurst({ onPlane, salt: way.w, size, look, width: spot.w.mul(pixelsAt(f, up)).mul(2.0), turned: g.y, left: g.z })
+        return glowing(smoothBurst(heat, f.colors, f.knobs.soft))
+    },
+})
+
+// What a corner hands to the pixels, for every kind of piece alike: `at` places it, and only `near` and `far` change across a piece
+const FLAT = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+const Corner = struct({ at: 'vec3', near: 'vec4', far: 'vec4', ...Object.fromEntries(FLAT.map((name) => [name, 'vec4'])) })
+
+/* One shader for all three kinds, because a driver takes 10–60 ms to build even an empty one */
+export const createFireParts = (f) => {
+    const [ropes, cards, bursts] = [createRopes(f), createCards(f), createBursts(f)]
+    const byKind = (kind, run) => { If(kind.lessThan(CARD - 0.5), () => { run(ropes) }).ElseIf(kind.lessThan(BURST - 0.5), () => { run(cards) }).Else(() => { run(bursts) }) }
+    const corner = Fn(() => {
+        const kind = readPiece().at(-1).w
+        const made = Corner(vec3(0.0), ...Array.from({ length: 2 + FLAT.length }, () => vec4(0.0))).toVar()
+        byKind(kind, ({ place }) => place(({ g = vec3(0.0), ...all }) => { for (const [name, value] of Object.entries({ ...all, g: vec4(g, kind) })) made.get(name).assign(value) }))
+        return made
+    })()
+    const passed = Object.fromEntries(['near', 'far', ...FLAT].map((name) => [name, varying(corner.get(name))]))
+    for (const name of FLAT) passed[name].setInterpolation('flat')
     return {
-        geometry: f.fire.bursts,
-        position: toMesh(f, round),
+        geometries: [f.fire.cards, f.fire.ropes, f.fire.bursts],
+        position: toMesh(f, corner.get('at')),
         color: Fn(() => {
-            const up = spot.xyz
-            const one = normalize(way.xyz.sub(up.mul(dot(up, way.xyz)))).toVar()
-            const two = cross(up, one).toVar()
-            const sight = normalize(round.sub(f.eye)).toVar()
-            const fall = min(dot(sight, up), -0.05).toVar()
-            const onPlane = (lift) => {
-                const high = rest.z.add(lift.mul(spot.w)).toVar()
-                const at = f.eye.add(sight.mul(high.sub(dot(f.eye, up)).div(fall))).sub(up.mul(high)).toVar()
-                return vec2(dot(at, one), dot(at, two)).div(spot.w)
-            }
-            const heat = drawBurst({ onPlane, salt: way.w, size, look, width: spot.w.mul(pixelsAt(f, up)).mul(2.0), turned: rest.x, left: rest.y })
-            return glowing(smoothBurst(heat, f.colors, knobs.soft))
+            const out = vec4(0.0).toVar()
+            byKind(passed.g.w, ({ paint }) => { out.assign(paint(passed)) })
+            return out
         })(),
     }
 }
-
-export const createFireParts = (f) => [createCards(f), createRopes(f), createBursts(f)]

@@ -6,6 +6,9 @@ import { loadBall, loadCorona, loadDead, startsLive } from './looks.js'
 import { createPending } from './pending.js'
 import { CELL, HEAT_LOW, HEAT_SPAN, savedKey } from './saved.js'
 
+// Rows of a cell under its heat
+const CORONAS = CELL.height - CELL.heat
+
 export const createBaker = (THREE, renderer, count, palette = null) => {
     const { Mesh, MeshBasicNodeMaterial, RenderTarget, Scene } = THREE
     const target = (width, height, more) => new RenderTarget(width, height, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, ...more })
@@ -117,22 +120,49 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
         return rim
     })
 
-    let atlas = null
+    // The whole saved picture, and then only its coronas
+    let [atlas, coronas, copies] = [null, null, true]
+    const pictureOf = (picture) => Object.assign(picture, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, flipY: false, needsUpdate: true })
+    const coronasOf = ({ image: { width, height } }) => {
+        const rows = height / CELL.height
+        const kept = pictureOf(new THREE.DataTexture(new Uint8Array(4 * width * rows * CORONAS), width, rows * CORONAS))
+        try {
+            for (let row = 0; row < rows; row += 1) {
+                const top = row * CELL.height + CELL.heat
+                renderer.copyTextureToTexture(atlas, kept, new THREE.Box2(new THREE.Vector2(0, top), new THREE.Vector2(width, top + CORONAS)), new THREE.Vector2(0, row * CORONAS))
+            }
+            return kept
+        } catch (error) {
+            // The coronas can draw from the whole picture too
+            console.error(error)
+            kept.dispose()
+            copies = false
+            return null
+        }
+    }
     const fromSaved = () => once('saved', async (sceneOf) => {
-        const [cell, layer, half] = [uniform('vec2'), uniform(0), uniform(0)]
+        const [cell, rimCell, size, layer, half] = [uniform('vec2'), uniform('vec2'), uniform('vec2'), uniform(0), uniform(0)]
+        const picture = texture(atlas)
         const ground = sceneOf(quad, { name: 'saved ground', fragmentNode: Fn(() => {
             const heat = textureLoad(atlas, ivec2(spot.mul(vec2(CELL.width, CELL.heat)).add(cell))).x.mul(HEAT_SPAN).add(HEAT_LOW).toVar()
             return vec4(heatColor(heat, (at) => texture(palette, vec2(at, layer.add(0.5).div(count))).level(0).rgb), heat)
         })() })
-        const [size, { width, height }] = [vec2(atlas.image.width, atlas.image.height), CELL.corona]
+        const { width, height } = CELL.corona
         const read = (part) => {
-            const at = clamp(spot.mul(vec2(width, height)), 0.5, vec2(width - 0.5, height - 0.5)).add(vec2(part * width, half.mul(height).add(CELL.heat)))
-            return texture(atlas, at.add(cell).div(size)).level(0)
+            const at = clamp(spot.mul(vec2(width, height)), 0.5, vec2(width - 0.5, height - 0.5)).add(vec2(part * width, half.mul(height)))
+            return picture.sample(at.add(rimCell).div(size)).level(0)
         }
         const corona = sceneOf(quad, { name: 'saved corona', fragmentNode: Fn(() => vec4(sRGBTransferEOTF(read(0).rgb), read(1).x))() })
         await everything([compile(ground, grounds), compile(corona, sharp), copied()])
-        const cellOf = (place) => { cell.value.set(place % CELL.across * CELL.width, Math.floor(place / CELL.across) * CELL.height) }
-        return { ground, corona, write: (place, i) => { cellOf(place); layer.value = i }, turnTo: (i) => { half.value = i } }
+        const write = (place, i) => {
+            const [x, row] = [place % CELL.across * CELL.width, Math.floor(place / CELL.across)]
+            cell.value.set(x, row * CELL.height)
+            rimCell.value.set(x, coronas ? row * CORONAS : row * CELL.height + CELL.heat)
+            picture.value = coronas ?? atlas
+            size.value.set(picture.value.image.width, picture.value.image.height)
+            layer.value = i
+        }
+        return { ground, corona, write, turnTo: (i) => { half.value = i } }
     })
 
     // One color and its heat, for a star whose surface couldn't be built
@@ -173,7 +203,7 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
         prepareSaved: async (saved, entry, { ball, corona, dead }, layer) => {
             const found = saved?.stars[savedKey(entry)]
             if (!found || closed) return null
-            atlas ??= Object.assign(new THREE.Texture(saved.image), { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, flipY: false, needsUpdate: true })
+            atlas ??= pictureOf(new THREE.Texture(saved.image))
             const lost = []
             const [{ ground, corona: kept, write, turnTo }, live] = await Promise.all([fromSaved(), startsLive(corona) ? rimOf({ corona }, lost) : null])
             const [place, front] = found
@@ -209,17 +239,24 @@ export const createBaker = (THREE, renderer, count, palette = null) => {
                 draw(copy, rims, 2 * layer + i)
             }
         },
-        tidy: (last) => {
-            for (const key of [...made.keys()]) if (key.startsWith('ground ') || (last && key === 'saved')) forget(key)
-            if (!last || !atlas) return
-            atlas.dispose()
+        tidy: (keepSaved) => {
+            for (const key of [...made.keys()]) if (key.startsWith('ground ') || (!keepSaved && key === 'saved')) forget(key)
+            if (!keepSaved) {
+                coronas?.dispose()
+                coronas = null
+            } else if (atlas) {
+                if (copies) coronas = coronasOf(atlas)
+                if (!coronas) return false
+            }
+            atlas?.dispose()
             atlas = null
+            return true
         },
         stop: () => { closed = true },
         after,
         dispose: () => {
             closed = true
-            after(() => { for (const each of [...(atlas ? [atlas] : []), grounds, rims, sharp, before, quad, ...Object.values(shapes), ...materials]) each.dispose() })
+            after(() => { for (const each of [...[atlas, coronas].filter(Boolean), grounds, rims, sharp, before, quad, ...Object.values(shapes), ...materials]) each.dispose() })
         },
     }
 }

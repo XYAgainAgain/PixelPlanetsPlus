@@ -1,15 +1,16 @@
 import type { InstancedBufferGeometry, Node, UniformNode, Vector3 } from 'three/webgpu'
 import type { CoronaEntry } from '../corona/entry.js'
-import type { Fire, FireClasses, FireKnobs } from './fire.js'
+import type { Fire, FireKnobs } from './fire.js'
+import type { PieceClasses } from './pieces.js'
 
-/* Everything one star's flames, arches, and eruptions read, for a camera with perspective. The five classes come from the host's three.js. */
+/* Everything one star's flames, arches, and eruptions read, for a camera with perspective. The classes come from the host's three.js. */
 export interface FireUniforms {
     knobs: FireKnobs
     /* `launch` starts an eruption */
     fire: Fire
     colors: readonly UniformNode<'vec3', Vector3>[]
 }
-export declare const createFireUniforms: (three: FireClasses) => FireUniforms
+export declare const createFireUniforms: (three: PieceClasses) => FireUniforms
 
 /* Call it on every frame that moves, beside writeStar(). Never builds a shader. */
 export declare const writeFire: (
@@ -25,12 +26,13 @@ export declare const writeFire: (
     fades?: readonly number[],
 ) => void
 
-export interface FirePart {
-    geometry: InstancedBufferGeometry
+export interface FireParts {
+    /* Small arches and flames, then ropes, then bursts. Draw them in this order, and never cull them. */
+    geometries: readonly [InstancedBufferGeometry, InstancedBufferGeometry, InstancedBufferGeometry]
     /* In the star's frame and equator radii, so a y-up mesh negates y */
     position: Node<'vec3'>
     /* Light × alpha as the host blends it, for `colorNode`; see ../../light.d.ts. Blend with One and OneMinusSrcAlpha, test depth, write none, and draw both sides. */
     color: Node<'vec4'>
 }
-/* Three meshes that share the star's transform: small arches and flames, then ropes, then bursts. Draw them in this order, and never cull them. */
-export declare const createFireParts: (uniforms: FireUniforms) => FirePart[]
+/* One material on three meshes that share the star's transform, so there is only one shader to build */
+export declare const createFireParts: (uniforms: FireUniforms) => FireParts

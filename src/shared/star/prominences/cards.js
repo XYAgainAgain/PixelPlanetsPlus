@@ -1,43 +1,41 @@
-import { If, abs, atan, attribute, clamp, cos, float, floor, fract, length, max, min, mix, pow, select, sin, smoothstep, step, vec2 } from 'three/tsl'
+import { If, Loop, abs, array, atan, clamp, cos, float, floor, fract, int, length, max, min, mix, pow, select, sin, smoothstep, step, vec2 } from 'three/tsl'
 import { BREATH, HOOP_ROOM, ROPE_ROOM, alongOf } from './growth.js'
 import { LAP, flowNoise } from './parts.js'
+import { CARD, KIND, STRIDE, createPieces, readPiece } from './pieces.js'
 
 const MOST = 48
 export const ROOT = 0.05
 export const HOOP_SIDE = 1.5
-const MOST_STRANDS = 5
+const LANES = [0, 1, 2, 3, 4]
+// The rows of arches in an arcade
+const ROWS = [{ share: 1, slide: 0, low: 0.3 }, { share: 0.55, slide: 0.31, low: 0.5 }, { share: 0.38, slide: 0.67, low: 0.35 }]
 const GOLDEN = 0.618034
 export const CARD_STEPS = 4
 
-export const createCardGeometry = ({ BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry }) => {
-    const geometry = new InstancedBufferGeometry()
-    geometry.setAttribute('position', new BufferAttribute(new Float32Array(Array.from({ length: 2 * CARD_STEPS + 2 }, (_, i) => [(i >> 1) * 2 / CARD_STEPS - 1, i % 2, 0]).flat()), 3))
-    geometry.setIndex(Array.from({ length: CARD_STEPS }, (_, i) => [0, 2, 3, 0, 3, 1].map((n) => 2 * i + n)).flat())
-    const make = (name) => {
-        const made = new InstancedBufferAttribute(new Float32Array(MOST * 4), 4)
-        geometry.setAttribute(name, made)
-        return made
-    }
-    const all = [make('cardAt'), make('cardWay'), make('cardSize'), make('cardRolls')]
-    geometry.instanceCount = 0
+export const createCardGeometry = (three) => {
+    const { geometry, floats, send } = createPieces(three, MOST,
+        Array.from({ length: 2 * CARD_STEPS + 2 }, (_, i) => [(i >> 1) * 2 / CARD_STEPS - 1, i % 2, 0]),
+        Array.from({ length: CARD_STEPS }, (_, i) => [0, 2, 3, 0, 3, 1].map((n) => 2 * i + n)).flat())
     return {
         geometry,
         write: (sites, scale) => {
             const shown = sites.slice(0, MOST)
-            const [spots, ways, sizes, rolls] = all
             shown.forEach((site, i) => {
-                spots.array.set([...site.at, { flame: 1, arch: 0, arcade: -1 }[site.kind]], i * 4)
-                ways.array.set([...alongOf(site.at, site.heading), site.heat], i * 4)
-                sizes.array.set([site.half, site.tall, site.salt, Math.max(1, Math.round((1.5 + 2.5 * site.rolls[4]) / scale))], i * 4)
-                rolls.array.set(site.rolls.slice(0, 4), i * 4)
+                floats.set([
+                    ...site.at, { flame: 1, arch: 0, arcade: -1 }[site.kind], ...alongOf(site.at, site.heading), site.heat,
+                    site.half, site.tall, site.salt, Math.max(1, Math.round((1.5 + 2.5 * site.rolls[4]) / scale)), ...site.rolls.slice(0, 4),
+                ], i * STRIDE)
+                floats[i * STRIDE + KIND] = CARD
             })
-            for (const each of all) each.needsUpdate = true
-            geometry.instanceCount = shown.length
+            send(shown.length)
         },
     }
 }
 
-export const readCard = () => ({ at: attribute('cardAt', 'vec4'), way: attribute('cardWay', 'vec4'), size: attribute('cardSize', 'vec4'), odds: attribute('cardRolls', 'vec4') })
+export const readCard = () => {
+    const [at, way, size, odds] = readPiece()
+    return { at, way, size, odds }
+}
 export const cardBreath = ({ size, odds }, phase) => sin(fract(phase.mul(size.w)).add(odds.x).mul(2 * Math.PI)).mul(BREATH - 1).add(1.0)
 export const cardRoom = (thickness) => thickness.mul(ROPE_ROOM - HOOP_ROOM).add(HOOP_ROOM)
 
@@ -54,6 +52,8 @@ const lick = (at, root, long, wide, curl, ragged, thinOf) => {
     // A tip thinner than a pixel breaks into dots, and a curl slants it thinner than its girth
     return thinOf ? lit.sub(thinOf(girth).mul(1.2)).sub(smoothstep(0.78, 0.97, far).mul(0.8)) : lit
 }
+
+const pick = (values, at) => array(values.map((value) => float(value))).element(at)
 
 export const drawCard = (card, knobs, soft = false) => {
     const { x, up, odds } = card
@@ -124,39 +124,44 @@ export const drawCard = (card, knobs, soft = false) => {
                     leg.assign(0.0)
                 })
             }
-            const nudge = (step) => fract(odds.x.mul(3.0).add(odds.z).add(step * GOLDEN)).sub(0.5)
-            If(card.kind.lessThan(-0.5), () => {
-                const spans = floor(odds.w.mul(2.99)).add(4.0).toVar()
-                ;[{ share: 1, slide: 0.0, low: 0.3 }, { share: 0.55, slide: 0.31, low: 0.5 }, { share: 0.38, slide: 0.67, low: 0.35 }].forEach(({ share, slide, low }, k) => {
-                    const count = spans.mul(share).mul(mix(1.0, 0.5, thick)).toVar()
+            const nudge = (steps, n) => fract(odds.x.mul(3.0).add(odds.z).add(pick(steps.map((step) => step * GOLDEN), n))).sub(0.5)
+            const arcade = card.kind.lessThan(-0.5).toVar()
+            const spans = floor(odds.w.mul(2.99)).toVar()
+            const many = min(spans.add(2.0), floor(room.mul(3.0)).add(2.0))
+            const strands = int(floor(mix(many, spans.add(1.0), thick).add(0.5)))
+            const lean = odds.y.sub(0.5).mul(0.36).toVar()
+            // One loop for all lanes, because each inlined copy of strand() adds to the shader's build time
+            Loop({ start: int(0), end: select(arcade, int(ROWS.length), strands), type: 'int', condition: '<', name: 'lane' }, ({ lane }) => {
+                const [place, wide, tall, id, glow] = Array.from({ length: 5 }, () => float(0.0).toVar())
+                const shown = float(1.0).toVar()
+                If(arcade, () => {
+                    const [slide, low] = ['slide', 'low'].map((key) => pick(ROWS.map((row) => row[key]), lane).toVar())
+                    const count = spans.add(4.0).mul(pick(ROWS.map(({ share }) => share), lane)).mul(mix(1.0, 0.5, thick)).toVar()
                     const cell = at.x.div(card.wide).mul(0.5).add(0.5).mul(count).add(slide).toVar()
-                    const id = floor(cell).toVar()
-                    const middle = id.add(0.5).sub(slide).div(count).mul(2.0).sub(1.0).toVar()
-                    const chance = fract(id.mul(GOLDEN).add(odds.y.mul(5.0)).add(k * 0.29)).toVar()
-                    If(abs(middle).lessThan(1.0).and(chance.greaterThan(0.14)).and(thick.lessThan(k === 0 ? 2 : 0.5)), () => {
-                        const wide = card.wide.div(count).toVar()
-                        const tall = min(chance.mul(1 - low).add(low).mul(float(1.0).sub(middle.mul(middle).mul(0.6))).mul(card.tall), wide.mul(1.7)).toVar()
-                        const place = fract(cell).mul(2.0).sub(1.0).sub(chance.sub(0.5).mul(0.5).mul(at.y.div(tall)))
-                        strand(place.toVar(), wide, tall, id.add(k * 9), float(1 - k * 0.08))
-                    })
+                    const span = floor(cell).toVar()
+                    const middle = span.add(0.5).sub(slide).div(count).mul(2.0).sub(1.0).toVar()
+                    const chance = fract(span.mul(GOLDEN).add(odds.y.mul(5.0)).add(pick(ROWS.map((_, k) => k * 0.29), lane))).toVar()
+                    shown.assign(select(abs(middle).lessThan(1.0).and(chance.greaterThan(0.14)).and(thick.lessThan(pick([2, 0.5, 0.5], lane))), 1.0, 0.0))
+                    wide.assign(card.wide.div(count))
+                    tall.assign(min(chance.mul(pick(ROWS.map((row) => 1 - row.low), lane)).add(low).mul(float(1.0).sub(middle.mul(middle).mul(0.6))).mul(card.tall), wide.mul(1.7)))
+                    place.assign(fract(cell).mul(2.0).sub(1.0).sub(chance.sub(0.5).mul(0.5).mul(at.y.div(tall))))
+                    id.assign(span.add(pick(ROWS.map((_, k) => k * 9), lane)))
+                    glow.assign(pick(ROWS.map((_, k) => 1 - k * 0.08), lane))
+                }).Else(() => {
+                    wide.assign(card.wide.mul(nudge(LANES.map((k) => k + 3), lane).mul(0.14).add(pick(LANES.map((k) => 1 - k * 0.12), lane))))
+                    tall.assign(card.tall.mul(select(lane.equal(0), 1.0, nudge(LANES, lane).mul(0.14).add(pick(LANES.map((k) => 1 - k * 0.2), lane)))))
+                    const slant = lean.add(nudge(LANES.map((k) => k + 7), lane).mul(0.22)).mul(at.y.div(card.tall))
+                    place.assign(at.x.sub(card.wide.mul(nudge(LANES.map((k) => k + 5), lane).mul(0.2).add(slant))).div(wide))
+                    id.assign(float(lane))
+                    glow.assign(pick(LANES.map((k) => 1 - k * 0.07), lane))
                 })
+                If(shown.greaterThan(0.5), () => { strand(place, wide, tall, id, glow) })
+            })
+            If(arcade, () => {
                 const fringe = flowNoise(vec2(up.div(card.tall).mul(1.6).add(LAP).sub(flow), x.mul(16.0).add(slow.mul(3.0)).add(120.0)), salt.add(3.0))
                 const end = x.div(card.wide).mul(x.div(card.wide)).toVar()
                 heat.assign(max(heat, fringe.mul(1.25).sub(up.div(card.tall).mul(2.4)).sub(end.mul(end).mul(0.9))))
-            }).Else(() => {
-                const many = min(floor(odds.w.mul(2.99)).add(2.0), floor(room.mul(3.0)).add(2.0))
-                const strands = floor(mix(many, floor(odds.w.mul(2.99)).add(1.0), thick).add(0.5)).toVar()
-                const lean = odds.y.sub(0.5).mul(0.36).toVar()
-                for (let k = 0; k < MOST_STRANDS; k += 1) {
-                    If(strands.greaterThan(k), () => {
-                        const wide = card.wide.mul(nudge(k + 3).mul(0.14).add(1 - k * 0.12)).toVar()
-                        const tall = card.tall.mul(k === 0 ? 1 : nudge(k).mul(0.14).add(1 - k * 0.2)).toVar()
-                        const slant = lean.add(nudge(k + 7).mul(0.22)).mul(at.y.div(card.tall))
-                        strand(at.x.sub(card.wide.mul(nudge(k + 5).mul(0.2).add(slant))).div(wide).toVar(), wide, tall, float(k), float(1 - k * 0.07))
-                    })
-                }
-            })
-            If(card.kind.greaterThan(-0.5), () => { patch(x, card.wide) })
+            }).Else(() => { patch(x, card.wide) })
         })
     })
     heat.subAssign(smoothstep(0.0, ROOT, up.negate()).mul(3.0))

@@ -27,5 +27,6 @@ export const make = (THREE, part, [first, second], shape) => {
             writeStar(s, entry, samples, phase)
             return s.swell.value
         },
+        drop: () => { balls.giveBack(geometry) },
     }
 }

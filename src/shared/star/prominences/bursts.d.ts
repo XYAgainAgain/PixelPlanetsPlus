@@ -1,11 +1,12 @@
-import type { BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, Node } from 'three/webgpu'
+import type { InstancedBufferGeometry, Node } from 'three/webgpu'
 import type { Eruption } from './growth.js'
+import type { PieceClasses } from './pieces.js'
 
 type Scalar = Node<'float'>
 type V4 = Node<'vec4'>
 
 /* An eruption seen from above. Each instance is a quad with corners from (0, 0) to (1, 1). */
-export declare const createBurstGeometry: (three: { BufferAttribute: typeof BufferAttribute, InstancedBufferAttribute: typeof InstancedBufferAttribute, InstancedBufferGeometry: typeof InstancedBufferGeometry }) => {
+export declare const createBurstGeometry: (three: PieceClasses) => {
     geometry: InstancedBufferGeometry
     clear: () => void
     add: (eruption: Eruption, clock: number, fade?: number) => void

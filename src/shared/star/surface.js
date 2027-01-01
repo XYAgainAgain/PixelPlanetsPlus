@@ -51,8 +51,9 @@ const wear = (s, entry) => {
     if (!s.worn || s.worn.seed !== seed || s.worn.marks !== marks) placeSpots(s.spots, seed, marks)
     s.worn = { entry, seed, marks, still: stillNumbers({ cells: settings.cells, knobs: knobsOf(entry) }, look) }
     s.seed.value = spreadSeed(seed)
-    // A pair of looks shares one shader, whichever of them comes first
-    s.blend.value = !look.second ? 0 : s.first && s.first !== look.first ? 1 - look.mix : look.mix
+    // A pair of looks shares one shader, whichever of them comes first, and lends it to a star with only one of them
+    const second = look.second ? look.mix : 0
+    s.blend.value = s.first && s.first !== look.first ? 1 - second : second
     s.limbFloor.value = floor
     for (const id of ['outline', 'squash', 'threads', 'patches', 'cover', 'contrast', 'poles', 'limb']) s[id].value = settings[id]
     s.colors.forEach((color, i) => {

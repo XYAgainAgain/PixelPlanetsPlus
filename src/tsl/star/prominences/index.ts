@@ -1,4 +1,4 @@
-import { BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute } from 'three/webgpu'
+import { BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { createFire, createFireKnobs } from '../../../shared/star/prominences/fire.js'
 import type { StarShared } from '../uniforms'
@@ -20,7 +20,7 @@ export type FireKnobs = ReturnType<typeof createKnobs>
 
 export const createProminences = (u: StarShared) => {
     const knobs = createKnobs()
-    const { cards, ropes, bursts, update, ...fire } = createFire({ BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute }, knobs)
+    const { cards, ropes, bursts, update, ...fire } = createFire({ BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute }, knobs)
     const colors = u.colors.map(({ value }) => value)
     return {
         ...fire,

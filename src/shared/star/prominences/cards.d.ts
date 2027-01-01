@@ -1,6 +1,7 @@
-import type { BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, Node } from 'three/webgpu'
+import type { InstancedBufferGeometry, Node } from 'three/webgpu'
 import type { FireKnobs } from './fire.js'
 import type { Site } from './growth.js'
+import type { PieceClasses } from './pieces.js'
 
 type Scalar = Node<'float'>
 type V4 = Node<'vec4'>
@@ -12,7 +13,7 @@ export declare const HOOP_SIDE: number
 export declare const CARD_STEPS: number
 
 /* The mesh of a patch: x runs −1 to 1 along the ground, y is 0 at the ground and 1 at the top */
-export declare const createCardGeometry: (three: { BufferAttribute: typeof BufferAttribute, InstancedBufferAttribute: typeof InstancedBufferAttribute, InstancedBufferGeometry: typeof InstancedBufferGeometry }) => {
+export declare const createCardGeometry: (three: PieceClasses) => {
     geometry: InstancedBufferGeometry
     write: (sites: readonly Site[], scale: number) => void
 }

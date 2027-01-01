@@ -53,8 +53,8 @@ const createPulsarHost = (THREE, entry, build) => {
 
 export const createStar = (THREE, entry, { wardrobe = null, build = (run) => run() } = {}) => {
     if (entry.type === 'pulsar') return createPulsarHost(THREE, entry, build)
-    const parts = partsOf(entry)
     const closet = wardrobe ?? createWardrobe(THREE)
+    const parts = closet.partsOf(entry)
     const group = new THREE.Group()
     const worn = {}
     const clock = createClock()
@@ -63,11 +63,22 @@ export const createStar = (THREE, entry, { wardrobe = null, build = (run) => run
     let [began, share, light, gone, host] = [null, 1, 1, false, null]
     let range = [0, PLACES, 0]
 
+    const pieceOf = async (kind, part) => {
+        try {
+            const piece = await closet.take(kind, part)
+            // Built while hidden, so that the first picture of it doesn't wait for a shader
+            if (host && !gone) await build(() => closet.compile(piece, host))
+            return piece
+        } catch (error) {
+            const other = closet.partsOf(entry)[kind]
+            if (gone || other.key === part.key) throw error
+            console.error(error)
+            return pieceOf(kind, other)
+        }
+    }
     const dress = async (kind) => {
         if (gone) return
-        const piece = await closet.take(kind, parts[kind])
-        // Built while hidden, so that the first picture of it doesn't wait for a shader
-        if (host && !gone) await build(() => closet.compile(piece, host))
+        const piece = await pieceOf(kind, parts[kind])
         if (gone) return closet.give(piece)
         group.add(...piece.meshes)
         if (kind === 'corona' && !parts.corona.back) piece.meshes[0].removeFromParent()
